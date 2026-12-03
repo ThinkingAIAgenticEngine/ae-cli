@@ -50,6 +50,9 @@ export interface OnboardingInput {
   choice?: string;
   sample?: string;
   scenario?: string;
+  overview?: boolean;
+  with_overview?: boolean;
+  include_report?: boolean;
   confirm_business_project_id?: number;
   sdk_complete?: boolean;
   upload_metric_event?: boolean;

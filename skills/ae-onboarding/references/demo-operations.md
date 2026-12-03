@@ -48,12 +48,12 @@ Present the draft and its returned review choices. Use **审核通过并启动**
 
 ## Start and replay the confirmed experiment
 
-Use [`experiment-launch`](onboarding_experiment_launch.md) with the confirmed plan and `--wait-report` as soon as the customer approves. It creates the Feature and metrics, saves the draft, checks readiness, approves the exact round as the signed-in approver, and verifies that the experiment is running. It immediately sends exposure and payment events in one Receiver batch. The coupon scenario also sends coupon claims. Outcomes are timestamped five seconds after the account's exposure.
+Use [`experiment-launch`](onboarding_experiment_launch.md) with the confirmed plan as soon as the customer approves. It creates the Feature and metrics, saves the draft, checks readiness, approves the exact round as the signed-in approver, and verifies that the experiment is running. It immediately sends exposure and payment events in one Receiver batch. The coupon scenario also sends coupon claims. Outcomes are timestamped five seconds after the account's exposure.
 
 - Use the launch command as the sole path for approval writes, including after the draft already exists. Do not invoke standalone `experiment approval submit` or `experiment approval approve`, the corresponding raw capabilities, or a UI approval as a fallback. A read-only approval check can help diagnose a blocker.
 - While the command is running, wait for the same process in the current turn. If the execution tool returns a process handle, keep polling that handle. The CLI already polls the approval round and retries recoverable errors. A pending round or a generic `CAPABILITY_EXECUTION_FAILED` does not justify stopping an active invocation or switching commands.
-- On `wait_experiment_report` or `inspect_experiment_report` with an accepted replay and a receipt, start event verification in the same turn. For a pending report, use `poll_after_ms` if the events still need time to arrive. Keep using the saved replay.
-- For `upload_experiment_replay`, immediately resume the same run with `--wait-report`. For `verify_experiment_results` or an older `phase=complete` response, continue to [Report verified results](#report-verified-results) in the same turn. Briefly describe progress in the conversation while the data is being prepared.
+- For `upload_experiment_replay`, immediately resume the same run with the same launch flags.
+- For an accepted replay with `verify_experiment_results`, `wait_experiment_report`, `inspect_experiment_report`, or an older `phase=complete` response, continue to [Report verified results](#report-verified-results) in the same turn. Briefly describe progress in the conversation while the data is being prepared.
 - On `wait_for_other_demo_experiment`, show the existing experiment link when present. The user can still explore either scenario. Resume the confirmed run after the other experiment has ended. If this is a versioned round with an active experiment from an earlier Demo, the user can also choose the other sample before binding a new run.
 - On `run_checkout_recovery_growth`, refresh the baseline, generate a new proposal and get confirmation for the new plan.
 - On `resume_experiment_launch` for a recoverable error, or if the execution tool times out or interrupts the process, resume `experiment-launch` in the same turn with the same `session_id`, `run_id`, and launch flags once the original process has exited. Keep the existing draft and original confirmation. Stop and explain the blocker if credentials, permissions, or approval state prevent continuation, or if the user asks to stop.
@@ -67,15 +67,23 @@ For an explicit draft-only request, build the payloads with [experiment-requests
 
 ## Report verified results
 
-Use the experiment ID, run ID and replay receipt returned by `experiment-launch`. Begin checking the persisted events as soon as the Receiver accepts the replay, including when the platform report is pending. Match exposures by experiment and group IDs, and outcomes by run ID, sample, item, and event or order IDs. If the expected events are still arriving, wait between read-only checks with bounded backoff and keep polling in the same turn. Reuse the saved receipt for each check.
+After the Receiver accepts the replay, use the same session and run to verify the persisted events and save shared progress:
 
-Use the platform report as a cross-check. Pass `--project-id` and `--exp-id` to each read. Refresh `ae-cli experiment report summary` with `--force-refresh true` once after ingest. Reuse `sample_size_report` when present. For `ae-cli experiment report sample-size` and `ae-cli experiment report metric-trend`, use `--start-time` and `--end-time` from `report_dates` when available and pass `--metric-id` for each trend. Run independent reads in parallel. If the exposure view is still pending, reuse the existing `--wait-report` response instead of repeatedly issuing the same failing platform query.
+```bash
+ae-cli analysis onboarding progress --session-id <session-id> --run-id <run-id> --include-report --format json
+```
 
-Use the saved assignment receipt for assigned counts, and use query results for exposure, coupon claims, purchases, and order amounts. Match outcome accounts to verified exposure groups, keep the run and item filters, and match payment currency to the saved receipt or plan using the [Demo currency checks](#demo-currency). Deduplicate buyers by account and orders by `order_id`.
+On `report_status=pending`, wait `poll_after_ms` and retry the same command in the current turn with bounded backoff. On `report_status=ready`, use `report.arms.control`, `report.arms.treatment`, `report.difference_pp`, and `experiment_url`. The report uses the saved assignment counts and verified event results. The command records completion when the run owns the shared round. Use `payment_rate` as a ratio, `buyers` as distinct paying accounts, `orders` as distinct orders, and `order_cost` as the total cost for the arm. A `null` rate means there were no verified exposed users for that arm.
+
+If the launch already returned `persistence_verified=true` and `event_verification.state=verified` from an explicit `--wait-report` call, reuse its `results` and `experiment_url`. Use `platform_report.state` to disclose report readiness. For a versioned round, record [shared completion](onboarding_run.md#shared-progress) if it still needs to be saved. If that explicit launch reports `event_verification.state=pending`, resume it with the same IDs and flags after `poll_after_ms`. Investigate an event verification error before showing the completion choices.
+
+When the user asks to cross-check the platform report, pass `--project-id` and `--exp-id` to each read. Refresh `ae-cli experiment report summary` with `--force-refresh true` once after ingest. Reuse `sample_size_report` when present. For `ae-cli experiment report sample-size` and `ae-cli experiment report metric-trend`, use `--start-time` and `--end-time` from `report_dates` when available and pass `--metric-id` for each trend. Run independent reads in parallel. If the exposure view is still pending, reuse the existing `--wait-report` response instead of repeatedly issuing the same failing platform query.
+
+For a CLI without `--include-report`, or when it returns `report_status=unavailable` with `reason=missing_local_replay` or `event_order_fields_unavailable`, use the saved assignment receipt for assigned counts. Reconcile query results for exposure, coupon claims, purchases, and order amounts. Match exposures by experiment and group IDs and outcomes by run ID, sample, item, and event or order IDs. Match outcome accounts to verified exposure groups and payment currency to the [saved receipt or plan](#demo-currency). Deduplicate buyers by account and orders by `order_id`. If events are arriving, wait with bounded backoff and keep checking the same run in the current turn. On `reason=shared_progress_unavailable`, retry the same progress command after the service recovers.
 
 Use verified distinct buyers divided by exposed users for each arm's payment rate. Follow the [Markdown A/B report layout](presentation.md#markdown-layouts) for the selected sample. Show exposure, buyers, payment rate and amount side by side. For the coupon scenario, include assigned users, coupon claims, costs and profit. Compute costs using `plan.cost_per_paid_order` and the verified unique order count. Format every monetary value using the verified [Demo currency and display rules](#demo-currency). Mark the result as a Demo simulation. If a group has no verified exposure, show its rate as unavailable.
 
-The Demo result is ready when the persisted events reconcile with the saved replay receipt. For a versioned round, record completion with [shared progress](onboarding_run.md#shared-progress) before showing the final choices. If the platform report is pending, unavailable or disagrees, identify the affected metrics and label the event-derived figures as the source. Omit disputed platform statistics and continue to the completion message and choices in the same turn. A receiver acknowledgement or an exposure-only report does not establish that all expected events are present.
+The Demo result is ready when the persisted events reconcile with the saved replay receipt. If using the compatibility path for a versioned round, record completion with [shared progress](onboarding_run.md#shared-progress) before showing the final choices. If the platform report is pending, unavailable or disagrees, identify the affected metrics and label the event-derived figures as the source. Omit disputed platform statistics and continue to the completion message and choices in the same turn. A receiver acknowledgement or an exposure-only report does not establish that all expected events are present.
 
 ### Completion message
 
@@ -104,15 +112,15 @@ On **Try another demo**, follow [sample selection](#choose-another-sample) with 
 
 ### Local agent completion
 
-Keep the closing section together in the final user-visible reply in this order.
+Show the complete closing section in the conversation before opening the host's picker. In Codex, send it as user-visible commentary before a non-blocking picker. Use this order.
 
 1. The verified result and the report link for this run.
 2. The localized completion greeting and ThinkingAI introduction from [Completion message](#completion-message).
 3. Separate **Learn about AE** and **Contact us** text links from the [account's market](about-ae.md#product-resources). In Chinese use **了解我们（官网）** and **联系我们**.
 
-Use the [confirmed market rule](about-ae.md#local-agent-product-video) for the [US video link](about-ae.md#product-video). Keep the resource links directly under the greeting and include them in the final reply even if they appeared earlier or the user already selected their next action.
+Use the [confirmed market rule](about-ae.md#local-agent-product-video) for the [US video link](about-ae.md#product-video). Keep the resource links directly under the greeting in the closing section, including when they appeared earlier.
 
-Open the host's single-choice control with **Continue the demo**, **Connect my data**, and **Invite others to collaborate**, in that order. If the host cannot display the picker, show the same choices in chat after the closing section.
+Open the host's single-choice control with **Continue the demo**, **Connect my data**, and **Invite others to collaborate**, in that order. If Codex uses `request_user_input_async`, an `accepted: true` result confirms the request. Immediately use the host's wait tool and keep the turn open until the customer chooses or dismisses the picker. If the host cannot display the picker, ask the same question with all three choices in chat and resume on the customer's reply.
 
 - **Continue the demo.** Follow [sample selection](#choose-another-sample).
 - **Connect my data.** In an external agent, use [business data integration](business-data.md) to act on the customer's intent or show the data source choices. Keep the same onboarding session.

@@ -226,7 +226,7 @@ function parseGrowth(result: any, scope: GrowthScope, verifiedAt: number): Growt
 }
 
 export async function runOnboardingGrowth(store: OnboardingStore, deps: GrowthDependencies,
-  input: OnboardingInput, preview: boolean): Promise<Record<string, unknown>> {
+  input: OnboardingInput, preview: boolean, overviewRun?: { signal: AbortSignal; demo: ReadyDemoScope; credentialKey: string }): Promise<Record<string, unknown>> {
   const scenario = onboardingGrowthScenario(input.scenario);
   const sessionId = input.session_id;
   if (!sessionId || !UUID_PATTERN.test(sessionId)) throw new Error('A valid onboarding --session-id is required.');
@@ -235,11 +235,12 @@ export async function runOnboardingGrowth(store: OnboardingStore, deps: GrowthDe
   if (preview) {
     const session = readSession();
     return { dry_run: true, session_id: sessionId, host: session.host ?? null, sample_id: session.sample_id ?? null, scenario,
-      capabilities: [DEMO_STATUS, 'analysis.sql_table.list', 'analysis.sql_table.columns', 'analysis.adhoc.run'] };
+      capabilities: [DEMO_STATUS, 'analysis.sql_table.list', 'analysis.sql_table.columns', 'analysis.adhoc.run',
+        ...(input.overview ? [DEMO_STATUS] : [])] };
   }
 
   const started = deps.now();
-  const signal = AbortSignal.timeout(RUN_BUDGET_MS);
+  const signal = overviewRun?.signal ?? AbortSignal.timeout(RUN_BUDGET_MS);
   return store.locked(`session:${sessionId}`, async () => {
     const session = readSession();
     const base = { session_id: sessionId, host: session.host ?? null, sample_id: session.sample_id ?? null, scenario };
@@ -251,6 +252,9 @@ export async function runOnboardingGrowth(store: OnboardingStore, deps: GrowthDe
     if (session.choice !== 'demo' || !session.sample_id || !DEMO_SAMPLE_IDS.some(sample => sample === session.sample_id)) {
       return { ...base, phase: 'action_required', next_action: 'choose_demo', poll_after_ms: 0,
         message: 'Select a supported Demo in this onboarding session.' };
+    }
+    if (overviewRun && (overviewRun.credentialKey !== session.credential_key || overviewRun.demo.sample_id !== session.sample_id)) {
+      return { ...base, phase: 'action_required', next_action: 'resume_onboarding', poll_after_ms: 0 };
     }
     const call: Call = async (id, body) => {
       signal.throwIfAborted();
@@ -268,19 +272,23 @@ export async function runOnboardingGrowth(store: OnboardingStore, deps: GrowthDe
         clearTimeout(timer);
       }
     };
+    const readDemo = () => call(DEMO_STATUS, { sample_id: session.sample_id });
+    const preparationStatus = (status: string) => status === 'action_required'
+      ? { ...base, phase: 'action_required', next_action: 'inspect_demo_preparation', poll_after_ms: 0,
+        message: 'Demo preparation needs attention before analysis can run.' }
+      : { ...base, phase: 'pending', next_action: 'poll_demo', poll_after_ms: 2000 };
+    const retryGrowth = () => ({ ...base, phase: 'pending', next_action: 'retry_growth', poll_after_ms: 2000 });
     try {
-      const demo = await call(DEMO_STATUS, { sample_id: session.sample_id });
+      const demo = await readDemo();
       if (typeof demo?.status !== 'string' || demo.sample_id !== session.sample_id) {
         throw new Error('AE did not confirm the selected Demo sample.');
       }
-      if (demo.status !== 'ready') {
-        return demo.status === 'action_required'
-          ? { ...base, phase: 'action_required', next_action: 'inspect_demo_preparation', poll_after_ms: 0,
-            message: 'Demo preparation needs attention before analysis can run.' }
-          : { ...base, phase: 'pending', next_action: 'poll_demo', poll_after_ms: 2000 };
-      }
+      if (demo.status !== 'ready') return preparationStatus(demo.status);
       const scope = growthScope(session, demo);
       if (!scope) throw new Error('AE did not confirm the active Demo project and its seven-day sample scope.');
+      if (overviewRun && !Object.entries(overviewRun.demo).every(([key, value]) => demo[key] === value)) {
+        return retryGrowth();
+      }
       const file = evidenceFile(scope, session.credential_key);
       let evidence = readGrowthEvidence(store, file, scope);
       const cached = evidence !== undefined
@@ -294,6 +302,22 @@ export async function runOnboardingGrowth(store: OnboardingStore, deps: GrowthDe
           definition: { sql: growthSql(scope, source) }, use_cache: false });
         queryMs = Math.max(0, deps.now() - queryStarted);
         evidence = parseGrowth(rows, scope, deps.now());
+      }
+      const linkHost = deps.webConversation ? undefined : host;
+      let links = onboardingEvidenceLinks(demo.evidence, scope.projectId, linkHost);
+      if (input.overview) {
+        // Refresh the picker and any late evidence in this invocation, using the last confirmed scope if the read fails.
+        const refreshed = await readDemo().catch(() => undefined);
+        if (refreshed) {
+          if (typeof refreshed.status !== 'string' || refreshed.sample_id !== scope.sampleId) return retryGrowth();
+          if (refreshed.status !== 'ready') return preparationStatus(refreshed.status);
+          const refreshedScope = growthScope(session, refreshed);
+          if (!refreshedScope || !Object.entries(scope).every(([key, value]) => refreshedScope[key as keyof GrowthScope] === value)) {
+            return retryGrowth();
+          }
+          const refreshedLinks = onboardingEvidenceLinks(refreshed.evidence, scope.projectId, linkHost);
+          if (refreshedLinks) links = { ...links, ...refreshedLinks };
+        }
       }
       if (deps.credentialKey(host) !== session.credential_key) throw new Error('The active CLI account changed during Demo growth analysis.');
       if (!cached) store.write(file, evidence);
@@ -388,12 +412,13 @@ export async function runOnboardingGrowth(store: OnboardingStore, deps: GrowthDe
         candidate_cohorts: { multi_day_unpaid: evidence.accountIds.length, checkout_unpaid: checkoutUnpaid,
           overlap: overlappingAccounts, total_distinct: evidence.accountIds.length + checkoutUnpaid - overlappingAccounts },
         cohort_path: path.resolve(store.directory, file),
-        evidence: onboardingEvidenceLinks(demo.evidence, scope.projectId, deps.webConversation ? undefined : host),
-        interaction: onboardingInteraction(scenario === CHECKOUT_RECOVERY && checkoutUnpaid < 2 ? 'offer_growth_questions' : 'growth_ready'),
+        evidence: links,
+        interaction: onboardingInteraction(input.overview || (scenario === CHECKOUT_RECOVERY && checkoutUnpaid < 2)
+          ? 'offer_growth_questions' : 'growth_ready'),
         cached, query_ms: queryMs, elapsed_ms: Math.max(0, deps.now() - started), poll_after_ms: 0 };
     } catch (error) {
       if (signal.aborted || (error instanceof Error && ['AbortError', 'TimeoutError'].includes(error.name))) {
-        return { ...base, phase: 'pending', next_action: 'retry_growth', poll_after_ms: 2000 };
+        return retryGrowth();
       }
       throw error;
     }

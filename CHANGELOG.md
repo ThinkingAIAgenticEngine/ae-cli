@@ -1,3 +1,12 @@
+### 6.1.49
+**Date:** 2026-12-03
+
+**Changes:**
+
+* Local onboarding can prepare the selected Demo and return its initial analysis in one command. After sign-in, the guide reuses the onboarding progress already returned by the CLI.
+* The Demo overview shows the project expiration time when AE provides it. Web onboarding refreshes the initial analysis links and choices in one call.
+* Demo experiment results are verified against recorded replay events. The guide can show verified results while the platform report is still processing and offers the existing next steps after the summary.
+
 ### 6.1.48
 **Date:** 2026-12-03
 

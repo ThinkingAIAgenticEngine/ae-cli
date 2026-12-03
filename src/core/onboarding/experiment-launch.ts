@@ -10,6 +10,7 @@ import { trustedProductHost } from './bootstrap-client.js';
 import { CHECKOUT_RECOVERY, DEMO_STATUS, NETWORK_BUDGET_MS, UUID_PATTERN, type LocalSession, type OnboardingInput } from './contracts.js';
 import { prepareDemoApprover, readyDemoScope, validateSavedDemoPlanCurrency } from './experiment-plan.js';
 import { prepareExperimentReplay, runExperimentScript } from './experiment-replay.js';
+import { waitForReplayEvents, type ReplayReceipt } from './experiment-results.js';
 import { replayReportDates, waitForExperimentSampleSize } from './experiment-report-wait.js';
 import { onboardingExperimentUrl } from './interaction.js';
 import type { OnboardingDependencies } from './runtime.js';
@@ -33,7 +34,7 @@ interface Plan {
   industry: string;
   experiment_type: string;
   run_id: string;
-  plan?: { currency?: string };
+  plan?: { currency?: string; cost_per_paid_order?: number };
   approver?: { status: string };
   credential_key?: string;
   checkout_cohort?: { start_date: string; end_date: string; zone_offset: number; account_ids: string[] };
@@ -111,7 +112,7 @@ export async function runOnboardingExperimentLaunch(store: OnboardingStore, deps
       ...(plan.approver?.status === 'deferred' ? ['prepare_signed_in_approver'] : []),
       'save_metrics_and_feature', 'save_draft', 'check_readiness',
       'submit_approval', ...(plan.approver ? [] : ['add_signed_in_approver_if_needed']), 'approve', 'start',
-      ...(input.start_only ? [] : ['upload_one_replay_batch', ...(input.wait_report ? ['wait_for_sample_size_report'] : [])])] };
+      ...(input.start_only ? [] : ['upload_one_replay_batch', ...(input.wait_report ? ['verify_persisted_events', 'wait_for_sample_size_report_in_parallel'] : [])])] };
 
     const key = session.credential_key;
     const checkAccount = () => {
@@ -140,6 +141,14 @@ export async function runOnboardingExperimentLaunch(store: OnboardingStore, deps
     const stateFile = `experiment-launch-${runId}.json`;
     const progress = store.read<LaunchProgress>(stateFile) ?? { timings_ms: {} };
     const persist = () => store.write(stateFile, progress);
+    const measure = async <T>(name: string, action: () => Promise<T>): Promise<T> => {
+      const start = deps.now();
+      try { return await action(); }
+      finally {
+        progress.timings_ms[name] = (progress.timings_ms[name] ?? 0) + Math.max(0, deps.now() - start);
+        persist();
+      }
+    };
     const result = (phase: string) => ({ ...summary, ...progress, phase,
       ...(progress.experiment_id && (progress.experiment_status === 'running' || progress.replay) ? {
         experiment_url: onboardingExperimentUrl(scope.project_id, progress.experiment_id, deps.webConversation ? undefined : host),
@@ -152,21 +161,47 @@ export async function runOnboardingExperimentLaunch(store: OnboardingStore, deps
       const accepted = completed();
       if (!input.wait_report) return accepted;
       try {
-        const receipt = store.read<{ run_id: string; experiment_id: string; sample_id: string; item_id: string;
-          start: string; end: string; timezone: string; currency?: string }>(`experiment-replay-${runId}.json`);
+        const receipt = store.read<ReplayReceipt>(`experiment-replay-${runId}.json`);
         if (!receipt || receipt.run_id !== runId || receipt.experiment_id !== progress.experiment_id
             || receipt.sample_id !== scope.sample_id || receipt.item_id !== scope.item_id
             || (receipt.currency ?? 'CNY') !== currency) {
           throw new Error('The replay receipt does not match this Demo experiment.');
         }
         const dates = replayReportDates(receipt);
-        const report = await waitForExperimentSampleSize(
+        const stopReport = new AbortController();
+        const reportTask = measure('wait_for_sample_size_report', () => waitForExperimentSampleSize(
           (params, signal) => request('experiment.report.sample-size', params, signal),
-          { project_id: scope.project_id, exp_id: progress.experiment_id!, ...dates });
-        return { ...accepted, ...report };
+          { project_id: scope.project_id, exp_id: progress.experiment_id!, ...dates },
+          25_000, 5_000, stopReport.signal)).then(
+            value => ({ value, error: undefined }),
+            error => ({ value: undefined, error }));
+        const verificationFile = `experiment-verification-${runId}.json`;
+        const fingerprint = createHash('sha256').update(JSON.stringify([host, scope.project_id, key, receipt,
+          plan.plan?.cost_per_paid_order ?? 50])).digest('hex');
+        const cached = store.read<{ fingerprint: string; verification: import('./experiment-results.js').EventVerification }>(verificationFile);
+        let verification;
+        try {
+          verification = cached?.fingerprint === fingerprint && cached.verification.state === 'verified'
+            ? cached.verification : await waitForReplayEvents(
+            (id, params, signal) => request(id, params, signal), scope.project_id,
+            { ...receipt, currency }, plan.plan?.cost_per_paid_order ?? 50);
+          if (verification.state === 'verified') store.write(verificationFile, { fingerprint, verification });
+        } finally {
+          stopReport.abort();
+        }
+        const report = await reportTask;
+        const { poll_after_ms: _pollAfter, ...reportFields } = report.value ?? {};
+        return { ...accepted, ...reportFields,
+          phase: verification.state === 'verified' ? 'complete' : 'pending',
+          next_action: 'verify_experiment_results',
+          persistence_verified: verification.state === 'verified',
+          event_verification: verification, results: verification.results,
+          platform_report: { state: report.error ? 'unavailable' : report.value?.sample_size_report ? 'available' : 'pending',
+            ...(report.error ? { error: { message: report.error instanceof Error ? report.error.message : 'The report query failed.' } } : {}) },
+          report_dates: dates, ...(verification.state === 'pending' ? { poll_after_ms: 5_000 } : {}) };
       } catch (error) {
-        return { ...accepted, phase: 'action_required', failed_stage: 'wait_experiment_report',
-          next_action: 'inspect_experiment_report',
+        return { ...accepted, phase: 'action_required', failed_stage: 'verify_experiment_results',
+          next_action: 'inspect_experiment_results',
           error: { message: error instanceof Error ? error.message : 'The report query failed.',
             ...(error instanceof CapabilityGatewayError ? { code: error.code, meta: error.meta } : {}) } };
       }
@@ -176,14 +211,6 @@ export async function runOnboardingExperimentLaunch(store: OnboardingStore, deps
 
     let stage = 'prepare_requests';
     const call = (id: string, params: Request = {}) => request(id, { ...project, ...params });
-    const measure = async <T>(name: string, action: () => Promise<T>): Promise<T> => {
-      const start = deps.now();
-      try { return await action(); }
-      finally {
-        progress.timings_ms[name] = (progress.timings_ms[name] ?? 0) + Math.max(0, deps.now() - start);
-        persist();
-      }
-    };
     const timed = <T>(name: string, action: () => Promise<T>): Promise<T> => {
       stage = name;
       return measure(name, action);

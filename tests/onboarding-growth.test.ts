@@ -53,6 +53,12 @@ test('wait-report options keep experiment launch in its dedicated CLI runtime', 
   }
 });
 
+test('overview options keep growth in its dedicated CLI runtime', () => {
+  for (const flag of [['--overview'], ['--overview=true'], ['--overview', 'true'], ['--overview', 'false']]) {
+    assert.ok(isOnboardingInvocation(['analysis', 'onboarding', 'growth', ...flag, '--format', 'json']));
+  }
+});
+
 test('links to the demo funnel only within the selected project', () => {
   const native = { funnel_report_url: '/#/tga/funnel/40_5' };
   assert.deepEqual(onboardingEvidenceLinks(native, 40, host), { funnel_report_url: `${host}/#/tga/funnel/40_5` });
@@ -69,6 +75,15 @@ test('Demo currency follows the selected cluster', () => {
   assert.equal(onboardingDemoCurrency(host, 'us'), 'USD');
   assert.equal(onboardingDemoCurrency(host), 'CNY');
 });
+
+function replayRows(uploads: { body: string }[]) {
+  return { has_more: false, rows: uploads.flatMap(upload => JSON.parse(upload.body).map(({ data: d }: any) => [
+    d['#event_name'], d['#account_id'], d['#event_name'] === 'te_experiment_exposure' ? d.properties['#experiment_group_id'] : '',
+    d.properties.order_id ?? null, d.properties.amount ?? null, d.properties.currency ?? null,
+  ])) };
+}
+const replayColumns = ['#account_id', '#event_time', '$part_date', '$part_event', 'plg_sample_id', 'item_id',
+  'plg_seed_event_id', '#experiment_id', '#experiment_group_id', 'demo_run_id', 'order_id', 'amount', 'currency'];
 
 function fixture(t: TestContext, experiment?: (call: CapabilityCall) => Promise<unknown>, targetHost = host) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'ae-plg-growth-'));
@@ -117,13 +132,14 @@ function fixture(t: TestContext, experiment?: (call: CapabilityCall) => Promise<
       if (id === 'analysis.sql_table.list') return { items: [{ table_type: 'eventView', sql_reference: table }], has_more: false };
       if (id === 'analysis.sql_table.columns') {
         assert.equal(input.table_ref, table);
-        return { columns: ['#account_id', '#event_time', '$part_date', '$part_event', 'plg_sample_id', 'item_id', 'plg_seed_event_id']
+        return { columns: replayColumns
           .map(column => ({ column })) };
       }
       if (id === 'analysis.adhoc.run') {
         assert.equal(input.model_type, 'sql');
         assert.equal(Object.hasOwn(input, 'zone_offset'), false);
         const sql = (input.definition as { sql: string }).sql;
+        if (sql.startsWith('SELECT DISTINCT')) return replayRows(uploads);
         const exclusiveEnd = new Date(Date.parse(control.end) + 86_400_000).toISOString().slice(0, 10);
         for (const expected of [table, '$part_date', 'plg_seed_event_id', 'item_detail_view', 'checkout_start', 'payment_success',
           control.sample, sample.item, control.start, exclusiveEnd]) {
@@ -145,6 +161,135 @@ function fixture(t: TestContext, experiment?: (call: CapabilityCall) => Promise<
   });
   return { runtime, directory, sessionId, calls, select, control, uploads };
 }
+
+test('local overview resumes the same selected Demo and returns the existing baseline and picker', async t => {
+  const f = fixture(t);
+  const capability = f.runtime.dependencies.capability;
+  let ensureCalls = 0;
+  t.mock.method(f.runtime.dependencies, 'capability', async (...args: Parameters<typeof capability>) => {
+    const data = await capability(...args);
+    if (args[1] === 'project.plg_demo.ensure' && ++ensureCalls === 1) return { ...data, status: 'uploaded' };
+    return data;
+  });
+  const result = await f.runtime.invoke('run', { session_id: f.sessionId, choice: 'demo', sample: 'star-island', with_overview: true });
+  assert.equal(result.phase, 'ready');
+  assert.equal(result.session_id, f.sessionId);
+  assert.equal(result.demo_project_id, 40);
+  assert.equal(ensureCalls, 2);
+  assert.deepEqual(f.calls.map(call => call.id), [
+    'project.plg_demo.context', 'project.plg_demo.ensure', 'project.plg_demo.context', 'project.plg_demo.ensure',
+    'project.plg_demo.status', 'analysis.sql_table.list', 'analysis.sql_table.columns', 'analysis.adhoc.run',
+  ]);
+  const baseline = await f.runtime.invoke('growth', { session_id: f.sessionId });
+  const growth = result.growth as Record<string, unknown>;
+  assert.equal(growth.phase, 'ready');
+  assert.deepEqual(growth.markdown_charts, baseline.markdown_charts);
+  assert.deepEqual(growth.evidence, baseline.evidence);
+  const plain = await f.runtime.invoke('run', { session_id: f.sessionId });
+  assert.deepEqual(result.demo_overview, plain.demo_overview);
+  assert.equal(plain.growth, undefined);
+});
+
+test('local overview keeps a ready preparation receipt when the baseline cannot be merged', async t => {
+  for (const reason of ['scope changed', 'query failed']) {
+    await t.test(reason, async t => {
+      const f = fixture(t);
+      const capability = f.runtime.dependencies.capability;
+      t.mock.method(f.runtime.dependencies, 'capability', async (...args: Parameters<typeof capability>) => {
+        if (reason === 'query failed' && args[1] === 'analysis.adhoc.run') throw new Error('Query unavailable');
+        const data = await capability(...args);
+        return reason === 'scope changed' && args[1] === 'project.plg_demo.status'
+          ? { ...data, project_id: 999 } : data;
+      });
+      const result = await f.runtime.invoke('run', { session_id: f.sessionId, choice: 'demo', with_overview: true });
+      assert.equal(result.next_action, 'offer_growth_questions');
+      assert.equal(result.demo_project_id, 40);
+      assert.ok(result.demo_overview);
+      assert.equal(result.growth, undefined);
+      assert.equal(f.calls.filter(call => call.id === 'project.plg_demo.ensure').length, 1);
+      if (reason === 'scope changed') assert.equal(f.calls.some(call => call.id === 'analysis.sql_table.list'), false);
+    });
+  }
+});
+
+test('local overview returns the resumable preparation receipt when its wait budget runs out', async t => {
+  const f = fixture(t);
+  f.control.status = 'uploaded';
+  const deadline = new AbortController();
+  t.mock.method(AbortSignal, 'timeout', () => deadline.signal, { times: 1 });
+  const timer = setTimeout(() => deadline.abort(), 25);
+  t.after(() => clearTimeout(timer));
+
+  const result = await f.runtime.invoke('run', { session_id: f.sessionId, choice: 'demo', with_overview: true });
+  assert.equal(result.session_id, f.sessionId);
+  assert.equal(result.next_action, 'poll_demo');
+  assert.equal(result.poll_after_ms, 2000);
+  assert.equal(result.growth, undefined);
+  assert.deepEqual(f.calls.map(call => call.id), ['project.plg_demo.context', 'project.plg_demo.ensure']);
+});
+
+test('Web run keeps its existing preparation behavior when passed the local overview flag', async t => {
+  const f = fixture(t);
+  f.runtime.dependencies.webConversation = true;
+  const capability = f.runtime.dependencies.capability;
+  t.mock.method(f.runtime.dependencies, 'capability', async (...args: Parameters<typeof capability>) => {
+    if (args[1] === 'analysis.plg_onboarding.progress') return { state: 'disabled' };
+    return capability(...args);
+  });
+  const result = await f.runtime.invoke('run', { session_id: f.sessionId, choice: 'demo', with_overview: true });
+  assert.equal(result.phase, 'ready');
+  assert.equal(result.growth, undefined);
+  assert.deepEqual(f.calls.map(call => call.id), ['project.plg_demo.context', 'project.plg_demo.ensure']);
+});
+
+test('Web overview returns matching growth metrics, current links and opening choices in one invocation', async t => {
+  const f = fixture(t);
+  f.runtime.dependencies.webConversation = true;
+  const capability = f.runtime.dependencies.capability;
+  let readinessReads = 0;
+  t.mock.method(f.runtime.dependencies, 'capability', async (...args: Parameters<typeof capability>) => {
+    const data = await capability(...args);
+    if (args[1] !== 'project.plg_demo.status') return data;
+    return ++readinessReads === 1 ? { ...data, evidence: undefined } : data;
+  });
+  const result = await f.runtime.invoke('growth', { session_id: f.sessionId, overview: true });
+  assert.equal(result.phase, 'ready');
+  assert.deepEqual(f.calls.map(call => call.id), [
+    'project.plg_demo.status', 'analysis.sql_table.list', 'analysis.sql_table.columns', 'analysis.adhoc.run', 'project.plg_demo.status',
+  ]);
+  const status = await f.runtime.invoke('status', { session_id: f.sessionId });
+  assert.deepEqual(result.interaction, status.interaction);
+  assert.deepEqual(result.evidence, status.evidence);
+  assert.deepEqual(result.evidence, { dashboard_url: '/#/panel/panel/40_22', purchase_rate_report_url: '/#/tga/ide/40_3',
+    funnel_report_url: '/#/tga/funnel/40_5' });
+  const plain = await f.runtime.invoke('growth', { session_id: f.sessionId });
+  assert.deepEqual(plain.interaction, { step: 'growth_ready', options: [{ value: 'follow_up', label: 'See how to follow up' }] });
+  assert.deepEqual(result.charts, plain.charts);
+  assert.deepEqual(result.data_basis, plain.data_basis);
+});
+
+test('Web overview keeps the last confirmed picker on a failed refresh and retries a changed scope', async t => {
+  const f = fixture(t);
+  f.runtime.dependencies.webConversation = true;
+  const capability = f.runtime.dependencies.capability;
+  let readinessReads = 0;
+  t.mock.method(f.runtime.dependencies, 'capability', async (...args: Parameters<typeof capability>) => {
+    const data = await capability(...args);
+    if (args[1] !== 'project.plg_demo.status') return data;
+    readinessReads += 1;
+    if (readinessReads === 2) throw new Error('Temporary readiness read failure');
+    return readinessReads === 4 ? { ...data, project_id: 900 } : data;
+  });
+  const input = { session_id: f.sessionId, overview: true };
+  const result = await f.runtime.invoke('growth', input);
+  assert.equal(result.phase, 'ready');
+  assert.equal((result.interaction as { step: string }).step, 'offer_growth_questions');
+  const changed = await f.runtime.invoke('growth', input);
+  assert.equal(changed.phase, 'pending');
+  assert.equal(changed.next_action, 'retry_growth');
+  assert.equal(changed.evidence, undefined);
+  assert.equal(changed.interaction, undefined);
+});
 
 test('growth queries AE once per Demo scope and saves a private cohort that can be reused', async t => {
   const f = fixture(t);
@@ -539,6 +684,7 @@ test('a non-US draft without a currency retains the legacy launch default', asyn
 });
 
 test('US checkout draft review keeps the same proposal and replays the approved plan in USD', async t => {
+  let reportMode: 'ready' | 'pending' | 'unavailable' = 'ready';
   let active = true;
   let start = '';
   let matchesRevenue = false;
@@ -593,7 +739,8 @@ test('US checkout draft review keeps the same proposal and replays the approved 
         assert.equal(input.exp_id, 'checkout-1');
         assert.match(String(input.start_time), /^\d{4}-\d{2}-\d{2}$/);
         assert.equal(f.uploads.length, 1);
-        return { report: { has_data: true } };
+        if (reportMode === 'unavailable') throw new Error('REPORT_NOT_FOUND');
+        return { report: { has_data: reportMode === 'ready' } };
       default:
         assert.fail(`Unexpected capability ${id}`);
     }
@@ -673,7 +820,7 @@ test('US checkout draft review keeps the same proposal and replays the approved 
   assert.match(String(complete.experiment_url), /expId=checkout-1/);
   assert.deepEqual(complete.sample_size_report, { has_data: true });
   assert.equal(complete.currency, 'USD');
-  assert.equal(complete.persistence_verified, false);
+  assert.equal(complete.persistence_verified, true);
   const draftTarget = draft!.targeting.definitionRequest.conditions.items.map(item => item.values[0]);
   assert.deepEqual(draftTarget, checkoutAccounts('star-island').sort());
   assert.equal(f.uploads.length, 1);
@@ -687,11 +834,28 @@ test('US checkout draft review keeps the same proposal and replays the approved 
     && row.properties.item_id === 'starlight-bundle' && row.properties.demo_run_id === plan.run_id
     && draftTarget.includes(row['#account_id'])));
   const callCount = f.calls.length;
-  assert.deepEqual(await f.runtime.invoke('experiment-launch', guidedLaunch), complete);
+  const cachedLaunch = await f.runtime.invoke('experiment-launch', guidedLaunch);
+  assert.equal(cachedLaunch.phase, 'complete');
+  assert.equal(cachedLaunch.persistence_verified, true);
+  assert.deepEqual(cachedLaunch.results, complete.results);
+  assert.equal(cachedLaunch.poll_after_ms, undefined);
   assert.deepEqual(f.calls.slice(callCount).map(call => call.id), ['experiment.report.sample-size']);
   assert.equal(f.uploads.length, 1);
   assert.equal(f.calls.filter(call => call.id === 'experiment.approval.submit').length, 1);
   assert.equal(f.calls.filter(call => call.id === 'experiment.approver.add').length, 1);
+
+  for (const mode of ['pending', 'unavailable'] as const) {
+    reportMode = mode;
+    fs.unlinkSync(path.join(f.directory, `experiment-verification-${input.run_id}.json`));
+    const startedAt = Date.now();
+    const response = await f.runtime.invoke('experiment-launch', guidedLaunch);
+    assert.equal(response.phase, 'complete');
+    assert.equal(response.persistence_verified, true);
+    assert.deepEqual(response.results, complete.results);
+    assert.equal((response.platform_report as { state: string }).state, mode);
+    assert.ok(Date.now() - startedAt < 2000, 'Verified events must not wait for the report polling interval');
+    assert.equal(f.uploads.length, 1);
+  }
 
   const coupon = await f.runtime.invoke('experiment-plan', { session_id: f.sessionId });
   const couponLaunch = await f.runtime.invoke('experiment-launch', { session_id: f.sessionId, run_id: String(coupon.run_id) });
@@ -713,6 +877,7 @@ test('experiment-launch retries approval and subscription readiness and uploads 
   let approved = false;
   let running = false;
   let uploaded = 0;
+  const replayUploads: { body: string }[] = [];
   let startAttempts = 0;
   let approvalAttempts = 0;
   let approvalReadFailures = 0;
@@ -730,6 +895,12 @@ test('experiment-launch retries approval and subscription readiness and uploads 
         case 'experiment.experiment.list':
           assert.equal(input.query_name, 'Demo checkout recovery A/B');
           throw new CapabilityGatewayError('Capability not found.', 'CAPABILITY_NOT_FOUND', 404);
+        case 'analysis.sql_table.list':
+          return { items: [{ table_type: 'eventView', sql_reference: '"hive"."ta"."v_event_40"' }], has_more: false };
+        case 'analysis.sql_table.columns':
+          return { columns: replayColumns.map(column => ({ column })) };
+        case 'analysis.adhoc.run':
+          return replayRows(replayUploads);
         case 'experiment.report.sample-size':
           assert.equal(input.exp_id, '0040');
           assert.equal(input.start_time, input.end_time);
@@ -799,6 +970,7 @@ test('experiment-launch retries approval and subscription readiness and uploads 
       for (const row of rows.slice(24)) {
         assert.equal(timestamp(row['#time']) - timestamp(exposedAt.get(row['#account_id'])), 5000);
       }
+      replayUploads.push({ body });
       uploaded++;
       return { code: 0, message: 'accepted', http_status: 200, request_bytes: body.length, response_bytes: 0 };
     },
@@ -836,11 +1008,11 @@ test('experiment-launch retries approval and subscription readiness and uploads 
   assert.equal(uploaded, 1);
   const waited = await runtime.invoke('experiment-launch', { ...input, wait_report: true });
   assert.equal(waited.phase, 'complete');
-  assert.equal(waited.persistence_verified, false);
+  assert.equal(waited.persistence_verified, true);
   assert.equal(waited.next_action, 'verify_experiment_results');
   assert.ok(waited.sample_size_report);
   assert.equal(uploaded, 1);
-  assert.deepEqual(calls.slice(callCount), ['experiment.report.sample-size']);
+  assert.deepEqual(calls.slice(callCount), ['experiment.report.sample-size', 'analysis.sql_table.list', 'analysis.sql_table.columns', 'analysis.adhoc.run']);
 });
 
 test('report wait retries only the scoped missing view inside one invocation', async () => {

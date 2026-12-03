@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { CapabilityGatewayError } from '../capability-api.js';
 import { NETWORK_BUDGET_MS } from './contracts.js';
 
@@ -33,14 +34,17 @@ export async function waitForExperimentSampleSize(
   input: { project_id: number; exp_id: string; start_time: string; end_time: string },
   budgetMs = 25_000,
   delayMs = 5_000,
+  stopSignal?: AbortSignal,
 ): Promise<Record<string, unknown>> {
   const deadline = Date.now() + budgetMs;
   let attempts = 0;
   do {
+    if (stopSignal?.aborted) break;
     attempts++;
     try {
       const response = await query({ ...input, force_refresh: true },
-        AbortSignal.timeout(Math.max(1, Math.min(NETWORK_BUDGET_MS, deadline - Date.now()))));
+        stopSignal ? AbortSignal.any([stopSignal, AbortSignal.timeout(Math.max(1, Math.min(NETWORK_BUDGET_MS, deadline - Date.now())))])
+          : AbortSignal.timeout(Math.max(1, Math.min(NETWORK_BUDGET_MS, deadline - Date.now()))));
       if (!response || typeof response.report !== 'object' || response.report === null) {
         throw new Error('The sample-size query returned no report.');
       }
@@ -55,7 +59,8 @@ export async function waitForExperimentSampleSize(
     }
     const remaining = deadline - Date.now();
     if (remaining <= 0) break;
-    await new Promise(resolve => setTimeout(resolve, Math.min(delayMs, remaining)));
+    try { await delay(Math.min(delayMs, remaining), undefined, { signal: stopSignal }); }
+    catch (error) { if (!stopSignal?.aborted) throw error; }
   } while (Date.now() < deadline);
   return { phase: 'pending', next_action: 'wait_experiment_report', poll_after_ms: delayMs,
     report_dates: { start_time: input.start_time, end_time: input.end_time }, report_query_attempts: attempts };

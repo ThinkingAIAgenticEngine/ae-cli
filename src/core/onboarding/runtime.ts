@@ -1,6 +1,9 @@
-import { isOnboardingProgressHost, readProgress, verifyAndCompleteProgress, writeProgress } from './progress.js';
+import {
+  isOnboardingProgressHost, readProgress, verifyAndCompleteProgress, verifyOnboardingExperimentReport, writeProgress,
+} from './progress.js';
 import crypto from 'node:crypto';
 import path from 'node:path';
+import { setTimeout as wait } from 'node:timers/promises';
 import { localDataUpload } from '../local-data-upload-client.js';
 import { getActiveHost } from '../config.js';
 import { peekCliToken, getCliToken, validateCliTokenOnServer } from '../cli-token.js';
@@ -25,7 +28,9 @@ import { onboardingDemoOverview, onboardingEvidenceLinks, onboardingInteraction 
 import { onboardingBrowserPolicy, readBrowserMode, type OnboardingBrowserReceipt, type OnboardingBrowserTarget } from './browser-policy.js';
 import { DEMO_CONTEXT, DEMO_ENSURE, DEMO_STATUS, DEMO_SAMPLE_IDS, RUN_BUDGET_MS, NETWORK_BUDGET_MS,
   OVERSEAS_TEST_PRODUCT_HOSTNAME, US_ONBOARDING_LANGUAGE, UUID_PATTERN, isUsOnboarding, onboardingDemoCurrency,
-  type OnboardingAction, type OnboardingInput, type LocalSession } from './contracts.js';
+  type OnboardingAction, type OnboardingInput, type LocalSession, type ReadyDemoScope } from './contracts.js';
+
+const DEMO_OVERVIEW_BUDGET_MS = 12_000;
 
 /** Reuse auth login navigation; reverse proxies may put an internal origin in Agent URL metadata. */
 export function agentVerificationUrl(base: string, authorization: DeviceAuthorizeResponse, language?: AeRegistrationLanguage): string {
@@ -50,6 +55,14 @@ function readyAccountHost(state: BootstrapState, expectedHost?: string): string 
   const host = trustedProductHost(state.host);
   if (expectedHost && expectedHost !== host) throw new Error('The verified account belongs to another product host. Start a separate continuation.');
   return host;
+}
+
+function demoExpiryNotice(expiresAt: unknown): string | undefined {
+  if (typeof expiresAt !== 'string' || !Number.isFinite(Date.parse(expiresAt))) return undefined;
+  const deadline = new Intl.DateTimeFormat('en-US', {
+    year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'shortOffset',
+  }).format(new Date(expiresAt));
+  return `This Demo project is available for 7 days from creation and will automatically expire on ${deadline}.`;
 }
 
 function clearAccountScope(session: LocalSession) {
@@ -137,7 +150,62 @@ export class OnboardingRuntime {
   }
 
   async invoke(action: OnboardingAction, input: OnboardingInput): Promise<Record<string, unknown>> {
+    if (action === 'run' && input.with_overview && !this.dependencies.webConversation) {
+      return this.runWithOverview(input);
+    }
+    return this.invokeStep(action, input);
+  }
+
+  private async runWithOverview(input: OnboardingInput): Promise<Record<string, unknown>> {
+    const deadline = AbortSignal.timeout(DEMO_OVERVIEW_BUDGET_MS);
+    let selection: { demo: ReadyDemoScope; credentialKey: string } | undefined;
+    const captureSelection = (demo: ReadyDemoScope, credentialKey: string) => { selection = { demo, credentialKey }; };
+    let result = await this.invokeStep('run', input, undefined, captureSelection);
+    while (!deadline.aborted && result.next_action === 'poll_demo' && typeof result.session_id === 'string'
+        && typeof result.poll_after_ms === 'number' && result.poll_after_ms > 0) {
+      try {
+        await wait(result.poll_after_ms, undefined, { signal: deadline });
+      } catch (error) {
+        if (deadline.aborted) return result;
+        throw error;
+      }
+      const next = await this.invokeStep('run', { ...input, session_id: result.session_id, choice: undefined, sample: undefined },
+        deadline, captureSelection);
+      if (deadline.aborted && next.next_action === 'retry_onboarding') return result;
+      result = next;
+    }
+    if (deadline.aborted || !selection || result.phase !== 'ready' || typeof result.session_id !== 'string'
+        || typeof result.host !== 'string') return result;
+
+    // The preparation step has released the session lock. Growth revalidates the selected scope under its own lock.
+    try {
+      const growth = await runOnboardingGrowth(this.store, this.dependencies, { session_id: result.session_id, host: result.host },
+        false, { signal: deadline, ...selection });
+      if (growth.phase === 'ready') return { ...result, growth };
+    } catch {
+      // Keep the ready preparation receipt so the caller can recover with a standalone growth read.
+    }
+    return result;
+  }
+
+  private async invokeStep(action: OnboardingAction, input: OnboardingInput, deadline?: AbortSignal,
+    captureSelection?: (demo: ReadyDemoScope, credentialKey: string) => void): Promise<Record<string, unknown>> {
     if (action === 'progress' || action === 'progress-preview') {
+      if (input.include_report) {
+        const { session_id: sessionId, run_id: runId } = input;
+        if (!sessionId || !runId || !/^[0-9a-f]{32}$/.test(runId)) {
+          throw new Error('Pass the onboarding session ID and the run ID returned by experiment-plan.');
+        }
+        const explicitHost = input.host ? trustedProductHost(input.host) : undefined;
+        const session = this.store.session(sessionId, explicitHost);
+        if (!session?.host) throw new Error('The onboarding session has no verified AE host.');
+        const host = trustedProductHost(session.host);
+        if (action === 'progress-preview') return { dry_run: true, action: 'verify_report', host, run_id: runId };
+        if (!this.dependencies.authenticated(host)) {
+          throw new Error('Resume onboarding with the signed-in account that generated the Demo plan.');
+        }
+        return verifyOnboardingExperimentReport(this.store, this.dependencies, host, sessionId, runId);
+      }
       const active = input.host ?? this.dependencies.activeHost();
       const host = active ? trustedProductHost(active) : undefined;
       if (action === 'progress-preview') return { dry_run: true, action: input.run_id ? 'complete' : 'status', host };
@@ -248,17 +316,18 @@ export class OnboardingRuntime {
     let current = session;
     const startedAt = this.dependencies.now();
     const controller = new AbortController();
+    const signal = deadline ? AbortSignal.any([deadline, controller.signal]) : controller.signal;
     const timer = setTimeout(() => controller.abort(), RUN_BUDGET_MS);
     timer.unref();
     const network = async <T>(operation: (signal: AbortSignal) => Promise<T>): Promise<T> => {
       const child = new AbortController();
       const abort = () => child.abort();
-      controller.signal.addEventListener('abort', abort, { once: true });
-      if (controller.signal.aborted) child.abort();
+      signal.addEventListener('abort', abort, { once: true });
+      if (signal.aborted) child.abort();
       const requestTimer = setTimeout(abort, NETWORK_BUDGET_MS);
       requestTimer.unref();
       try { child.signal.throwIfAborted(); const value = await operation(child.signal); child.signal.throwIfAborted(); return value; }
-      finally { clearTimeout(requestTimer); controller.signal.removeEventListener('abort', abort); }
+      finally { clearTimeout(requestTimer); signal.removeEventListener('abort', abort); }
     };
     let browserOpening: { url: string; receipt: OnboardingBrowserReceipt } | undefined;
     const summary = (extra: Record<string, unknown>) => {
@@ -277,7 +346,7 @@ export class OnboardingRuntime {
         session_id: current.id, host: current.host ?? null, project_id: current.project_id ?? null };
     };
     const open = (url: string, target: OnboardingBrowserTarget) => {
-      controller.signal.throwIfAborted();
+      signal.throwIfAborted();
       // The existing OS opener has a five-second synchronous bound. Keep that time in the invocation budget.
       const receipt = onboardingBrowserPolicy({ target, new_page: true,
         system_open_allowed: this.dependencies.now() - startedAt + 5000 < RUN_BUDGET_MS,
@@ -328,11 +397,19 @@ export class OnboardingRuntime {
           current.credential_key = signedIn;
           this.store.save(current);
         }
-        const compatibility = action === 'run' ? await network(signal => this.dependencies.compatibility(current.host!, signal)) : undefined;
-        const versioned = webConversation || isOnboardingProgressHost(current.host);
-        let progress = versioned && action === 'run' ? await readProgress(this.dependencies, current.host!) : undefined;
+        const accountHost = current.host!;
+        const versioned = webConversation || isOnboardingProgressHost(accountHost);
+        const readDemoContext = () => network(signal => this.dependencies.capability(accountHost, DEMO_CONTEXT, {}, signal));
+        const enteringDemo = action === 'run' && (input.choice === 'demo' || input.sample || (!input.choice && current.choice === 'demo'));
+        // The project context is independent of the shared journey. Surface its result after the existing start step.
+        const contextRead = enteringDemo ? readDemoContext().then(value => ({ value }), error => ({ error })) : undefined;
+        const [compatibility, initialProgress] = await Promise.all([
+          action === 'run' ? network(signal => this.dependencies.compatibility(accountHost, signal)) : undefined,
+          versioned && action === 'run' ? readProgress(this.dependencies, accountHost, deadline) : undefined,
+        ]);
+        let progress = initialProgress;
         if (progress?.state === 'not_started' && input.choice === 'demo' && !loginChangedCredential) {
-          progress = await writeProgress(this.dependencies, current.host!, 'start', { version: progress.version });
+          progress = await writeProgress(this.dependencies, current.host!, 'start', { version: progress.version }, deadline);
         }
         if (progress?.state === 'in_progress' && progress.journey_id !== current.journey_id) {
           current = { ...current, id: crypto.randomUUID(), journey_id: progress.journey_id,
@@ -341,7 +418,9 @@ export class OnboardingRuntime {
         } else if (progress?.state === 'not_started' && !input.choice && (current.choice || current.journey_id)) {
           current = { ...current, id: crypto.randomUUID(), journey_id: undefined, choice: undefined, sample_id: undefined, ready_demo: undefined, demo_visits: undefined };
         }
-        const context = await network(signal => this.dependencies.capability(current.host!, DEMO_CONTEXT, {}, signal));
+        const contextResult = await contextRead;
+        if (contextResult && 'error' in contextResult) throw contextResult.error;
+        const context = contextResult ? contextResult.value : await readDemoContext();
         const projectId = context?.business_project?.project_id;
         const availableProject = Number.isSafeInteger(projectId) && projectId > 0;
         if (action === 'run' && !loginChangedCredential && input.confirm_business_project_id !== undefined) {
@@ -382,7 +461,7 @@ export class OnboardingRuntime {
               demo = await prepareDemo();
               if (demo?.status === 'uploaded') demo = await prepareDemo();
             } catch (error: any) {
-              if (!controller.signal.aborted && error?.name !== 'AbortError' && error?.name !== 'TimeoutError') throw error;
+              if (!signal.aborted && error?.name !== 'AbortError' && error?.name !== 'TimeoutError') throw error;
             }
           }
           if (action === 'run') {
@@ -402,7 +481,7 @@ export class OnboardingRuntime {
             try {
               await writeProgress(this.dependencies, current.host!, 'check_demo', {
                 demo_project_id: current.ready_demo.project_id,
-              });
+              }, deadline);
             } catch (error: any) {
               if (error?.code !== 'PLG_DEMO_LICENSE_REQUIRED') throw error;
               return summary({ ...account, demo, demo_project_id: current.ready_demo.project_id,
@@ -411,7 +490,10 @@ export class OnboardingRuntime {
             }
           }
           const sample = DEMO_SAMPLE_IDS.find(id => id === current.sample_id);
+          if (current.ready_demo && current.credential_key) captureSelection?.(current.ready_demo, current.credential_key);
+          const expiryNotice = !webConversation && demo?.status === 'ready' ? demoExpiryNotice(demo.demo_expires_at) : undefined;
           return summary({ ...account, demo, samples: context.samples, demo_project_id: demo?.project_id ?? null,
+            ...(expiryNotice ? { demo_expiry_notice: expiryNotice } : {}),
             ...(demo?.status === 'ready' && sample ? { demo_overview: onboardingDemoOverview(sample, current.demo_visits?.[sample] ?? 1) } : {}),
             evidence: onboardingEvidenceLinks(demo?.evidence, demo?.project_id, webConversation ? undefined : current.host),
             phase: demo?.status === 'ready' ? 'ready' : demo?.status === 'action_required' ? 'action_required' : 'pending',
@@ -434,7 +516,7 @@ export class OnboardingRuntime {
       };
       return action === 'run' ? await this.store.locked(`session:${current.id}`, execute) : await execute();
     } catch (error: any) {
-      if (controller.signal.aborted || error?.name === 'AbortError' || error?.name === 'TimeoutError') {
+      if (signal.aborted || error?.name === 'AbortError' || error?.name === 'TimeoutError') {
         return summary({ phase: 'pending', next_action: 'retry_onboarding', poll_after_ms: 1000 });
       }
       if (action === 'run' && (error?.httpStatus === 401 || error?.name === 'SecureStoreAuthError')) {
@@ -446,7 +528,10 @@ export class OnboardingRuntime {
         return summary({ phase: 'waiting_user', next_action: 'reauthorize_cli', poll_after_ms: 0 });
       }
       throw error;
-    } finally { clearTimeout(timer); }
+    } finally {
+      clearTimeout(timer);
+      controller.abort();
+    }
   }
 
   private async authentication(action: 'run' | 'status', session: LocalSession,

@@ -46,10 +46,10 @@ For a confirmed existing US account, use the website command above with `--regio
 
 ## Shared progress
 
-Use `ae-cli analysis onboarding progress --format json` to read the signed-in account's current version. In a local Agent, pass `--host <AE_HOST>` when the intended account's host is known. When the user enters the Demo, `run --choice demo` starts or resumes the shared round. Retain the latest `session_id` returned by `run`.
+In a local Agent, use `onboarding_progress` from the current sign-in or resume `run` for the same confirmed account, host and session when it reports `not_started`, `in_progress`, `completed` or `disabled`. If that result is missing or `unavailable`, run `ae-cli analysis onboarding progress --format json` with `--host <AE_HOST>` when the host is known. In Web, use `ae-cli analysis onboarding progress --format json` to read the signed-in account's current version. When the user enters the Demo, `run --choice demo` starts or resumes the shared round. Retain the latest `session_id` returned by `run`.
 
 - `not_started` offers the current Demo. `in_progress` resumes it. `completed` routes returning users to their ordinary AE task.
 - If the response has a bound `run_id`, reuse it. If a different conversation owns that run, use the existing run's report and wait for its replay checkpoint. Continue experiment launch from its original session if the checkpoint is still missing.
-- Once the replay events are persisted, run `ae-cli analysis onboarding progress --run-id <run-id> --format json`. This checks the events in the Demo project and records completion on both surfaces. If it still returns `in_progress`, retry the same run after ingestion. For `unavailable`, preserve the current run and retry the completion call.
+- After replay, follow [Report verified results](demo-operations.md#report-verified-results) to verify the events, obtain the report, and record shared completion on both surfaces. In the compatibility path, after verifying the events, run `ae-cli analysis onboarding progress --run-id <run-id> --format json` for a versioned round. If it returns `in_progress` or `unavailable`, preserve the current run and retry completion.
 - On `check_demo_license`, explain that the Demo needs active Operations and Experiment permissions. Keep the same session to retry after those permissions take effect.
 - A `disabled` result uses the existing unversioned flow. The completion choice in Web still controls when to show the workspace entry.

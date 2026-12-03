@@ -7,7 +7,7 @@ export function isOnboardingInvocation(args: string[]): boolean {
     if (argument === '--') break;
     if (argument.startsWith('-')) {
       if (!argument.includes('=') && values.has(argument)) i++;
-      else if (['--sdk-complete', '--upload-metric-event', '--prepare-approver', '--draft-only', '--start-only', '--wait-report'].includes(argument) && ['true', 'false', '0', '1', 'yes', 'no', 'y', 'n', 'on', 'off'].includes((args[i + 1] ?? '').toLowerCase())) i++;
+      else if (['--sdk-complete', '--upload-metric-event', '--prepare-approver', '--draft-only', '--start-only', '--wait-report', '--overview', '--with-overview', '--include-report'].includes(argument) && ['true', 'false', '0', '1', 'yes', 'no', 'y', 'n', 'on', 'off'].includes((args[i + 1] ?? '').toLowerCase())) i++;
       continue;
     }
     positional.push(argument);

@@ -4,7 +4,7 @@ import type { OnboardingAction } from '../../../core/onboarding/contracts.js';
 function input(ctx: RuntimeContext) {
   return { host: ctx.hostOverride?.(), source: ctx.str('source') || undefined, region: ctx.str('region') || undefined, language: ctx.str('language') || undefined,
     website_env: ctx.str('website-env') || undefined, session_id: ctx.str('session-id') || undefined, choice: ctx.str('choice') || undefined, sample: ctx.str('sample') || undefined,
-    scenario: ctx.str('scenario') || undefined,
+    scenario: ctx.str('scenario') || undefined, overview: ctx.bool('overview'), with_overview: ctx.bool('with-overview'), include_report: ctx.bool('include-report'),
     confirm_business_project_id: ctx.num('confirm-business-project-id') || undefined,
     browser: ctx.str('browser') || undefined, sdk_complete: ctx.bool('sdk-complete'),
     upload_metric_event: ctx.bool('upload-metric-event'), prepare_approver: ctx.bool('prepare-approver'),
@@ -34,6 +34,7 @@ export const onboardingRun: Command = {
     { name: 'website-env', type: 'string', required: false, desc: 'Website signup environment: production (default) or test (overseas).' },
     { name: 'choice', type: 'string', required: false, desc: 'Select demo or business after the user chooses an experience.' },
     { name: 'sample', type: 'string', required: false, desc: 'Select a sample after the user chooses it: star-island or season-pass.' },
+    { name: 'with-overview', type: 'boolean', desc: 'In a local agent, briefly wait for the selected Demo and include its verified baseline analysis when ready.' },
     { name: 'confirm-business-project-id', type: 'number', required: false, desc: 'Confirm the eligible business project for a legacy account.' },
     { name: 'sdk-complete', type: 'boolean', required: false, desc: 'Show the business project live-data link after the user confirms SDK setup.' },
     { name: 'browser', type: 'string', required: false, desc: 'Open website login and CLI authorization in the system default browser. Legacy values auto and agent also use the system browser.' },
@@ -54,7 +55,8 @@ export const onboardingStatus: Command = {
 export const onboardingGrowth: Command = {
   service: 'analysis', resource: 'onboarding', command: 'growth', risk: 'read',
   description: 'Analyze growth opportunities and the ordered purchase funnel for the active PLG Demo.',
-  flags: [{ ...sharedFlags[0], required: true }, scenarioFlag],
+  flags: [{ ...sharedFlags[0], required: true }, scenarioFlag,
+    { name: 'overview', type: 'boolean', desc: 'Refresh the Web Demo overview links and opening choices after reading the baseline.' }],
   dryRun: ctx => invoke(ctx, 'growth-plan'),
   execute: ctx => invoke(ctx, 'growth'),
 };
@@ -91,7 +93,11 @@ export const onboardingExperimentLaunch: Command = {
 export const onboardingProgress: Command = {
   service: 'analysis', resource: 'onboarding', command: 'progress', risk: 'write',
   description: 'Read this account’s versioned PLG Demo progress, or verify a saved replay and complete the round.',
-  flags: [{ name: 'run-id', type: 'string', desc: 'Verify and complete this saved Demo run. Omit to read progress.' }],
+  flags: [
+    { name: 'run-id', type: 'string', desc: 'Verify and complete this saved Demo run. Omit to read progress.' },
+    { ...sharedFlags[0], desc: 'Local Demo session that owns the saved experiment. Required with --include-report.' },
+    { name: 'include-report', type: 'boolean', desc: 'Verify and summarize persisted Demo events in the same query. Use with --session-id and --run-id.' },
+  ],
   execute: ctx => invoke(ctx, 'progress'),
   dryRun: ctx => invoke(ctx, 'progress-preview'),
 };

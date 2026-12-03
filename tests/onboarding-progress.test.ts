@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
+import { safeJsonParse } from '../src/core/json-utils.js';
 import { onboardingDemoCurrency } from '../src/core/onboarding/contracts.js';
-import { isOnboardingProgressHost, verifyAndCompleteProgress } from '../src/core/onboarding/progress.js';
+import { isOnboardingProgressHost, verifyAndCompleteProgress, type OnboardingProgress } from '../src/core/onboarding/progress.js';
 import { OnboardingRuntime } from '../src/core/onboarding/runtime.js';
 import { OnboardingStore } from '../src/core/onboarding/session-store.js';
 
@@ -148,5 +149,134 @@ test('US progress refuses legacy replays without an explicitly USD currency', as
       /saved Demo replay does not use USD/);
     await assert.rejects(verifyAndCompleteProgress({ capability }, 'https://onboarding-sandbox.invalid', run, 'us'),
       /saved Demo replay does not use USD/);
+  }
+});
+
+function reportFixture(t: TestContext, mode: 'shared' | 'repeat' | 'legacy') {
+  const root = mkdtempSync(join(tmpdir(), 'ae-onboarding-report-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const store = new OnboardingStore(root);
+  const sessionId = '10000000-1000-4000-8000-100000000001';
+  const runId = '7'.repeat(32);
+  const host = mode === 'legacy' ? 'https://plg-test-web.thinkingai.cn' : overseasTestHost;
+  const currency = mode === 'legacy' ? 'CNY' : 'USD';
+  const scope = { sample_id: 'star-island', item_id: 'bundle', project_id: 9 };
+  const control = { group_id: 'a', exposed_account_ids: ['alice'], paid_account_ids: ['alice'], coupon_claim_account_ids: [] };
+  const treatment = { group_id: 'b', exposed_account_ids: ['bob', 'carl'], paid_account_ids: ['bob'], coupon_claim_account_ids: ['bob'] };
+  const receipt = { sample_id: scope.sample_id, item_id: scope.item_id, currency, timezone: '+08:00',
+    start: '2026-11-23T15:59:58Z', end: '2026-11-23T16:00:03Z', arms: { control, treatment } };
+  store.save({ schema_version: 1, id: sessionId, host, choice: 'demo', sample_id: scope.sample_id,
+    ready_demo: scope, credential_key: 'report-account', updated_at: '2026-11-23T16:00:04Z',
+    ...(mode !== 'legacy' ? { journey_id: 'report-journey' } : {}) });
+  store.write(`experiment-plan-${runId}.json`, { phase: 'ready', run_id: runId, session_id: sessionId, host,
+    sample_id: scope.sample_id, item_id: scope.item_id, demo_project_id: scope.project_id,
+    experiment_type: 'item-coupon', plan: { currency, cost_per_paid_order: 50 } });
+  store.write(`experiment-replay-${runId}.json`, { ...receipt, version: 'ae-plg-demo-experiment-replay/v1',
+    run_id: runId, experiment_id: 'exp-example', experiment_type: 'item-coupon', arms: {
+      control: { ...control, assigned_account_ids: ['alice', 'fran'] },
+      treatment: { ...treatment, assigned_account_ids: ['bob', 'carl'] },
+    } });
+  store.write(`experiment-launch-${runId}.json`, { experiment_id: 'exp-example', experiment_status: 'running',
+    replay: { status: 'receiver_accepted' } });
+  const progress: OnboardingProgress = { state: mode === 'repeat' ? 'completed' : 'in_progress', journey_id: 'report-journey',
+    run_id: mode === 'repeat' ? '6'.repeat(32) : runId, demo_project_id: scope.project_id, experiment_id: 'exp-example', receipt };
+  const metrics = { rows: [
+    ['te_experiment_exposure', 'alice', 'a', null, null], ['te_experiment_exposure', 'bob', 'b', null, null],
+    ['te_experiment_exposure', 'carl', 'b', null, null], ['demo_coupon_claim', 'bob', '', null, null],
+    ['payment_success', 'alice', '', 'order-1', '100'], ['payment_success', 'bob', '', 'order-2', '87.50'],
+    ['payment_success', 'bob', '', 'order-2', '87.50'],
+  ], has_more: false };
+  const calls: string[] = [];
+  const runtime = new OnboardingRuntime(store, {
+    activeHost: () => 'https://other-account.invalid', authenticated: requested => requested === host,
+    credentialKey: () => 'report-account', webConversation: mode === 'shared',
+    capability: async (requested, id, input) => {
+      assert.equal(requested, host);
+      calls.push(id === 'analysis.plg_onboarding.progress' ? String(input.action) : id);
+      switch (id) {
+        case 'analysis.plg_onboarding.progress':
+          if (input.action === 'status') return safeJsonParse(JSON.stringify(progress));
+          assert.deepEqual(input, { action: 'complete', journey_id: 'report-journey',
+            run_id: runId, demo_project_id: 9, experiment_id: 'exp-example' });
+          progress.state = 'completed';
+          return progress;
+        case 'analysis.sql_table.list':
+          return { items: [{ table_type: 'eventView', sql_reference: '"hive"."te"."v_event_9"' }], has_more: false };
+        case 'analysis.sql_table.columns':
+          return { columns: ['#event_time', '$part_date', '$part_event', 'plg_sample_id', 'item_id',
+            'plg_seed_event_id', '#account_id', 'experiment_id', 'experiment_group_id', 'demo_run_id', 'currency',
+            'order_id', 'amount'].map(column => ({ column })) };
+        case 'analysis.adhoc.run': {
+          const { sql } = input.definition as { sql: string };
+          assert.equal(input.project_id, 9);
+          assert.equal(input.use_cache, false);
+          assert.match(sql, /e\."\$part_date" BETWEEN '2026-11-22' AND '2026-11-25'/);
+          assert.ok(sql.includes(`CAST(e.experiment_id AS varchar) = 'exp-example'`));
+          assert.ok(sql.includes(`e.demo_run_id = '${runId}'`));
+          assert.ok(sql.includes(`e.currency = '${currency}'`));
+          assert.ok(sql.includes('CAST(e.order_id AS varchar)'));
+          assert.ok(sql.includes('CAST(e.amount AS varchar)'));
+          return metrics;
+        }
+        default:
+          throw new Error(id);
+      }
+    },
+  });
+  return { calls, metrics, progress, host, verify: (override = {}) => runtime.invoke('progress', {
+    include_report: true, session_id: sessionId, run_id: runId, ...override,
+  }) };
+}
+
+test('one persisted-event query verifies and sums both arms before saving shared Demo completion', async t => {
+  const { calls, metrics, verify } = reportFixture(t, 'shared');
+  const payment = metrics.rows.splice(5);
+  const pending = await verify();
+  assert.equal(pending.report_status, 'pending');
+  assert.equal(pending.state, 'in_progress');
+  assert.equal(pending.report, undefined);
+  assert.deepEqual(calls, ['status', 'analysis.sql_table.list', 'analysis.sql_table.columns', 'analysis.adhoc.run']);
+
+  metrics.rows.push(...payment);
+  const summary = await verify();
+  assert.equal(summary.report_status, 'ready');
+  assert.equal(summary.state, 'completed');
+  assert.equal(summary.experiment_url, '/#/atlas/experiment/detail?expId=exp-example&currentProjectId=9');
+  assert.deepEqual(summary.report, { currency: 'USD', experiment_type: 'item-coupon', difference_pp: -50, arms: {
+    control: { assigned: 2, exposed: 1, coupon_claims: 0, buyers: 1, payment_rate: 1,
+      orders: 1, revenue: 100, order_cost: 50, profit: 50 },
+    treatment: { assigned: 2, exposed: 2, coupon_claims: 1, buyers: 1, payment_rate: 0.5,
+      orders: 1, revenue: 87.5, order_cost: 50, profit: 37.5 },
+  } });
+  assert.deepEqual(calls.slice(4), ['status', 'analysis.sql_table.list', 'analysis.sql_table.columns', 'analysis.adhoc.run', 'complete']);
+  assert.deepEqual((await verify()).report, summary.report);
+  assert.equal(calls.filter(call => call === 'complete').length, 1);
+});
+
+test('a truncated or conflicting event query cannot record shared completion', async t => {
+  const { calls, metrics, verify, progress } = reportFixture(t, 'shared');
+  metrics.has_more = true;
+  await assert.rejects(verify(), /did not return a complete result/);
+  metrics.has_more = false;
+  metrics.rows.push(['payment_success', 'bob', '', 'order-1', '100']);
+  await assert.rejects(verify(), /orders disagree/);
+  assert.equal(calls.includes('complete'), false);
+
+  progress.experiment_id = 'other-experiment';
+  calls.length = 0;
+  await assert.rejects(verify(), /does not match the current shared onboarding checkpoint/);
+  assert.deepEqual(calls, ['status']);
+  await assert.rejects(verify({ host: 'https://other-account.invalid' }), /belongs to another AE host/);
+});
+
+test('a repeat or unversioned round verifies its own saved replay without a shared completion write', async t => {
+  for (const mode of ['repeat', 'legacy'] as const) {
+    const { calls, host, verify } = reportFixture(t, mode);
+    const summary = await verify();
+    assert.equal(summary.report_status, 'ready');
+    assert.equal(summary.state, mode === 'repeat' ? 'completed' : 'disabled');
+    assert.equal(summary.experiment_url, `${host}/#/atlas/experiment/detail?expId=exp-example&currentProjectId=9`);
+    assert.equal(calls.filter(call => call === 'analysis.adhoc.run').length, 1);
+    assert.equal(calls.includes('complete'), false);
   }
 });

@@ -122,6 +122,8 @@ function generatePlgReplay(args, start) {
     sample_id: sampleId, item_id: itemId, industry, experiment_type: experimentType, currency,
     experiment_id: experimentId, timezone: args.timezone,
     start: args.start, end: args.end, arms,
+    payments: outcomes.filter(row => row.event_name === events.payment).map(({ account_id, order_id, amount, currency }) =>
+      ({ account_id, order_id, amount, currency })),
     event_uuids: { exposure: exposure.map((row) => row.event_uuid), outcomes: outcomes.map((row) => row.event_uuid) },
   };
   const receiptName = 'plg-experiment-receipt.json';
