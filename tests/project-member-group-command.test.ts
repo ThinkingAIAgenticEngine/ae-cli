@@ -28,11 +28,14 @@ const root = new URL('../', import.meta.url);
 
 writeFileSync(mockPath, `
 import { appendFileSync } from 'node:fs';
+import { rememberBusinessConfig } from ${JSON.stringify(new URL('../src/core/business-config.ts', import.meta.url).href)};
+import { resolveKbAutoDiscoveryFeature } from ${JSON.stringify(new URL('../src/core/feature-config.ts', import.meta.url).href)};
+
+// Config is optional for these command contract tests. Cache its unavailable state.
+await resolveKbAutoDiscoveryFeature(process.env.AE_CLI_TOKEN_HOST, process.env.AE_CLI_TOKEN, async () => null);
+rememberBusinessConfig(process.env.AE_CLI_TOKEN_HOST, process.env.AE_CLI_TOKEN, {});
 globalThis.fetch = async (url, init) => {
   const parsed = new URL(String(url));
-  if (parsed.pathname === '/v1/ta/cli/config') {
-    return new Response(JSON.stringify({ return_code: 0, data: { features: {} } }), { status: 200 });
-  }
   if (parsed.pathname === '/v1/ta/cli/token/renew') return new Response('{}', { status: 404 });
   const headers = new Headers(init?.headers);
   const body = init?.body ? JSON.parse(String(init.body)) : undefined;

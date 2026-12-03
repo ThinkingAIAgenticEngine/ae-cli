@@ -239,15 +239,12 @@ export const syncTimeoutSecondsFlag: Flag = {
   name: 'timeout-seconds',
   type: 'number',
   required: false,
-  desc: 'Sync timeout seconds. Default: 120, max: 180.',
+  desc: 'Requested sync timeout seconds (1–180). The server applies its deployment limit. Use export for longer queries.',
   min: 1,
   max: 180,
 };
 
-export const dashboardSyncTimeoutSecondsFlag: Flag = {
-  ...syncTimeoutSecondsFlag,
-  desc: 'Sync timeout seconds. Default: 180, max: 180.',
-};
+export const dashboardSyncTimeoutSecondsFlag: Flag = syncTimeoutSecondsFlag;
 
 export const asyncTimeoutSecondsFlag: Flag = {
   name: 'timeout-seconds',

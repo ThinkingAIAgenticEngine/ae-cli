@@ -8,6 +8,7 @@ import test, { after } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import spawn from 'cross-spawn';
+import { startLoopbackHttp } from './fixtures/loopback-http.js';
 
 const execute = promisify(execFile);
 const fixtureHome = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ae-environment-refresh-')));
@@ -45,14 +46,15 @@ test('config parses component booleans while preserving old version fields and d
     { versions: { cluster_version: '6.0', ae_cli_version: '6.0.55' } },
     { versions: { clusterVersion: '6.0' }, businesses: [] },
   ];
-  t.mock.method(globalThis, 'fetch', async () => new Response(JSON.stringify(payloads.shift()), { status: 200 }));
-  assert.deepEqual(await fetchCliConfig('https://parser.example', 'cli_parser_fixture'), {
+  const { host, close } = await startLoopbackHttp(() => Response.json(payloads.shift()));
+  t.after(close);
+  assert.deepEqual(await fetchCliConfig(host, 'cli_parser_fixture'), {
     clusterVersion: '6.0', aeCliVersion: '6.0.56', businesses: { dataops: true, agent: false },
   });
-  assert.deepEqual(await fetchCliConfig('https://parser.example', 'cli_parser_fixture'), {
+  assert.deepEqual(await fetchCliConfig(host, 'cli_parser_fixture'), {
     clusterVersion: '6.0', aeCliVersion: '6.0.55',
   });
-  assert.deepEqual(await fetchCliConfig('https://parser.example', 'cli_parser_fixture'), {
+  assert.deepEqual(await fetchCliConfig(host, 'cli_parser_fixture'), {
     clusterVersion: '6.0', aeCliVersion: null,
   });
 });
@@ -128,16 +130,16 @@ function childEnvironment(home: string): NodeJS.ProcessEnv {
 async function withLoginServer(
   body: (host: string, requests: string[]) => Promise<void>,
   configAvailable = false,
-  businesses: () => Record<string, boolean> = () => ({ dataops: false, engage: false, agent: false, community: false, experiment: false }),
+  businesses: () => Record<string, boolean> = () => ({ dataops: false, engage: false, agent: false, community: false }),
 ): Promise<void> {
   const requests: string[] = [];
   const server = http.createServer((request, response) => {
     const pathname = new URL(request.url!, 'http://localhost').pathname;
     requests.push(pathname);
     response.setHeader('content-type', 'application/json');
-    if (pathname === '/v1/ta/cli/auth/device/authorize') {
-      response.end(JSON.stringify({ device_code: 'uba_fixture_device', user_code: 'FIXTURE', interval: 1, expires_in: 300 }));
-    } else if (pathname === '/v1/ta/cli/auth/device/token') {
+    if (pathname === '/agent/api/auth/device/authorize') {
+      response.end(JSON.stringify({ device_code: 'fixture-device', user_code: 'FIXTURE', interval: 0, expires_in: 300 }));
+    } else if (pathname === '/agent/api/auth/device/token') {
       response.end(JSON.stringify({ access_token: 'fixture-one-time-access', token_type: 'bearer', expires_in: 72000 }));
     } else if (pathname === '/v1/ta/cli/token/generate') {
       response.end(JSON.stringify({ return_code: 0, data: { userSecret: 'cli_login_refresh_fixture' } }));
@@ -167,8 +169,8 @@ test('requesting only a device code neither fetches config nor synchronizes Skil
       const result = await execute(process.execPath, ['--import', 'tsx', 'src/index.ts', 'auth', 'login', '--host', host, '--no-browser', '--no-wait'], {
         cwd: repository, env: childEnvironment(home), timeout: 20_000,
       });
-      assert.equal(JSON.parse(result.stdout).data.device_code, 'uba_fixture_device');
-      assert.deepEqual(requests, ['/v1/ta/cli/auth/device/authorize']);
+      assert.equal(JSON.parse(result.stdout).data.device_code, 'fixture-device');
+      assert.deepEqual(requests, ['/agent/api/auth/device/authorize']);
       assert.equal(fs.existsSync(path.join(home, '.ae-cli', 'business-skill-context.json')), false);
       assert.equal(fs.existsSync(path.join(home, '.agents', 'skills')), false);
     });
@@ -250,16 +252,11 @@ test('Skill synchronization failure is reported separately from successful devic
 });
 
 test('credential persistence invalidates an old worker before waiting for compatibility config', async (t) => {
-  const host = 'https://persist-generation.example';
-  credentials(host, 'cli_previous_generation_fixture');
   const { reserveBusinessSkillContext, isBusinessSkillContextCurrent } = await import('../src/core/business-skill-sync.js');
   const { cliTokenFingerprint } = await import('../src/core/environment-refresh.js');
   const { persistDeviceTokens } = await import('../src/commands/auth.js');
-  const context = { host, tokenFingerprint: cliTokenFingerprint('cli_previous_generation_fixture') };
-  const generation = reserveBusinessSkillContext(context);
   let compatibilityChecked = false;
-  t.mock.method(globalThis, 'fetch', async (input: string) => {
-    const pathname = new URL(String(input)).pathname;
+  const { host, close } = await startLoopbackHttp(({ pathname }) => {
     if (pathname.endsWith('/generate')) return Response.json({ return_code: 0, data: { userSecret: 'cli_new_generation_fixture' } });
     if (pathname.endsWith('/validate')) return Response.json({ return_code: 0, data: {} });
     assert.equal(pathname, '/v1/ta/cli/config');
@@ -267,6 +264,10 @@ test('credential persistence invalidates an old worker before waiting for compat
     assert.equal(isBusinessSkillContextCurrent({ ...context, generation }), false);
     return Response.json({ data: { versions: { clusterVersion: '6.0', aeCliVersion: '6.0.56' } } });
   });
+  t.after(close);
+  credentials(host, 'cli_previous_generation_fixture');
+  const context = { host, tokenFingerprint: cliTokenFingerprint('cli_previous_generation_fixture') };
+  const generation = reserveBusinessSkillContext(context);
   await persistDeviceTokens(host, { access_token: 'one-time-generation-fixture', token_type: 'bearer', expires_in: 60 });
   assert.equal(compatibilityChecked, true);
 });
@@ -284,7 +285,7 @@ test('terminal summaries hide Skill paths while explicit JSON and captured outpu
   const agentSkills = fs.readdirSync(path.join(repository, 'skills'))
     .filter(name => businessForSkill(name) === 'agent').sort();
   assert.ok(agentSkills.includes('ae-agent') && agentSkills.includes('ae-page-context') && agentSkills.includes('ae-kb'));
-  const optionalSkills = ['ae-dataops', 'ae-engage', 'ae-community', 'ae-experiment', 'ae-experiment-design', 'ae-experiment-insight', ...agentSkills];
+  const optionalSkills = ['ae-dataops', 'ae-engage', 'ae-community', ...agentSkills];
   const agentDomains = ['agent', 'kb', 'team', 'memory', 'automation', 'things', 'workspace', 'evaluation', 'sync', 'model'];
   const files = (directory: string): [string, string][] => {
     const entries: [string, string][] = [];
@@ -301,7 +302,7 @@ test('terminal summaries hide Skill paths while explicit JSON and captured outpu
     visit('');
     return entries.sort(([a], [b]) => a.localeCompare(b));
   };
-  let states: Record<string, boolean> = { dataops: false, engage: false, agent: false, community: false, experiment: false };
+  let states: Record<string, boolean> = { dataops: false, engage: false, agent: false, community: false };
   try {
     // Seed optional groups in canonical and legacy locations without a ledger.
     for (const root of roots) {
@@ -336,7 +337,7 @@ Object.defineProperty(process.stderr, 'isTTY', { value: true });`;
         assert.equal(fs.existsSync(path.join(root, 'ae-analysis', 'SKILL.md')), installRoots.includes(root));
       }
       const closedHelp = await cli(['--help']);
-      assert.doesNotMatch(closedHelp.stdout, /^  (?:dataops_flow|agent|kb|engage-flow|community|experiment)\s/m);
+      assert.doesNotMatch(closedHelp.stdout, /^  (?:dataops_flow|agent|kb|engage-flow|community)\s/m);
       for (const name of agentDomains) assert.doesNotMatch(closedHelp.stdout, new RegExp(`^  ${name}(?:\\s|\\[)`, 'm'));
       states = { ...states, dataops: true };
       const refreshed = await cli(['config', 'refresh'], true);
@@ -414,11 +415,15 @@ test('session-only and fallback-token identities refresh config without global S
 
 test('config use reuses an installed policy across hosts while manual refresh keeps full verification', async t => {
   const first = 'https://switch-policy-first.example';
-  const second = 'https://switch-policy-second.example';
+  const businesses = { dataops: false, engage: false, agent: false, community: false };
+  const { host: second, close } = await startLoopbackHttp(({ pathname }) => {
+    assert.equal(pathname, '/v1/ta/cli/config');
+    return Response.json({ data: { versions: { clusterVersion: '6.0', aeCliVersion: '6.0.56' }, businesses } });
+  });
+  t.after(close);
   credentials(first, 'cli_switch_policy_first_fixture');
   credentials(second, 'cli_switch_policy_second_fixture', false);
   saveConfig({ activeHost: first, hosts: { [first]: { label: 'first' }, [second]: { label: 'second' } } });
-  const businesses = { dataops: false, engage: false, agent: false, community: false };
   let scans = 0;
   t.mock.method(spawn, 'sync', (_command: string, _args: string[], options: any) => {
     assert.equal(JSON.parse(options.input).action, 'targets');
@@ -429,10 +434,6 @@ test('config use reuses an installed policy across hosts while manual refresh ke
   assert.equal((await refreshEnvironmentConfig(first, { fetchConfig: async () => configuration })).skills.status, 'success');
   const initialScans = scans;
   assert.ok(initialScans > 0);
-  t.mock.method(globalThis, 'fetch', async input => {
-    assert.equal(new URL(String(input)).pathname, '/v1/ta/cli/config');
-    return Response.json({ data: { versions: { clusterVersion: '6.0', aeCliVersion: '6.0.56' }, businesses } });
-  });
   const { Command } = await import('commander');
   const { registerConfig } = await import('../src/commands/config.js');
   const command = () => {

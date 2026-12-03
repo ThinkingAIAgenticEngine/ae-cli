@@ -4,6 +4,9 @@ import { commonMetricUpdate } from '../../src/commands/te-engage/engage-setting/
 import { spawnSync } from 'node:child_process';
 import { channelTouchLimitsList } from '../../src/commands/te-engage/engage-setting/channel-touch-limits/list.ts';
 import { channelList } from '../../src/commands/te-engage/engage-setting/channel/list.ts';
+import { clientChannelTestStart } from '../../src/commands/te-engage/engage-setting/client-channel-test/start.ts';
+import { clientChannelTestStatus } from '../../src/commands/te-engage/engage-setting/client-channel-test/status.ts';
+import { clientChannelTestEnd } from '../../src/commands/te-engage/engage-setting/client-channel-test/end.ts';
 import { approvalApproverAdd } from '../../src/commands/te-engage/engage-setting/approval-approver/add.ts';
 import { flowUpdateRemark } from '../../src/commands/te-engage/engage-flow/flow/update-remark.ts';
 import { flowDelete } from '../../src/commands/te-engage/engage-flow/flow/delete.ts';
@@ -22,6 +25,7 @@ import { taskCreate as activityTaskCreate } from '../../src/commands/te-engage/e
 import { topicCreate as activityTopicCreate } from '../../src/commands/te-engage/engage-activity/topic/create.ts';
 import { capabilityGatewayHint } from '../../src/framework/runner.ts';
 import { CapabilityGatewayError } from '../../src/core/capability-api.ts';
+import { unwrapOutputData } from '../../src/framework/output.ts';
 import {
   clearCapabilityGatewayRoutesForTest,
   registerCapabilityGatewayRoute,
@@ -128,6 +132,53 @@ assert.equal(
 assert.deepEqual(channelListDryRun.body, {
   input: { project_id: 1, provider_list: ['webhook'], channel_status: 0 },
 });
+
+for (const [command, action, opts, input] of [
+  [clientChannelTestStart, 'start', { projectId: 1, channelId: 'client-1', deviceId: 'device-1' },
+    { project_id: 1, channel_id: 'client-1', device_id: 'device-1', content_list: [] }],
+  [clientChannelTestStatus, 'status', { projectId: 1, taskId: 'debug-1' },
+    { project_id: 1, task_id: 'debug-1' }],
+  [clientChannelTestEnd, 'end', { projectId: 1, taskId: 'debug-1' },
+    { project_id: 1, task_id: 'debug-1' }],
+]) {
+  const dryRun = await captureCapabilityDryRun(command, opts);
+  assert.equal(dryRun.url,
+    `${HOST}/api/cli/engage/v1/capabilities/engage-setting.client_channel_test.${action}/dry-run`);
+  assert.deepEqual(dryRun.body, { input });
+}
+
+setCliTokenManual('cli-test-token', HOST);
+const previousFetch = globalThis.fetch;
+let clientTestPollCount = 0;
+globalThis.fetch = async (url) => {
+  const action = String(url).includes('.start/') ? 'start' : 'status';
+  const data = action === 'start' ? { task_id: 'debug-1' }
+    : (++clientTestPollCount === 1
+      ? { step: 'pull', status: 'loading' }
+      : { step: 'debug_result', status: 'success' });
+  return new Response(JSON.stringify({ ok: true, data }), {
+    status: 200,
+    headers: { 'Content-Type': 'application/json' },
+  });
+};
+try {
+  const result = unwrapOutputData(await clientChannelTestStart.execute(makeCtx({
+    projectId: 1,
+    channelId: 'client-1',
+    deviceId: 'device-1',
+    wait: true,
+    timeoutSeconds: 3,
+    pollIntervalSeconds: 1,
+  })));
+  assert.equal(result.task_id, 'debug-1');
+  assert.equal(result.result.step, 'debug_result');
+  assert.equal(result.result.status, 'success');
+  assert.equal(result.wait_timed_out, false);
+  assert.equal(clientTestPollCount, 2);
+} finally {
+  globalThis.fetch = previousFetch;
+  clearCliToken(HOST);
+}
 
 const approverAddDryRun = await captureCapabilityDryRun(approvalApproverAdd, {
   projectId: 1,
@@ -646,6 +697,9 @@ const settingCapabilityIds = engageSettingCommands
 const expectedSettingCapabilityIds = [
   'engage-setting.channel.update-config',
   'engage-setting.channel.test-send',
+  'engage-setting.client_channel_test.start',
+  'engage-setting.client_channel_test.status',
+  'engage-setting.client_channel_test.end',
   'engage-setting.channel.list',
   'engage-setting.channel.get',
   'engage-setting.channel.create',
@@ -683,14 +737,14 @@ const expectedSettingCapabilityIds = [
   'engage-setting.common-metric.update',
   'engage-setting.common-metric.delete',
 ];
-assert.equal(expectedSettingCapabilityIds.length, 38, 'expected 38 engage-setting capabilities');
+assert.equal(expectedSettingCapabilityIds.length, 41, 'expected 41 engage-setting capabilities');
 const missingCapabilityIds = expectedSettingCapabilityIds.filter(
   (id) => !settingCapabilityIds.includes(id),
 );
 assert.equal(missingCapabilityIds.length, 0,
   `missing engage-setting capabilities: ${missingCapabilityIds.join(', ')}`);
-assert.equal(settingCapabilityIds.length, 38,
-  `expected exactly 38 engage-setting capabilities, got ${settingCapabilityIds.length}`);
+assert.equal(settingCapabilityIds.length, 41,
+  `expected exactly 41 engage-setting capabilities, got ${settingCapabilityIds.length}`);
 
 // Each new command must surface in `engage-setting` help: resource in the top-level help,
 // and each action under its resource subcommand help.

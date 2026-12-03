@@ -1,7 +1,7 @@
 import { Command } from 'commander';
 import { peekCliToken } from '../core/cli-token.js';
 import { getActiveHost } from '../core/config.js';
-import { fetchCliConfig, getCachedCompatForHost } from '../core/compat-check.js';
+import { fetchCliConfig, getCachedCompatForHost, isCompatCacheStale } from '../core/compat-check.js';
 import { missingAeHostHint } from '../core/host-guidance.js';
 import {
   buildVersionInstallPlan,
@@ -112,13 +112,22 @@ async function resolveTargetVersion(program: Command, opts: UpdateOptions): Prom
   }
 
   const cached = getCachedCompatForHost(host);
-  if (cached?.expectedVersion) {
+  if (cached?.expectedVersion && !isCompatCacheStale(cached)) {
     return validateTarget(cached.expectedVersion);
+  }
+
+  if (!token) {
+    failUpdate(
+      'Could not determine the ae-cli version required by this host.',
+      'Run: ae-cli auth login --host <url>, or pass --target <version>.',
+    );
+    return null;
   }
 
   failUpdate(
     'Could not determine the ae-cli version required by this host.',
-    'Run: ae-cli auth login --host <url>, or pass --target <version>.',
+    'Check the AE host connection and login, then retry. To install a known version, pass --target <version>.',
+    'AE_CLI_UPDATE_CONFIG_UNAVAILABLE',
   );
   return null;
 }
@@ -146,7 +155,7 @@ function buildUpdatePlan(target: string, host?: string): UpdatePlan {
   };
 }
 
-function failUpdate(message: string, hint: string): void {
-  printError('config', message, hint);
+function failUpdate(message: string, hint: string, code?: string): void {
+  printError('config', message, hint, code);
   process.exitCode = 1;
 }

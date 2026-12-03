@@ -15,7 +15,7 @@ ae-cli analysis drilldown-user-events run \
   --user-id <user_id> \
   [--sort-order desc] \
   [--preview-rows 100] \
-  [--timeout-seconds 120]
+  [--timeout-seconds 30]
 ```
 
 ## Input

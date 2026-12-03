@@ -31,6 +31,8 @@ Use for user distribution buckets for an event or property metric.
 
 Use `interval_type=def` for automatic buckets, `user_defined` for explicit numeric boundaries, and `discrete` to group by raw values.
 
+For `user_defined`, supply at least one numeric boundary in `quota_interval_arr`. A single boundary such as `[50]` is valid. Empty arrays and `[null]` are rejected. Omit the array for `def` and `discrete`. For saved custom intervals, `analysis report get` returns the original numeric boundaries in their saved order, including negative and fractional values.
+
 Distribution filters must be attached to the corresponding `distribution_metrics[].filters`.
 Do not use top-level `filters` or `relation` in a distribution definition.
 When multiple metrics need the same filter, attach it to each metric explicitly. If the requested filter scope is ambiguous, clarify which metric it applies to before running the analysis.

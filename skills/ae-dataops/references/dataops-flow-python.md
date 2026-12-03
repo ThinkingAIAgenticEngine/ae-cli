@@ -14,7 +14,7 @@ metadata:
 ## Permissions and DEV/PROD Boundaries
 
 - **Permission (`dwWorkflowEdit`)**: All 7 Python commands—including the 4 read-only discovery commands—require workflow edit permission (`dwWorkflowEdit`) in `spaceCode`. Missing space membership or `dwWorkflowEdit` returns `error.type="permission"` (`code: "-10"`); re-login will not resolve it.
-- **No remote DEV single-node debug-run CLI**: Debug `./main.py` and `./requirements.txt` locally before upload. When remote execution is explicitly requested, preview and release the flow to PROD via [the release workflow](dataops-flow-create.md#step-8-preview-release), then run `dataops_flow +execute_flow`.
+- **DEV testing before PROD release**: Debug `./main.py` and `./requirements.txt` locally, then test remotely in DEV (without publishing to PROD) via [DEV workflow runs](dataops-flow-dev-run.md) (`+list_dev_run_params` → `+run_dev_flow --taskCode ... --wait` or whole DEV flow). When PROD release is explicitly requested, preview and release via [the release workflow](dataops-flow-create.md#step-8-preview-release), then run `dataops_flow +execute_flow`.
 - **DEV vs PROD visibility**: `+get_python_task` and `+browse_python_directory` inspect **DEV** only. To inspect the executed historical script, dependencies, runtime inputs/outputs, and logs of a **PROD** run, use `dataops_operations +get_task_instance_detail --includeLog true` (`definition.task.pythonTask`, `runtimeParams`, and `log.taskLog`).
 
 ---

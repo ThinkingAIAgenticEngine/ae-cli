@@ -8,6 +8,7 @@ import childProcess, { type SpawnOptions } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import spawn from 'cross-spawn';
 import { skillCopyHash } from '../src/core/skills-tool.js';
+import { deferResponse, startLoopbackHttp } from './fixtures/loopback-http.js';
 
 const testHome = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ae-compat-autosync-')));
 const environmentKeys = [
@@ -36,7 +37,18 @@ const packageName = '@thinkingai/ae-cli';
 const businessArgv = ['node', 'ae-cli', 'analysis', 'report', 'list'];
 let startupScenario = 0;
 
-function fixture(
+function captureCliOutput(t: TestContext, stream: typeof process.stdout, contents: string[]) {
+  const write = stream.write.bind(stream);
+  return t.mock.method(stream, 'write', (...args: Parameters<typeof stream.write>) => {
+    const [chunk] = args;
+    // Node's test runner forwards binary events through the same streams.
+    if (typeof chunk !== 'string') return write(...args);
+    contents.push(chunk);
+    return true;
+  });
+}
+
+async function fixture(
   t: TestContext,
   current = '6.0.54',
   liveTargets: Array<string | null> = ['6.1.24'],
@@ -58,7 +70,20 @@ function fixture(
   ];
   for (const target of skillTargets) fs.rmSync(target.directory, { recursive: true, force: true });
   t.mock.method(os, 'homedir', () => testHome);
-  const host = 'https://compat-autosync.example.invalid';
+  let fetchCalls = 0;
+  let businesses: Record<string, boolean> | undefined = { agent: true };
+  let configResponse: () => Response | Promise<Response> = () => {
+    const target = liveTargets[Math.min(fetchCalls++, liveTargets.length - 1)];
+    return target === null
+      ? new Response('Unavailable', { status: 503 })
+      : Response.json({ data: { versions: { aeCliVersion: target, clusterVersion: target.startsWith('6.0.') ? '6.0' : '6.1' }, businesses } });
+  };
+  const { host, close } = await startLoopbackHttp((url, request) => {
+    assert.equal(url.pathname, '/v1/ta/cli/config');
+    assert.equal(request.headers['cli-token'] ?? url.searchParams.get('cli-token'), 'cli_autosync_fixture');
+    return configResponse();
+  });
+  t.after(close);
   delete process.env.AE_CLI_TOKEN;
   delete process.env.AE_CLI_TOKEN_HOST;
   saveCredential(host, { cliToken: 'cli_autosync_fixture' });
@@ -139,19 +164,6 @@ function fixture(
     });
     return child;
   });
-  let fetchCalls = 0;
-  let businesses: Record<string, boolean> | undefined = { agent: true };
-  t.mock.method(globalThis, 'fetch', async (input, init) => {
-    const url = new URL(String(input));
-    assert.equal(url.origin, host);
-    assert.equal(url.pathname, '/v1/ta/cli/config');
-    const header = new Headers(init?.headers).get('cli-token');
-    assert.equal(header ?? url.searchParams.get('cli-token'), 'cli_autosync_fixture');
-    const target = liveTargets[Math.min(fetchCalls++, liveTargets.length - 1)];
-    return target === null
-      ? new Response('Unavailable', { status: 503 })
-      : Response.json({ data: { versions: { aeCliVersion: target, clusterVersion: target.startsWith('6.0.') ? '6.0' : '6.1' }, businesses } });
-  });
 
   function cache(target: string) {
     fs.mkdirSync(configDirectory, { recursive: true });
@@ -162,8 +174,8 @@ function fixture(
   async function run(argv = businessArgv) {
     const stdout: string[] = [];
     const stderr: string[] = [];
-    const out = t.mock.method(process.stdout, 'write', chunk => { stdout.push(String(chunk)); return true; });
-    const err = t.mock.method(process.stderr, 'write', chunk => { stderr.push(String(chunk)); return true; });
+    const out = captureCliOutput(t, process.stdout, stdout);
+    const err = captureCliOutput(t, process.stderr, stderr);
     try {
       const result = await runHostCompatCheck({ name, version: current }, host, argv);
       assert.equal(stdout.join(''), '', 'Startup compatibility checks must preserve JSON stdout');
@@ -178,14 +190,8 @@ function fixture(
     const stderr: string[] = [];
     const previousArgv = process.argv;
     const previousExitCode = process.exitCode;
-    const writeStdout = process.stdout.write.bind(process.stdout);
-    const out = t.mock.method(process.stdout, 'write', chunk => {
-      // Node's test runner writes binary events through the same stream.
-      if (typeof chunk !== 'string') return writeStdout(chunk);
-      stdout.push(chunk);
-      return true;
-    });
-    const err = t.mock.method(process.stderr, 'write', chunk => { stderr.push(String(chunk)); return true; });
+    const out = captureCliOutput(t, process.stdout, stdout);
+    const err = captureCliOutput(t, process.stderr, stderr);
     process.argv = ['node', 'ae-cli', ...args];
     process.exitCode = undefined;
     try {
@@ -202,25 +208,19 @@ function fixture(
   }
   return { run, runStartup, cache, calls, resumeCalls, resumeState, host, packageRoot, skillsDirectory,
     skillTargets, fetchCalls: () => fetchCalls,
+    setConfigResponse: (value: typeof configResponse) => { configResponse = value; },
     setBusinesses: (value: Record<string, boolean> | undefined) => { businesses = value; } };
 }
 
-function deferredConfigResponse(t: TestContext, host: string) {
-  let entered!: () => void;
-  let release!: (response: Response) => void;
-  const started = new Promise<void>(resolve => { entered = resolve; });
-  const response = new Promise<Response>(resolve => { release = resolve; });
-  t.mock.method(globalThis, 'fetch', async input => {
-    const url = new URL(String(input));
-    assert.equal(url.origin, host);
-    assert.equal(url.pathname, '/v1/ta/cli/config');
-    entered();
-    return response;
-  });
-  return { started, release: () => release(Response.json({
-    versions: { clusterVersion: '6.0', aeCliVersion: '6.0.56' },
-    businesses: { agent: true, dataops: false },
-  })) };
+function deferredConfigResponse() {
+  const deferred = deferResponse();
+  return {
+    ...deferred,
+    release: () => deferred.complete(Response.json({
+      versions: { clusterVersion: '6.0', aeCliVersion: '6.0.56' },
+      businesses: { agent: true, dataops: false },
+    })),
+  };
 }
 
 for (const [current, target] of [
@@ -230,7 +230,7 @@ for (const [current, target] of [
   ['6.1.28', '6.1.28'],
 ]) {
   test(`startup resumes the original command once after synchronizing ${current} to ${target}`, async t => {
-    const f = fixture(t, current, [target]);
+    const f = await fixture(t, current, [target]);
     if (current === target) {
       fs.mkdirSync(configDirectory, { recursive: true });
       fs.writeFileSync(path.join(configDirectory, 'version-sync.json'), JSON.stringify({ hosts: {
@@ -257,7 +257,7 @@ for (const [current, target] of [
 }
 
 test('startup preserves original flags and literal argument values during resume', async t => {
-  const f = fixture(t);
+  const f = await fixture(t);
   const args = ['--host', f.host, '--format', 'json', '--jq', '.items[] | {id}', '--yes',
     '--dry-run', 'capability', 'run', 'fixture.resource.action', '--input',
     '{"text":"spaces & $() `literal` %PATH%"}', '--', ''];
@@ -268,7 +268,7 @@ test('startup preserves original flags and literal argument values during resume
 
 for (const errorAfterSpawn of [false, true]) {
   test(`startup preserves business failure without retries (post-start error: ${errorAfterSpawn})`, async t => {
-    const f = fixture(t);
+    const f = await fixture(t);
     f.resumeState.code = 7;
     f.resumeState.body = { ok: false, error: { type: 'api', code: 'FIXTURE_BUSINESS_FAILURE' } };
     f.resumeState.errorAfterSpawn = errorAfterSpawn;
@@ -282,7 +282,7 @@ for (const errorAfterSpawn of [false, true]) {
 
 for (const scenario of ['success', 'business-failure', 'not-started'] as const) {
   test(`legacy retry wrappers execute the original command once after ${scenario}`, async t => {
-    const f = fixture(t);
+    const f = await fixture(t);
     f.resumeState.code = scenario === 'business-failure' ? 1 : 0;
     f.resumeState.body = scenario === 'business-failure'
       ? { ok: false, error: { type: 'api', code: 'FIXTURE_BUSINESS_FAILURE' } }
@@ -315,7 +315,7 @@ for (const scenario of ['success', 'business-failure', 'not-started'] as const) 
 
 for (const failure of ['spawnError', 'throwOnSpawn'] as const) {
   test(`startup keeps the manual retry contract when the new process cannot start (${failure})`, async t => {
-    const f = fixture(t, '6.0.56', ['6.1.28']);
+    const f = await fixture(t, '6.0.56', ['6.1.28']);
     f.resumeState[failure] = true;
     const signals: NodeJS.Signals[] = process.platform === 'win32'
       ? ['SIGINT', 'SIGTERM']
@@ -341,7 +341,7 @@ for (const failure of ['spawnError', 'throwOnSpawn'] as const) {
 }
 
 test('startup mirrors the resumed child signal without retrying or reporting synchronization failure', async t => {
-  const f = fixture(t);
+  const f = await fixture(t);
   f.resumeState.signal = 'SIGTERM';
   const kills: Array<[number, string | number | undefined]> = [];
   t.mock.method(process, 'kill', (pid, signal) => { kills.push([pid, signal]); return true; });
@@ -354,7 +354,7 @@ test('startup mirrors the resumed child signal without retrying or reporting syn
 });
 
 test('a resumed process skips compatibility requests even when its target differs', async t => {
-  const f = fixture(t, '6.1.28', ['6.0.56']);
+  const f = await fixture(t, '6.1.28', ['6.0.56']);
   process.env.AE_CLI_NO_COMPAT_CHECK = '1';
   t.after(() => { delete process.env.AE_CLI_NO_COMPAT_CHECK; });
   assert.deepEqual((await f.run()).result, { status: 'continue' });
@@ -369,7 +369,7 @@ for (const [current, target, direction] of [
   ['6.1.25', '6.1.24', 'downgrade'],
 ]) {
   test(`startup synchronizes ${current} to ${target} with matching Skills`, async t => {
-    const f = fixture(t, current, [target]);
+    const f = await fixture(t, current, [target]);
     const { result } = await f.run();
     assert.deepEqual(result, { status: 'synced', current, expected: target, cluster: target.startsWith('6.0.') ? '6.0' : '6.1', direction,
       entrypoint: fs.realpathSync(path.join(f.packageRoot, 'bin', 'ae-cli.js')) });
@@ -386,7 +386,7 @@ for (const [current, target, direction] of [
 }
 
 test('automatic upgrade does not restore Skills that fresh config explicitly closes', async t => {
-  const f = fixture(t, '6.0.54', ['6.1.24']);
+  const f = await fixture(t, '6.0.54', ['6.1.24']);
   fs.cpSync(path.join(f.packageRoot, 'skills'), f.skillsDirectory, { recursive: true });
   f.setBusinesses({ agent: false });
   const { result } = await f.run();
@@ -396,7 +396,7 @@ test('automatic upgrade does not restore Skills that fresh config explicitly clo
 });
 
 test('external-token version replacement preserves global Skill files and does not create Skill state', async t => {
-  const f = fixture(t, '6.0.54', ['6.1.24']);
+  const f = await fixture(t, '6.0.54', ['6.1.24']);
   fs.cpSync(path.join(f.packageRoot, 'skills'), f.skillsDirectory, { recursive: true });
   const file = path.join(f.skillsDirectory, 'ae-agent', 'references', 'release.md');
   const before = fs.readFileSync(file, 'utf8');
@@ -414,7 +414,7 @@ test('external-token version replacement preserves global Skill files and does n
 });
 
 test('external-token Skill repair continues without claiming synchronization or clearing pending Skills', async t => {
-  const f = fixture(t, '6.0.54', ['6.0.54']);
+  const f = await fixture(t, '6.0.54', ['6.0.54']);
   process.env.AE_CLI_TOKEN = 'cli_autosync_fixture';
   process.env.AE_CLI_TOKEN_HOST = f.host;
   t.after(() => { delete process.env.AE_CLI_TOKEN; delete process.env.AE_CLI_TOKEN_HOST; });
@@ -437,7 +437,7 @@ test('external-token Skill repair continues without claiming synchronization or 
 
 for (const version of ['6.0.54-rc.1', '6.0.54+build.1', '6.0.54junk', '6.0.54.1']) {
   test(`startup leaves non-release source ${version} untouched`, async t => {
-    const f = fixture(t, version);
+    const f = await fixture(t, version);
     assert.deepEqual((await f.run()).result, { status: 'continue' });
     assert.equal(f.calls.length, 0);
     assert.equal(f.fetchCalls(), 1);
@@ -446,7 +446,7 @@ for (const version of ['6.0.54-rc.1', '6.0.54+build.1', '6.0.54junk', '6.0.54.1'
 
 for (const version of ['6.1.24-rc.1', '6.1.24+build.1', '6.1.24junk', '6.1.24.1', '06.1.24']) {
   test(`startup leaves non-release target ${version} untouched`, async t => {
-    const f = fixture(t, '6.0.54', [version]);
+    const f = await fixture(t, '6.0.54', [version]);
     assert.deepEqual((await f.run()).result, { status: 'continue' });
     assert.equal(f.calls.length, 0);
     assert.equal(f.fetchCalls(), 1);
@@ -455,7 +455,7 @@ for (const version of ['6.1.24-rc.1', '6.1.24+build.1', '6.1.24junk', '6.1.24.1'
 }
 
 test('startup rejects a target that becomes non-release during live confirmation', async t => {
-  const f = fixture(t, '6.0.54', ['6.1.24', '6.1.25-rc.1']);
+  const f = await fixture(t, '6.0.54', ['6.1.24', '6.1.25-rc.1']);
   assert.deepEqual((await f.run()).result, { status: 'continue' });
   assert.equal(f.fetchCalls(), 2);
   assert.equal(f.calls.length, 0);
@@ -463,7 +463,7 @@ test('startup rejects a target that becomes non-release during live confirmation
 });
 
 test('startup installs the live target instead of a fresh cached target', async t => {
-  const f = fixture(t, '6.0.54', ['6.1.25']);
+  const f = await fixture(t, '6.0.54', ['6.1.25']);
   f.cache('6.1.24');
   const { result } = await f.run();
   assert.equal(result.status, 'synced');
@@ -479,7 +479,7 @@ for (const [label, previous, confirmed, installed, expected] of [
   ['does not add missing Skills when businesses is absent', false, undefined, false, false],
 ] as const) {
   test(`fresh compatibility cache ${label}`, async t => {
-    const f = fixture(t, '6.0.55', ['6.0.56'], packageName, { dataops: true, claude: true });
+    const f = await fixture(t, '6.0.55', ['6.0.56'], packageName, { dataops: true, claude: true });
     const source = path.join(f.packageRoot, 'skills', 'ae-dataops');
     if (installed) {
       for (const target of f.skillTargets) {
@@ -510,7 +510,7 @@ for (const [label, previous, confirmed, installed, expected] of [
 }
 
 test('fresh compatibility cache preserves the business snapshot when live confirmation fails', async t => {
-  const f = fixture(t, '6.0.55', [null], packageName, { dataops: true, claude: true });
+  const f = await fixture(t, '6.0.55', [null], packageName, { dataops: true, claude: true });
   const previous = { agent: true, dataops: false };
   rememberBusinessConfig(f.host, 'cli_autosync_fixture', previous);
   const before = fs.readFileSync(path.join(configDirectory, 'business-config.json'), 'utf8');
@@ -527,7 +527,7 @@ test('fresh compatibility cache preserves the business snapshot when live confir
 });
 
 test('a newer environment refresh supersedes a delayed automatic version confirmation', async t => {
-  const f = fixture(t, '6.0.55', ['6.0.56'], packageName, { dataops: true, claude: true });
+  const f = await fixture(t, '6.0.55', ['6.0.56'], packageName, { dataops: true, claude: true });
   const source = path.join(path.dirname(repositoryPackage), 'skills', 'ae-dataops');
   for (const target of f.skillTargets) {
     fs.cpSync(source, path.join(target.directory, 'ae-dataops'), { recursive: true });
@@ -535,9 +535,10 @@ test('a newer environment refresh supersedes a delayed automatic version confirm
   const businesses = { agent: true, dataops: true };
   rememberBusinessConfig(f.host, 'cli_autosync_fixture', businesses);
   f.cache('6.0.56');
-  const deferred = deferredConfigResponse(t, f.host);
+  const deferred = deferredConfigResponse();
+  f.setConfigResponse(deferred.respond);
   const older = f.run();
-  await deferred.started;
+  await deferred.waitForRequest(older);
   let newer: Awaited<ReturnType<typeof refreshEnvironmentConfig>>;
   try {
     newer = await refreshEnvironmentConfig(f.host, { fetchConfig: async () => ({
@@ -558,13 +559,14 @@ test('a newer environment refresh supersedes a delayed automatic version confirm
 
 for (const change of ['active host', 'CLI token'] as const) {
   test(`a changed ${change} invalidates a delayed automatic version confirmation`, async t => {
-    const f = fixture(t, '6.0.55', ['6.0.56'], packageName, { dataops: true, claude: true });
+    const f = await fixture(t, '6.0.55', ['6.0.56'], packageName, { dataops: true, claude: true });
     const businesses = { agent: true, dataops: true };
     rememberBusinessConfig(f.host, 'cli_autosync_fixture', businesses);
     f.cache('6.0.56');
-    const deferred = deferredConfigResponse(t, f.host);
+    const deferred = deferredConfigResponse();
+    f.setConfigResponse(deferred.respond);
     const older = f.run();
-    await deferred.started;
+    await deferred.waitForRequest(older);
     if (change === 'active host') {
       saveConfig({ activeHost: 'https://new-context.example.invalid', hosts: {} });
     } else {
@@ -583,7 +585,7 @@ for (const change of ['active host', 'CLI token'] as const) {
 
 for (const cached of [false, true]) {
   test(`startup continues when live confirmation fails ${cached ? 'with' : 'without'} cache`, async t => {
-    const f = fixture(t, '6.0.54', cached ? [null] : ['6.1.24', null]);
+    const f = await fixture(t, '6.0.54', cached ? [null] : ['6.1.24', null]);
     if (cached) f.cache('6.1.24');
     assert.deepEqual((await f.run()).result, { status: 'continue' });
     assert.equal(f.fetchCalls(), cached ? 1 : 2);
@@ -592,7 +594,7 @@ for (const cached of [false, true]) {
 }
 
 test('startup respects the automatic retry limit and continues the command', async t => {
-  const f = fixture(t);
+  const f = await fixture(t);
   fs.mkdirSync(configDirectory, { recursive: true });
   const now = new Date();
   fs.writeFileSync(path.join(configDirectory, 'version-sync.json'), JSON.stringify({ hosts: {
@@ -606,21 +608,21 @@ test('startup respects the automatic retry limit and continues the command', asy
 
 for (const command of ['auth', 'config', 'install', 'update']) {
   test(`startup never auto-installs while running ${command}`, async t => {
-    const f = fixture(t);
+    const f = await fixture(t);
     assert.deepEqual((await f.run(['node', 'ae-cli', command])).result, { status: 'continue' });
     assert.equal(f.calls.length, 0);
   });
 }
 
 test('startup preserves the internal distribution', async t => {
-  const f = fixture(t, '6.0.54', ['6.1.24'], '@tant/ae-cli');
+  const f = await fixture(t, '6.0.54', ['6.1.24'], '@tant/ae-cli');
   assert.deepEqual((await f.run()).result, { status: 'continue' });
   assert.equal(f.calls.length, 0);
 });
 
 for (const flag of ['--help', '--version', '--no-update-check']) {
   test(`startup skips compatibility requests for ${flag}`, async t => {
-    const f = fixture(t);
+    const f = await fixture(t);
     assert.deepEqual((await f.run(['node', 'ae-cli', flag])).result, { status: 'continue' });
     assert.equal(f.fetchCalls(), 0);
     assert.equal(f.calls.length, 0);
@@ -628,7 +630,7 @@ for (const flag of ['--help', '--version', '--no-update-check']) {
 }
 
 test('startup skips compatibility requests inside an AE sandbox', async t => {
-  const f = fixture(t);
+  const f = await fixture(t);
   process.env.SANDBOX_RUNTIME_ROOT = testHome;
   t.after(() => { delete process.env.SANDBOX_RUNTIME_ROOT; });
   assert.deepEqual((await f.run()).result, { status: 'continue' });

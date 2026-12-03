@@ -14,7 +14,7 @@ ae-cli analysis drilldown-entities run \
   --coordinate '<merged returned row/column/metric coordinate>' \
   [--properties '[{...}]'] \
   [--preview-rows 100] \
-  [--timeout-seconds 120]
+  [--timeout-seconds 30]
 ```
 
 `--project-id` must be the project used by the synchronous preview and must match the stored query context. The context, source, and coordinate must all come from that same preview. First call `analysis query-context get`; select a visible row from its `row_options`, a drillable column from `column_options`, and the relevant metric option, then shallow-merge their coordinate fragments. Never send `row_index`, `column_index`, `values`, `label`, `target_id`, raw QP, or a coordinate derived from an export file.

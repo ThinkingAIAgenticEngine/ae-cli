@@ -8,7 +8,7 @@ For full data, read [export handling](analysis_data_export.md) and use this `exp
 
 Do not use this command for bounded inline previews; use `dashboard-report-data run` when the requested result fits the sync data retrieval rule.
 
-Export uses the native full-download path and always bypasses query cache. The published `--use-cache true|false` flag remains a deprecated compatibility no-op; the server reports it in `meta.deprecated_fields`, `meta.ignored_fields`, and `meta.warnings` when supplied. Cache selection remains effective for bounded `dashboard-report-data run` queries.
+Pass `--use-cache true` to reuse a valid, complete result for a supported dashboard report. A scheduled refresh can populate this cache for standard SQL reports on the current cluster with text, Boolean and ordinary numeric columns. The same user's authorized SQL, data permissions and timezone must match. If the cache is missing, expired, incomplete or unsuitable for the report, the server runs a fresh full export. Omitting the flag or passing `false` always requests a fresh export. Bounded `dashboard-report-data run` continues to default to cache reads.
 
 Command:
 

@@ -35,7 +35,7 @@ Verification parses YAML/frontmatter and compares expected files in the shared g
 - Unrelated PromptScript/Eve project-only diagnostics and their failure summary are handled internally and not displayed as user warnings after verification succeeds.
 - YAML errors, missing or stale files, supported-client installation errors, CLI version mismatch, and unsuccessful processes remain failures.
 
-`--format json` emits one report on stdout. Progress goes to stderr. Reports include `ok`, `dry_run`, `cli.package/version/path/verified`, `skills.directory/expected_count/installed_count/missing/source/version/failures/attempts`, `auth.host/authenticated`, and `next_steps`. A verified installation can also report `next_action`, localized choices in `interaction`, and `local_language`. When provided, `onboarding_skill_path` points to the onboarding Skill in the verified package. The optional `existing_account_options` supplies deployment and SaaS choices when the installer prompts for an account without a supplied host. Counts refer to unique Skills in the global directory. Use `--format table` for a human summary. Dry runs make no subprocess calls or installation/configuration writes.
+`--format json` emits one report on stdout. Progress goes to stderr; raw subprocess logs are not forwarded. Reports include `ok`, `dry_run`, `cli.package/version/path/verified`, `skills.directory/expected_count/installed_count/missing/source/version/failures/attempts`, `auth.host/authenticated`, and `next_steps`. Counts refer to unique Skills in the global directory. Use `--format table` for a human summary. Dry runs make no subprocess calls or installation/configuration writes.
 
 `install --dry-run --format json` returns that report directly, with a root-level `commands` array. `update --dry-run --format json` keeps the command envelope (`ok` and `data`); its `data` includes `action`, `dryRun`, `target`, optional `host`, `commands`, and `skillsSources`.
 
@@ -43,40 +43,24 @@ Each `commands` array describes the current installation plan; `skillsSources` l
 
 The managed synchronizer uses the verified package source. Replaying historical GitHub fallback or `skills add --copy` commands would bypass business selection and copy protection.
 
-## Start using AE in an Agent
-
-For choices in this section, use the Agent’s native picker. In Codex, use the blocking `request_user_input` when available, or `request_user_input_async` otherwise. If the picker returns before the user answers, use the host’s wait mechanism and keep the turn open until the user chooses or dismisses it. If the picker is unavailable or fails, ask the same question with its options in chat and resume on the user’s reply.
-
-For confirmed United States (`us`) onboarding, use English (`en-US`) from the first account choice regardless of the conversation or device language. For other markets, use the requested display language or the user's conversation language.
-
-If the user asks to install AE CLI, run the installer and report the verification result. If the user ran `npm install -g`, locate the requested version's executable and run `ae-cli install --format json` with it to sync and verify the matching global Skills.
-
-1. Check `ok: true`, `dry_run: false`, `cli.verified: true`, and `skills.status: "success"`. On success, report the verified version and installed Skill count. For a fresh 6.1 installation, continue in the same turn even when the request only asks to install. For an installation on another release line, continue when the user asks for onboarding, signup, or sign-in. For `ae-cli update`, a dry run, or incomplete verification, report the result and stop. Include the status and affected Skills if synchronization failed or was skipped.
-2. After a verified fresh install, use `next_action` to choose the next step. For `choose_account`, present the question and options from `interaction` in the onboarding language. On older versions, offer **Create an AE account** and **Sign in to my existing AE account**. A user who does not know their original AE URL can return to signup. For `check_onboarding`, run `ae-cli analysis onboarding progress --format json` with the signed-in host. Offer the current Demo only when it returns `not_started` or `in_progress`. For `completed`, `disabled`, or `unavailable`, give short help with the available AE capabilities or continue the user's stated task. Wait for confirmation before opening signup or starting a Demo. For `check_authentication`, a missing `next_action`, or an existing installation without a current report, run `ae-cli auth status --format json` with the verified executable. Use the user's supplied `--host` when applicable. If the check fails, explain the result and confirm the intended environment before starting signup or login.
-3. Follow the route the user requested.
-   - For onboarding on an existing installation, first check authentication on the requested or active host. If the account route is open and there is no signed-in account, show **Create an AE account** and **Sign in to my existing AE account** in the onboarding language. Wait for their choice before opening a browser or starting login. This also applies when a test host is specified.
-   - For an existing-account login, use step 5 and prioritize the user's confirmed login address or intended signed-in account.
-   - For a direct signup request, use step 4. For an explicit onboarding or walkthrough request, use the signed-in environment when available and the user has not requested a new account. For onboarding that requires signup, read `references/about-ae.md` next to the Skill at `onboarding_skill_path` and show the localized **Create an AE account** and **Learn about AE** choices in the Agent's native picker. Without the report field, locate the Skill under `skills/ae-onboarding/` in the verified package. The package root is one directory above the `bin/` directory containing `cli.entrypoint`. Use chat choices if the picker is unavailable. Wait for their choice before opening the website or starting the CLI onboarding command.
-   - For **Learn about AE**, show the introduction and available official resources in the display language. Then offer **Create an AE account** and wait. Use step 4 after the user chooses it.
-4. For a new account, follow **Website signup** in `references/onboarding_run.md` next to the onboarding Skill. Use the requested or confirmed free market and pass the selected market and onboarding language through website verification. Resume with the returned `session_id`.
-5. For an existing account, follow **Existing account sign-in** in the same reference. Use the user's original AE environment if confirmed. Otherwise use the report's `existing_account_options` or the options from the initial local dry run, and wait for the user to confirm a route. Once authorized, confirm the expected host and account with `ae-cli auth status` and check `ae-cli analysis onboarding progress --format json` on that host.
-
 ## Host and login
 
-`--host` is optional. It delegates status checks to the existing auth command; it does not independently save credentials or change the active host. Being logged out does not make a verified installation fail.
+`--host` is optional. The installer delegates status checks to `auth status`. A verified installation can succeed while the CLI is signed out.
+
+Use the following flow to sign in or when the `CREDENTIAL_STORE_UNREADABLE` hint directs you to reauthorize. Follow the hint first if it reports a directory access problem or a credential write in progress.
 
 ```bash
 ae-cli auth login --host <AE_HOST> --no-wait
 ```
 
-Open the returned `verification_url` in the system default browser once. In an Agent, use its native picker for **“I approved CLI access”** or **“I need help authorizing the CLI.”** If opening fails, give the user the link. After the user confirms, run these commands in the same turn.
+Show the returned `verification_url` to the user. After browser authorization:
 
 ```bash
 ae-cli auth login --host <AE_HOST> --device-code <DEVICE_CODE>
 ae-cli auth status --host <AE_HOST>
 ```
 
-Never print, copy, or manually save any token.
+Ordinary login obtains a CLI token after browser authorization and validates it when the server supports validation. Before saving the new credentials, it backs up unreadable files for that host in a private directory under `~/.ae-cli/secure-tokens/`. Cancelled or failed authorization preserves the original files. `CLI_CREDENTIAL_SAVE_FAILED` means authorization completed and the local save failed. Address the local issue in the hint and retry login. Keep token values private.
 
 ## Business selection after login
 
@@ -119,19 +103,12 @@ The newer command orchestrates the work; the installed target remains the host-r
 Prefer the unified installer. For a specific client or source diagnosis, advanced users can still invoke the external Skills tool directly:
 
 ```bash
-npx -y skills@1.5.12 add <INSTALLED_CLI_SKILLS_PATH> -g -y --agent codex --skill ae-analysis
+npx -y skills@1.5.12 add <INSTALLED_CLI_SKILLS_PATH> -g -y --agent codex
 npx -y skills@1.5.12 list -g --json
 ```
 
-Choose the specific Skill you are troubleshooting. The onboarding Skill is loaded from the CLI package when a new user starts onboarding. Raw manual-tool output is not the AE installer's final result. Do not infer completeness from the list alone, delete unrelated Skills, or overwrite a source link to resolve a conflict.
-
-## AE CLI support
-
-- **United States** — [ThinkingAI website](https://thinkingai.io/) or [support.us@thinkingai.io](mailto:support.us@thinkingai.io)
-- **China** — [ThinkingAI China website](https://www.thinkingai.cn/) or call **400-086-0901**
+Raw manual-tool output is not the AE installer's final result. Do not infer completeness from the list alone, delete unrelated Skills, or overwrite a source link to resolve a conflict.
 
 ## AI installation prompt
 
-> Install AE CLI and its matching global Skills with `npx @thinkingai/ae-cli@latest install --format json`. Use the version and registry I supply, if any. Verify the installation and report the CLI version and Skill count. After a verified fresh 6.1 install, use `next_action` to continue in this turn. If it is `choose_account`, show the account choices from `interaction` and wait for my selection. Follow [Start using AE in an Agent](#start-using-ae-in-an-agent) for the next step or when I ask for onboarding, signup, or sign-in.
-
-To select the 6.1 release line explicitly, use `npx @thinkingai/ae-cli@latest-6.1 install --format json` in the same prompt.
+> Install AE CLI and its matching Skills globally. Check Node.js 20+, npm, and npx without changing my default Node version. Run `npx @thinkingai/ae-cli@latest install --format json`, adding `--host <AE_HOST>` only if I supplied a host. No Agent selection is needed. Judge success by the installer's final `ok`, CLI verification, and global Skills verification. The installer handles unrelated project-only client diagnostics internally. If installation fails, report the named Skills and reasons; do not hide YAML errors, missing files, or actual installation failures. Do not modify project files, delete unrelated Skills, use sudo, overwrite an npm source link, or print/copy/save tokens. After successful installation, guide me through device-code login if needed and wait for browser authorization. Then use `ae-cli update --host <AE_HOST>` to match the environment. If an older CLI cannot finish its update, use `npx @thinkingai/ae-cli@latest update --host <AE_HOST>` to retain exact host-version selection. Report the installed version, global Skills directory, verified Skill count, and authentication status.

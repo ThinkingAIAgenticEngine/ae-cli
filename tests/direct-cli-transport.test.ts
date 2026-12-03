@@ -83,6 +83,13 @@ test('direct HTTP preserves source, identity, context, original transports and s
       await getFromMainApp('/api/sandbox/models');
       assert.equal(requests.at(-1)!.headers['x-task-cli-grant'], sandbox ? taskContext.grant : undefined);
       assert.equal(requests.at(-1)!.headers['x-sandbox-secret-key'], undefined);
+      const create = await fetchSigned({ method: 'POST', path: '/api/cli/automation/v1', body: JSON.stringify({ triggerType: 'signal' }) });
+      await create.text();
+      assert.equal(requests.at(-1)!.headers['x-task-cli-grant'], undefined);
+      assert.equal(requests.at(-1)!.headers.origin, undefined);
+      const scheduled = await fetchSigned({ method: 'POST', path: '/api/cli/automation/v1', body: JSON.stringify({ triggerType: 'scheduled' }) });
+      await scheduled.text();
+      assert.equal(requests.at(-1)!.headers['x-task-cli-grant'], undefined);
       const kbContext = { host: () => host, str: () => undefined } as unknown as RuntimeContext;
       for (const operation of ['read', 'grep', 'index', 'list', 'ask']) {
         await kbApi(kbContext, 'POST', `/agent/api/external/knowledge-bases/${operation}`);
@@ -143,5 +150,34 @@ test('direct HTTP preserves source, identity, context, original transports and s
     for (const key of Object.keys(process.env)) if (!(key in original)) delete process.env[key];
     Object.assign(process.env, original);
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('HTTPS automation creation sends no portal or task grant from the CLI or a conversation', async (t) => {
+  const previousFile = process.env.AE_CLI_TOKEN_FILE;
+  const previousToken = process.env.AE_CLI_TOKEN;
+  const root = await mkdtemp(path.join(tmpdir(), 'ae-cli-create-'));
+  const file = path.join(root, 'cli-token.json');
+  delete process.env.AE_CLI_TOKEN;
+  process.env.AE_CLI_TOKEN_FILE = file;
+  t.after(async () => {
+    if (previousFile === undefined) delete process.env.AE_CLI_TOKEN_FILE;
+    else process.env.AE_CLI_TOKEN_FILE = previousFile;
+    if (previousToken !== undefined) process.env.AE_CLI_TOKEN = previousToken;
+    await rm(root, { recursive: true, force: true });
+  });
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({ ok: true }));
+  const portal = 'https://portal.example:8443';
+  const taskContext = { version: 1, grant: 'test.proof', executionId: 'run', sandboxId: 'sandbox', companyId: 'company' };
+  for (const context of [undefined, taskContext]) {
+    await writeFile(file, JSON.stringify({ url: portal, token: 'cli_synthetic_test', taskContext: context }));
+    await fetchSigned({ method: 'POST', path: '/api/cli/automation/v1', body: '{"triggerType":"signal"}' });
+    const [destination, init] = fetch.mock.calls.at(-1)!.arguments;
+    const headers = new Headers(init?.headers);
+    assert.equal(new URL(String(destination)).origin, portal);
+    assert.equal(headers.get('Origin'), null);
+    assert.equal(headers.get('X-Task-CLI-Grant'), null);
+    assert.equal(headers.get('cli-token'), 'cli_synthetic_test');
+    assert.equal(init?.redirect, 'error');
   }
 });

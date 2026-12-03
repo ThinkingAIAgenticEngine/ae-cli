@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { createHash } from 'node:crypto';
-import { Agent } from 'undici';
+import { Agent, fetch as undiciFetch, type Response } from 'undici';
 import { getActiveHost, getConfigDir } from './config.js';
 import { peekCliToken } from './cli-token.js';
 import { isAeSandboxRuntime } from './sandbox-runtime.js';
@@ -110,9 +110,9 @@ function hostKey(host: string): string {
 }
 
 export function isCompatCacheStale(entry: CompatHostCache | undefined, now = Date.now()): boolean {
-  if (!entry?.lastFetchedAt) return true;
-  const age = now - new Date(entry.lastFetchedAt).getTime();
-  return age >= CHECK_INTERVAL_MS;
+  if (typeof entry?.lastFetchedAt !== 'string') return true;
+  const age = now - Date.parse(entry.lastFetchedAt);
+  return !Number.isFinite(age) || age < 0 || age >= CHECK_INTERVAL_MS;
 }
 
 export function shouldNotifyCompat(entry: CompatHostCache | undefined, now = Date.now()): boolean {
@@ -174,7 +174,6 @@ export interface CliConfigResult {
 export async function fetchCliConfig(
   host: string,
   cliToken: string,
-  signal?: AbortSignal,
 ): Promise<CliConfigResult | null> {
   const url = new URL(CLI_CONFIG_PATH, host.endsWith('/') ? host : `${host}/`);
   const external = readExternalCliToken(host)?.token === cliToken;
@@ -184,9 +183,6 @@ export async function fetchCliConfig(
   const dispatcher = new Agent({ connect: { timeout: FETCH_TIMEOUT_MS } });
   let cleanup: Promise<void> | undefined;
   const destroy = (): Promise<void> => cleanup ??= dispatcher.destroy().catch(() => {});
-  const abort = () => { controller.abort(); void destroy(); };
-  signal?.addEventListener('abort', abort, { once: true });
-  if (signal?.aborted) abort();
   const timer = setTimeout(() => {
     controller.abort();
     void destroy();
@@ -198,9 +194,9 @@ export async function fetchCliConfig(
       signal: controller.signal,
       headers: { Accept: 'application/json', ...(external ? { 'cli-token': cliToken } : {}), ...internalCallSourceHeaders() },
       ...externalCliTokenRequestOptions(url.toString()),
-      ...(signal ? { redirect: 'error' as const } : {}),
     };
-    resp = await fetch(url.toString(), options);
+    // Use the same Undici implementation for fetch and its dispatcher.
+    resp = await undiciFetch(url.toString(), options);
     if (!resp.ok) return null;
     const body = (await resp.json()) as { data?: CliConfigPayload } & CliConfigPayload;
     const data = body.data ?? body;
@@ -220,10 +216,8 @@ export async function fetchCliConfig(
         : {}),
     };
   } catch {
-    signal?.throwIfAborted();
     return null;
   } finally {
-    signal?.removeEventListener('abort', abort);
     clearTimeout(timer);
     // Start destroying our own connections before awaiting an unread response body.
     const destroyed = destroy();

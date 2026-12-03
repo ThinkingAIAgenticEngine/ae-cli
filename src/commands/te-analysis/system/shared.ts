@@ -58,6 +58,7 @@ const backendConfirmationCapabilities = new Set([
   'system.mfa.update',
   'system.member_mfa.unbind',
   'system.query_task.cancel',
+  'system.query_task.cancel_batch',
   'system.query_alert_rule.update',
   'system.ops_alert_contact.delete',
   'system.smtp.delete',

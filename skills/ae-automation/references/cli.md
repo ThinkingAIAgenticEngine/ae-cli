@@ -1,6 +1,6 @@
 # Automation command contract
 
-Shared workspace automations require an enabled company Team. Personal Teams can be used in personal workspaces. Validate the saved workspace and target in the server dry-run.
+A Team target in a shared workspace must be an enabled company Team. Personal Teams can be used in personal workspaces. Validate the saved workspace and target in the server dry-run.
 
 Transition status: transitional
 Owning module: te-claude automation and team scheduling
@@ -11,7 +11,7 @@ Exit condition: equivalent gateway capabilities preserve permissions, idempotenc
 
 ## Discovery and management
 
-- `ae-cli automation list [--agent-space-id ID] [--target-type agent|team] [--q NAME] [--status active|paused] [--limit 20] [--cursor CURSOR]`
+- `ae-cli automation list [--agent-space-id ID] [--target-type agent|team] [--trigger-type scheduled|manual|signal] [--q NAME] [--status active|paused] [--limit 20] [--cursor CURSOR]`
 - `ae-cli automation get --id ID`
 - `ae-cli automation create --target-type agent --agent-id ID --name NAME --message TEXT --schedule-kind daily --time 09:00 [--model MODEL_CONFIG_ID] [--effort adaptive|low|medium|high|max] [--reuse-conversation true|false]`
 - `ae-cli automation create --target-type team --team-id ID --name NAME --message TEXT --trigger-type manual [--scope JSON] [--channels JSON_ARRAY]`
@@ -64,7 +64,23 @@ Agent and Agent Team both accept `--channels '["feishu","slack"]'`, `--feishu-ch
 
 Automation requests use the current user's `cli-token`, including in a shared sandbox. They do not infer an owner from `SandboxUser` or fall back to a different member. `--agent-space-id` takes precedence over `TE_AGENT_CURRENT_AGENT_SPACE_ID` or the current AgentSpace working directory. When the shell has changed directories, `TE_AGENT_CONVERSATION_ID` resolves the space through the existing authenticated workspace target API; a resolution failure never falls back to the personal space. Membership and write permissions are enforced by the server.
 
-For conversational creation, keep the supplied prompt editable until the user sends it. Resolve missing or ambiguous targets, then run `automation create --dry-run` and present the complete draft. Wait for the user to approve that specific preview before the real create, including paused tasks. Each new task in the same chat and each revised configuration requires a fresh preview and confirmation. A clarification or an earlier approval does not authorize this write. After saving, share the complete `detailPath` returned by `automation get`, including the space query. A single Agent inherits its model unless explicitly overridden. Include its reasoning depth (adaptive by default) in the confirmation and ask only about ambiguous or conflicting depth requests. For an Agent Team, ignore any requested depth and state that the team uses its own settings. Omit `--trigger-immediately` unless the user requests an immediate run.
+For conversational creation, keep the supplied prompt editable until the user sends it. Resolve missing or ambiguous targets, then run `automation create --dry-run` and present the complete draft. Wait for the user to approve that specific preview before the real create, including paused tasks. Each new task in the same chat and each revised configuration requires a fresh preview and confirmation. A clarification or an earlier approval does not authorize this write. After saving, verify the task with `automation get`. In AE chat, leave the management URL out of the answer. The chat attaches it from the structured result of the successful create. A single Agent inherits its model unless explicitly overridden. Include its reasoning depth (adaptive by default) in the confirmation and ask only about ambiguous or conflicting depth requests. For an Agent Team, ignore any requested depth and state that the team uses its own settings. Omit `--trigger-immediately` unless the user requests an immediate run.
+
+## Links in chat
+
+For the actual `ae-cli automation create` in AE chat, use this output selection so long task instructions cannot truncate the creation receipt. Run the command directly and keep its stdout intact.
+
+```bash
+--format json --jq '{automation: (.automation | {id, name, targetType, agentSpaceId, detailPath}), execution}'
+```
+
+Example of the resulting receipt:
+
+```json
+{"ok":true,"data":{"automation":{"id":"payments","name":"Payment alerts","targetType":"agent","agentSpaceId":"finance","detailPath":"/tenant/agent/workspace/automations/payments?agentSpaceId=finance"},"execution":null}}
+```
+
+AE chat uses `data.automation.detailPath` as the link target, including the deployment prefix and full query. Report the verified settings in prose. A separate request to look up an existing automation can use the `detailPath` from `automation get`.
 
 ## Multi-date examples
 
@@ -74,3 +90,45 @@ ae-cli automation update --id ID --target-type team --schedule-kind monthly --da
 ```
 
 Each schedule has one execution time. Select `[1,2,3,4,5]` for Monday–Friday or `[0,6]` for weekends; these are weekdays, not a regional holiday calendar. Five-field cron accepts equivalent comma-separated weekday or month-day lists, such as `17 9 * * 1,3,5` and `59 18 1,15,L * *`. `L` is supported only in the month-day field. Ranges, steps and multiple execution times are not supported. `get` returns the saved `cronExpression` and notification configuration. On a scheduled active task, `nextRunAt`, `scheduleTimeZone` and `serverUtcOffset` describe the server's next execution.
+
+## External webhook events
+
+A signal task accepts one Agent in a personal or shared workspace. It has no schedule or immediate run. Omitted busy policy defaults to `queue`. Use `skip` to record a skipped event when the task is busy. The trigger type is fixed after creation.
+
+```bash
+ae-cli automation create --target-type agent --agent-id AGENT --agent-space-id SPACE --name "Payment alerts" --message "Analyze the supplied payment alert" --trigger-type signal --queue-policy queue --dry-run
+# After the user approves, keep one UUID for this confirmed creation and any retry.
+ae-cli automation create --target-type agent --agent-id AGENT --agent-space-id SPACE --name "Payment alerts" --message "Analyze the supplied payment alert" --trigger-type signal --queue-policy queue --idempotency-key UUID
+ae-cli automation webhook get --id TASK
+ae-cli automation webhook update --id TASK --expected-auth-revision REVISION --queue-policy skip --hmac-enabled true --ip-allowlist '["192.0.2.0/24"]' --yes
+ae-cli automation run --id TASK --event-file event.json --dry-run
+ae-cli automation run --id TASK --event-file event.json --wait --timeout 300
+ae-cli automation run --id TASK --stdin < event.json
+ae-cli automation events get --id TASK --receipt-id RECEIPT
+ae-cli automation events cancel --id TASK --receipt-id RECEIPT --yes
+ae-cli automation runs result --id TASK --run-id RUN
+```
+
+For an editable Webhook draft, add `--form-link` to the create dry-run above. Only this explicit option includes the task instructions and form settings in `validation.formPath`. Copy the complete relative path as a Markdown link, including everything after `#`. The path opens a form in the validated space with the selected single Agent. Read the Agent ID from the current chat selection or resolve its localized display name with `agent +list-agents --q`. Do not issue a real create after a request for a form link.
+
+Dry-run checks the current user, space, Agent and settings. Event dry-run validates the input and delivery permission. Both leave credentials, receipts, Runs and notifications untouched. Actual creation accepts a caller-supplied UUID or generates one and returns it. After a lost response, resubmit the same UUID and identical creation fields. A revised configuration requires fresh approval and its own creation UUID.
+
+The event file or standard input (`--stdin` or `--event-file -`) must contain one raw UTF-8 JSON object up to 256 KiB. Preserve the sender's original bytes, including large numbers and nested fields. The service validates a stable string `id`, a string `source`, an object `data`, optional `type`, and optional ISO 8601 `time` with timezone. Duplicate JSON keys are rejected. This example starts the configured payment alert workflow when accepted for execution.
+
+```json
+{"id":"payment-alert-184","source":"payments","type":"payment.failed","data":{"paymentId":"184","amount":25}}
+```
+
+Use a distinct ID for each business event. Send it only on the user's explicit request. Web, CLI and chat use the signed-in user's task management and workspace run permissions. If an IP allowlist is configured, it must allow the source of the incoming request. The public endpoint requires the task's current Bearer token and any enabled HMAC signature. The CLI sends a business event with the user's CLI credentials. The automation runs as its creator.
+
+Every 202 includes a `conversationUrl` string equal to this automation's `detailPath`. It opens the task in its workspace. The same task path is returned for queued and skipped events and for a duplicate delivery. Preserve this root-relative path with its deployment prefix and workspace query. The `receiptId` identifies the individual event and is returned separately. For example, the task above can return this receipt when it is busy.
+
+```json
+{"receiptId":"receipt-184","eventId":"payment-alert-184","status":"accepted","disposition":"skipped","eventState":"skipped","taskState":"active","conversationUrl":"/tenant/agent/workspace/automations/payments?agentSpaceId=finance"}
+```
+
+After a lost response, resend the original event ID and identical contents. A duplicate returns the original receipt ID and the same task path. Read an individual event with `events get --id TASK --receipt-id RECEIPT`, even for events older than the first page. Use `runs get` or `runs result` with its linked Run ID. A skip, cancellation or pre-dispatch failure can finish without a Run. On 409, check the error code for a paused task, an ID/content conflict or a configuration change. On 429, honor `Retry-After`. Manual `--command-id`, manual execution and Run retry apply to other trigger types.
+
+`--wait` observes the receipt and then its Run under one deadline (300 seconds by default). A pause, timeout or observation error returns the accepted IDs for later lookup. Cancelling a queued receipt applies only before a Run exists. Stopping a linked Run uses the Run action and its permissions.
+
+`webhook get` displays a copyable Webhook URL when the CLI is connected to an HTTPS portal. It combines that portal with the public endpoint path returned by AE. A connection over HTTP displays the endpoint path. The response also includes the credential mask, version, auth revision, busy policy and permissions. Update only changed fields and supply the auth revision read from this task. To clear the IP allowlist use `--ip-allowlist '[]'`. Local task managers can deliberately run `ae-cli automation webhook credential --id TASK` to read the current secrets, or `ae-cli automation webhook rotate --id TASK --expected-version VERSION --expected-auth-revision REVISION --yes` to rotate them. Rotation invalidates the old credentials. On conflict or an uncertain response, read the current versions before deciding whether to retry. Keep actual secrets out of logs and shared output. In chat, return the management link for credential access or rotation.

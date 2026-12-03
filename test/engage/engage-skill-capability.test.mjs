@@ -196,6 +196,7 @@ const expectedSettingReferenceLinks = [
   'references/channel-touch-limits-save.md',
   'references/channel-update-config.md',
   'references/channel-test-send.md',
+  'references/client-channel-test.md',
   'references/channel-list.md',
   'references/channel-detail.md',
   'references/add-channel.md',
@@ -221,6 +222,7 @@ for (const link of expectedSettingReferenceLinks) {
 const expectedSettingCapabilityIds = [
   'engage-setting\\.channel\\.update-config',
   'engage-setting\\.channel\\.test-send',
+  'engage-setting\\.client_channel_test\\.\\{start,status,end\\}',
   'engage-setting\\.channel\\.list',
   'engage-setting\\.channel\\.get',
   'engage-setting\\.channel\\.create',
@@ -247,7 +249,8 @@ for (const idPattern of expectedSettingCapabilityIds) {
 }
 // Every new command must appear as a "<resource> <action>" token in the command-groups line.
 const expectedSettingCommandTokens = [
-  'channel update-config', 'channel test-send', 'channel list', 'channel get',
+  'channel update-config', 'channel test-send', 'client-channel-test start',
+  'client-channel-test status', 'client-channel-test end', 'channel list', 'channel get',
   'channel create', 'channel update-status', 'channel delete',
   'channel-touch-limits list', 'channel-touch-limits batch-update',
   'channel-touch-limits toggle', 'channel-touch-limits save',

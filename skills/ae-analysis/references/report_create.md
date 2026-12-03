@@ -4,7 +4,7 @@ Use when the user explicitly wants to create a saved analysis report from an AI 
 
 Do not use raw QP, `analysis_query`, `events`, `event_view`, or `visual_view`. The gateway accepts `model_type` plus AI QP `definition`.
 
-Read [`ai_models.md`](ai_models.md) for the single AI-facing model registry. Report create supports the 13 analysis models plus `tag` for saved tag report data.
+Read [`ai_models.md`](ai_models.md) for the single AI-facing model registry. Report create supports the 12 analysis models plus `tag` for saved tag report data.
 
 Command:
 
@@ -47,3 +47,5 @@ After creation, keep the `report_id` returned by this exact create response. If 
 After any successful report create, call `analysis-meta asset url-get` with that returned `report_id` and output its `markdown_link`.
 
 The capability schema includes model-specific nested definition validation. Unknown fields, including nested filter/time-range fields and diagnostic backing fields, are rejected instead of silently ignored. Use canonical snake_case keys and aggregation names such as `user_count`; event report metrics may additionally carry `display_name`. Inspect the report capability itself for the full saved-report definition schema.
+
+When working across versions, run `ae-cli capability inspect analysis.report.create --project-id <project_id>` and check the matching model schema. Omit each field the schema excludes. A saved [event report](ai_models/event.md#analysis-identity) uses the project's default report-level identity when root `analysis_entity` is unavailable. A saved [path report](ai_models/path.md#path-limits) uses the company limit for each unavailable field, `max_steps` or `max_nodes_per_step`.

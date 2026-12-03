@@ -516,15 +516,16 @@ await test('BI page data run has no invented row or block pagination flags', () 
   assert.match(biPanelPageDataRun.description, /same chart result cap as the UI/);
 });
 
-await test('dashboard and other sync queries publish distinct timeout defaults', () => {
-  const dashboardTimeout = dashboardReportDataRun.flags.find((flag) => flag.name === 'timeout-seconds')!;
-  assert.equal(dashboardTimeout.max, 180);
-  assert.match(dashboardTimeout.desc, /Default: 180/);
-
-  for (const command of [user('user-tag-member', 'list'), user('user-cluster-member', 'list')]) {
+await test('sync queries preserve accepted timeout input and describe the server budget', () => {
+  for (const command of [
+    dashboardReportDataRun,
+    user('user-tag-member', 'list'),
+    user('user-cluster-member', 'list'),
+  ]) {
     const timeout = command.flags.find((flag) => flag.name === 'timeout-seconds')!;
+    assert.equal(timeout.min, 1);
     assert.equal(timeout.max, 180);
-    assert.match(timeout.desc, /Default: 120/);
+    assert.match(timeout.desc, /server applies its deployment limit/);
   }
 });
 
@@ -568,15 +569,15 @@ await test('dashboard report-data help warns that SQL reports ignore shared over
   }
 });
 
-await test('dashboard report-data export retains deprecated cache input while run keeps cache selection', async () => {
+await test('dashboard report-data export opts in to complete cached results while run defaults to cache', async () => {
   assert.equal(flagNames(dashboardReportDataExport).includes('use-cache'), true);
   assert.equal(flagNames(dashboardReportDataRun).includes('use-cache'), true);
   const exportCache = dashboardReportDataExport.flags.find((flag) => flag.name === 'use-cache')!;
   const runCache = dashboardReportDataRun.flags.find((flag) => flag.name === 'use-cache')!;
   assert.equal(exportCache.type, 'boolean');
   assert.equal(exportCache.required, false);
-  assert.match(exportCache.desc, /deprecated.*no.op/i);
-  assert.match(exportCache.desc, /bypass query cache/i);
+  assert.match(exportCache.desc, /complete, valid cache/i);
+  assert.match(exportCache.desc, /Default: false/);
   assert.match(runCache.desc, /Default: true/);
   assert.doesNotMatch(runCache.desc, /deprecated|no.op/i);
 

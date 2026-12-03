@@ -9,10 +9,10 @@ Do not use this command when completeness matters, the result size is unknown, o
 Command:
 
 ```bash
-ae-cli analysis bi-panel-page-data run --project-id <project_id> --panel-id <panel_id> --page-key <page_key> --result-type charts [--chart-ids '["chart1"]'] [--timeout-seconds 120]
+ae-cli analysis bi-panel-page-data run --project-id <project_id> --panel-id <panel_id> --page-key <page_key> --result-type charts [--chart-ids '["chart1"]'] [--timeout-seconds 30]
 ```
 
-Input sends `project_id`, `panel_id`, `page_key`, `result_type`, and optional control, cache, request, and timeout fields. `--timeout-seconds` defaults to 120 and is capped at 180. There are no row/block paging flags. Chart results use the configured top-N when enabled, otherwise the BI UI default cap of 20,000 rows, and return `has_more`. The routing rule lives in [`analysis_data_retrieval.md`](analysis_data_retrieval.md).
+Input sends `project_id`, `panel_id`, `page_key`, `result_type`, and optional control, cache, request, and timeout fields. `--timeout-seconds` accepts 1–180. The deployment may apply a shorter synchronous budget. There are no row/block paging flags. Chart results use the configured top-N when enabled, otherwise the BI UI default cap of 20,000 rows, and return `has_more`. The routing rule lives in [`analysis_data_retrieval.md`](analysis_data_retrieval.md).
 
 Output is the gateway envelope. `data` contains bounded inline page data.
 

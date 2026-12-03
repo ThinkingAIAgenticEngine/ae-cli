@@ -36,6 +36,7 @@ function fixture() {
     nativeAvailable?: boolean; platform?: string; readDenied?: string; renameFails?: boolean; renameDenied?: string;
     systemEnv?: Record<string, string>; regOnPath?: boolean;
     beforeRename?: (from: string, to: string) => void; stageDenied?: string;
+    nativeUuid?: string; backupDenied?: boolean; beforeOpen?: (file: string) => void;
   } = {}) {
     const platform = options.platform ?? 'darwin';
     const module = { exports: {} };
@@ -49,7 +50,7 @@ function fixture() {
         commands.push(command);
         // A bare ioreg cannot be found in this Agent's PATH, even when the native API works.
         if (options.nativeAvailable === false || command === 'ioreg') throw new Error('Unavailable');
-        if (command === '/usr/sbin/ioreg') return `"IOPlatformUUID" = "${uuid}"`;
+        if (command === '/usr/sbin/ioreg') return `"IOPlatformUUID" = "${options.nativeUuid ?? uuid}"`;
         if (command === 'reg' || /[\\/]System32[\\/]reg\.exe$/.test(command)) {
           if (command === 'reg' && options.regOnPath === false) throw new Error('Missing from PATH');
           assert.deepEqual(args, ['query', 'HKLM\\SOFTWARE\\Microsoft\\Cryptography', '/v', 'MachineGuid']);
@@ -58,6 +59,14 @@ function fixture() {
         throw new Error('Unexpected command');
       } },
       'node:fs': { ...fs,
+        mkdtempSync: (prefix: string) => {
+          if (options.backupDenied) throw Object.assign(new Error('Access denied'), { code: 'EACCES' });
+          return fs.mkdtempSync(prefix);
+        },
+        openSync: (file: string, ...args: any[]) => {
+          options.beforeOpen?.(file);
+          return (fs.openSync as any)(file, ...args);
+        },
         writeFileSync: (file: string | number, ...args: any[]) => {
           if (typeof file === 'string' && options.stageDenied && file.startsWith(`${options.stageDenied}.`)
             && file.endsWith('.tmp')) throw Object.assign(new Error('Simulated full disk'), { code: 'ENOSPC' });
@@ -163,12 +172,121 @@ test('unavailable native ID rejects reads and replacement without deleting eithe
       () => restricted.load(host), () => restricted.loadCliToken(host),
       () => restricted.save(host, payload),
       () => restricted.saveCredential(host, { cliToken: 'cli_replacement' }),
+      () => restricted.saveCredentialAfterLogin(host, { cliToken: 'cli_replacement' }),
       () => restricted.removeActiveCredential(host),
     ]) {
       assert.throws(operation, (error: any) => error.code === 'CREDENTIAL_STORE_UNREADABLE');
       assert.deepEqual(f.snapshot(), before);
     }
     assert.equal(f.runtime().loadCliToken(host), 'cli_native');
+  } finally { f.cleanup(); }
+});
+
+test('browser login archives the migrated Host under a new Mac UUID and preserves other Hosts', () => {
+  const f = fixture();
+  try {
+    const newUuid = '123456AB-CDEF-1234-1234-123456789ABC';
+    f.runtime().saveCredential(host, { cliToken: 'cli_migrated', account: alice });
+    const destination = f.runtime({ nativeUuid: newUuid });
+    const otherHost = 'https://other.invalid';
+    destination.saveCredential(otherHost, { cliToken: 'cli_other' });
+    const before = f.snapshot();
+
+    assert.throws(() => destination.saveCredential(host, { cliToken: 'cli_new', account: bob }, { add: true }),
+      (error: any) => error.code === 'CREDENTIAL_STORE_UNREADABLE' && error.reason === 'invalid');
+    assert.deepEqual(f.snapshot(), before);
+    const saved = destination.saveCredentialAfterLogin(host, { cliToken: 'cli_migrated', account: alice });
+    assert.equal(destination.getActiveCredential(host)?.id, saved.id);
+    assert.equal(destination.getActiveCredential(host)?.account?.openId, alice.openId);
+    assert.equal(f.readOld(f.legacy, `darwin:${newUuid}`).cliToken, 'cli_migrated');
+    assert.equal(destination.loadCliToken(otherHost), 'cli_other');
+
+    const storeDirectory = path.dirname(f.legacy);
+    const backups = fs.readdirSync(storeDirectory).filter(name => name.startsWith('credential-fixture.invalid.backup-'));
+    assert.equal(backups.length, 1);
+    const backup = path.join(storeDirectory, backups[0]);
+    const names = [path.basename(f.legacy), path.basename(f.vault)].sort();
+    assert.deepEqual(fs.readdirSync(backup).sort(), names);
+    if (process.platform !== 'win32') assert.equal(fs.statSync(backup).mode & 0o777, 0o700);
+    for (const name of names) {
+      const file = path.join(backup, name);
+      assert.equal(fs.readFileSync(file, 'utf8'), before[name]);
+      if (process.platform !== 'win32') assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+    }
+    for (const [name, contents] of Object.entries(before).filter(([name]) => name.startsWith('other.invalid.'))) {
+      assert.equal(fs.readFileSync(path.join(storeDirectory, name), 'utf8'), contents);
+    }
+    destination.saveCredentialAfterLogin(host, { cliToken: 'cli_migrated', account: alice });
+    assert.deepEqual(fs.readdirSync(storeDirectory).filter(name => name.startsWith('credential-fixture.invalid.backup-')), backups);
+  } finally { f.cleanup(); }
+});
+
+test('browser login cannot archive one unreadable credential when its companion is inaccessible', () => {
+  const f = fixture();
+  try {
+    f.runtime().saveCredential(host, { cliToken: 'cli_original' });
+    fs.writeFileSync(f.vault, Buffer.from([0xff, 0x00]));
+    const before = f.snapshot();
+    const locked = f.runtime({ readDenied: f.legacy });
+    assert.throws(() => locked.saveCredentialAfterLogin(host, { cliToken: 'cli_new' }),
+      (error: any) => error.code === 'CREDENTIAL_STORE_UNREADABLE' && error.reason === 'access');
+    assert.deepEqual(f.snapshot(), before);
+    const unwritable = f.runtime({ backupDenied: true });
+    assert.throws(() => unwritable.saveCredentialAfterLogin(host, { cliToken: 'cli_new' }),
+      (error: any) => error.code === 'EACCES');
+    assert.deepEqual(f.snapshot(), before);
+  } finally { f.cleanup(); }
+});
+
+test('browser login rejects a stale unreadable snapshot after another writer repairs the vault', () => {
+  const f = fixture();
+  try {
+    const original = f.runtime();
+    original.saveCredential(host, { cliToken: 'cli_original' });
+    const healthy = fs.readFileSync(f.vault);
+    fs.writeFileSync(f.vault, 'broken before another login');
+    const contender = f.runtime({ beforeOpen: (file) => {
+      if (file === `${f.vault}.rollback`) fs.writeFileSync(f.vault, healthy);
+    } });
+    assert.throws(() => contender.saveCredentialAfterLogin(host, { cliToken: 'cli_attempt' }),
+      (error: any) => error.code === 'CREDENTIAL_STORE_UNREADABLE' && error.reason === 'recovery');
+    assert.equal(original.loadCliToken(host), 'cli_original');
+    assert.equal(fs.readdirSync(path.dirname(f.vault)).length, 2);
+  } finally { f.cleanup(); }
+});
+
+test('a blocked browser-login rollback restores opaque original bytes on a fresh read', () => {
+  const f = fixture();
+  try {
+    f.runtime().saveCredential(host, { cliToken: 'cli_original' });
+    const badBytes = Buffer.from([0xff, 0x00, 0xfe, 0x80]);
+    fs.writeFileSync(f.legacy, badBytes);
+    const originalVault = fs.readFileSync(f.vault);
+    let legacyWrites = 0;
+    const failing = f.runtime({
+      renameDenied: f.vault,
+      beforeRename: (_from, to) => {
+        if (to === f.legacy && ++legacyWrites > 1) {
+          throw Object.assign(new Error('Simulated rollback lock'), { code: 'EPERM' });
+        }
+      },
+    });
+    assert.throws(() => failing.saveCredentialAfterLogin(host, { cliToken: 'cli_failed_attempt' }),
+      (error: any) => error.code === 'CREDENTIAL_STORE_UNREADABLE' && error.reason === 'recovery');
+    const journal = `${f.vault}.rollback`;
+    const recovery = JSON.parse(fs.readFileSync(journal, 'utf8'));
+    assert.equal(recovery.version, 2);
+    assert.equal(JSON.stringify(recovery).includes(badBytes.toString('base64')), false);
+    assert.equal(JSON.stringify(recovery).includes('cli_failed_attempt'), false);
+    assert.throws(() => f.runtime().loadCliToken(host),
+      (error: any) => error.code === 'CREDENTIAL_STORE_UNREADABLE' && error.reason === 'invalid');
+    assert.deepEqual(fs.readFileSync(f.legacy), badBytes);
+    assert.deepEqual(fs.readFileSync(f.vault), originalVault);
+    assert.equal(fs.existsSync(journal), false);
+    const directory = path.dirname(f.legacy);
+    const backups = fs.readdirSync(directory).filter(name => name.startsWith('credential-fixture.invalid.backup-'));
+    assert.equal(backups.length, 1);
+    assert.deepEqual(fs.readFileSync(path.join(directory, backups[0], path.basename(f.legacy))), badBytes);
   } finally { f.cleanup(); }
 });
 
@@ -393,7 +511,9 @@ test('an active writer or malformed recovery record cannot be mistaken for an ol
     for (const contents of [JSON.stringify(recovery), '{"version":1']) {
       fs.writeFileSync(`${f.vault}.rollback`, contents);
       const before = f.snapshot();
-      assert.throws(() => store.loadCliToken(host), (error: any) => error.code === 'CREDENTIAL_STORE_UNREADABLE');
+      for (const operation of [() => store.loadCliToken(host), () => store.saveCredentialAfterLogin(host, { cliToken: 'cli_new' })]) {
+        assert.throws(operation, (error: any) => error.code === 'CREDENTIAL_STORE_UNREADABLE' && error.reason === 'recovery');
+      }
       assert.deepEqual(f.snapshot(), before);
     }
   } finally { f.cleanup(); }

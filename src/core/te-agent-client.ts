@@ -61,11 +61,12 @@ async function fetchWithTimeout(
   timeoutMs: number = DEFAULT_TIMEOUT_MS,
 ): Promise<Response> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const timer = init.signal ? undefined : setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await fetch(url, { ...init, signal: controller.signal, ...externalCliTokenRequestOptions(url) });
+    const signal = init.signal ?? controller.signal;
+    return await fetch(url, { ...init, signal, ...externalCliTokenRequestOptions(url) });
   } catch (err: any) {
-    if (err?.name === 'AbortError') {
+    if (err?.name === 'AbortError' || err?.name === 'TimeoutError') {
       throw new TeAgentApiError(
         `Request timed out (${timeoutMs}ms) for ${safeRequestOrigin(url)}`,
         0,
@@ -150,13 +151,13 @@ async function signRequest(
   // These legacy routes require sandbox identity for authentication or workspace side effects.
   const sandboxEndpoint = new Set([
     '/api/sandbox/models',
-    '/api/sandbox/onboarding/context',
     '/api/sandbox/models/select',
     '/api/sandbox/sync/push',
     '/api/sandbox/sync/push/skill',
     '/api/sandbox/sync/pull',
     '/api/sandbox/sync/pull/candidates',
   ]).has(path.split('?')[0]);
+  const signalManagement = isSignalWebhookPath(path);
   const sandboxOnly = !hostOverride && sandboxEndpoint;
   const sandboxCred = external || (configuredHost && !sandboxOnly) ? null : tryLoadTeAgentSandboxCredentials();
 
@@ -201,7 +202,7 @@ async function signRequest(
     url: `${baseUrl.replace(/\/$/, '')}${path}`,
     headers: {
       'cli-token': cliToken,
-      ...(sandboxEndpoint && external?.taskContext ? {
+      ...((sandboxEndpoint || signalManagement) && external?.taskContext ? {
         'X-Task-CLI-Grant': external.taskContext.grant,
         'X-Task-CLI-Execution': external.taskContext.executionId,
         'X-Task-CLI-Company': external.taskContext.companyId,
@@ -215,6 +216,10 @@ async function signRequest(
   };
 }
 
+function isSignalWebhookPath(path: string): boolean {
+  return /^\/api\/cli\/automation\/v1\/[^/]+\/webhook(?:\/(?:send|credential|rotate))?$/.test(path.split('?')[0]);
+}
+
 export interface SignedFetchOptions {
   authMode?: 'auto' | 'cli-token';
   method: TeAgentHttpMethod;
@@ -224,6 +229,7 @@ export interface SignedFetchOptions {
   includeJsonContentType?: boolean;
   timeoutMs?: number;
   headers?: HeadersInit;
+  signal?: AbortSignal;
 }
 
 export async function fetchSigned(options: SignedFetchOptions): Promise<Response> {
@@ -234,12 +240,15 @@ export async function fetchSigned(options: SignedFetchOptions): Promise<Response
     options.includeJsonContentType,
     options.authMode,
   );
+  const createsAutomation = options.method === 'POST' && options.path.split('?')[0] === '/api/cli/automation/v1';
   return fetchWithTimeout(
     signed.url,
     {
       method: options.method,
       headers: { ...Object.fromEntries(new Headers(options.headers).entries()), ...signed.headers },
       body: options.body,
+      signal: options.signal,
+      ...(createsAutomation || isSignalWebhookPath(options.path) ? { redirect: 'error' as const } : {}),
     },
     options.timeoutMs,
   );
@@ -364,12 +373,14 @@ export async function getFromMainApp<T = unknown>(
   path: string,
   hostOverride?: string,
   authMode: 'auto' | 'cli-token' = 'auto',
+  headers?: HeadersInit,
 ): Promise<T> {
   const response = await fetchSigned({
     method: 'GET',
     path,
     hostOverride,
     authMode,
+    headers,
   });
 
   return parseResponse<T>(response, 'Main app returned');

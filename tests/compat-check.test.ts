@@ -49,6 +49,9 @@ const entry: CompatHostCache = {
 };
 
 assert.equal(isCompatCacheStale(undefined, now), true);
+assert.equal(isCompatCacheStale({ ...entry, lastFetchedAt: '' }, now), true);
+assert.equal(isCompatCacheStale({ ...entry, lastFetchedAt: 'invalid timestamp' }, now), true);
+assert.equal(isCompatCacheStale(entry, now - 1), true);
 assert.equal(isCompatCacheStale(entry, now), false);
 assert.equal(isCompatCacheStale(entry, now + hour - 1), false);
 assert.equal(isCompatCacheStale(entry, now + hour), true);

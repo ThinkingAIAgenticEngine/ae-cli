@@ -27,7 +27,7 @@ process.env.SANDBOX_ID = 'sandbox-id-must-not-leak';
 process.env.SECRET_KEY = 'sandbox-secret-must-not-leak';
 delete process.env.SANDBOX_SECRET_KEY;
 
-const { getFromMainApp, TeAgentApiError } = await import('../src/core/te-agent-client.ts');
+const { fetchSigned, getFromMainApp, TeAgentApiError } = await import('../src/core/te-agent-client.ts');
 const { clearCliToken, setCliTokenManual } = await import('../src/core/cli-token.ts');
 const { PermissionError } = await import('../src/core/errors.ts');
 const { loadCliToken, markCredentialRenewed } = await import('../src/core/secure-store.ts');
@@ -64,6 +64,29 @@ function authPath(url: string): string | null {
 }
 
 try {
+  await test('automation creation keeps a stored CLI credential on its endpoint without sending a portal Origin', async () => {
+    const host = 'https://automation.example';
+    const token = 'cli_automation_fixture';
+    seedSession(host, token);
+    const paths = ['/api/cli/automation/v1', '/api/cli/automation/v1?agentSpaceId=space&dryRun=true'];
+    const fetches: Array<{ url: string; init?: RequestInit }> = [];
+    globalThis.fetch = async (input, init) => {
+      fetches.push({ url: String(input), init });
+      return Response.json({ ok: true });
+    };
+    for (const path of paths) {
+      await fetchSigned({ method: 'POST', path, hostOverride: host, authMode: 'cli-token', body: '{"triggerType":"signal"}' });
+    }
+    assert.deepEqual(fetches.map(call => call.url), paths.map(path => host + '/agent' + path));
+    for (const { init } of fetches) {
+      const headers = new Headers(init?.headers);
+      assert.equal(headers.get('cli-token'), token);
+      assert.equal(headers.get('Origin'), null);
+      assert.equal(init?.redirect, 'error');
+    }
+    clearCliToken(host);
+  });
+
   await test('explicit agent host uses CLI token and ignores legacy sandbox and Bearer credentials', async () => {
     const host = 'http://agent-auth.local';
     seedSession(host, 'cli-agent-auth');

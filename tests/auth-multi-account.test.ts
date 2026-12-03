@@ -44,19 +44,27 @@ function seed(home: string, host: string, credentials: Array<{ token: string; ac
   });
 }
 
-async function runCli(home: string, args: string[], stdin?: string) {
-  return await new Promise<{ code: number; stdout: string; stderr: string }>((resolve, reject) => {
+async function runCli(home: string, args: string[], stdin?: string, options: {
+  cancelOn?: RegExp;
+  allowCompatCheck?: boolean;
+} = {}) {
+  return await new Promise<{ code: number; signal: NodeJS.Signals | null; stdout: string; stderr: string }>((resolve, reject) => {
+    const env = childEnv(home);
+    if (options.allowCompatCheck) delete env.AE_CLI_NO_COMPAT_CHECK;
     const child = spawn(process.execPath, ['--import', 'tsx', 'src/index.ts', ...args], {
       cwd: process.cwd(),
-      env: childEnv(home),
+      env,
       stdio: [stdin === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
     });
     let stdout = '';
     let stderr = '';
     child.stdout.on('data', (chunk) => { stdout += chunk; });
-    child.stderr.on('data', (chunk) => { stderr += chunk; });
+    child.stderr.on('data', (chunk) => {
+      stderr += chunk;
+      if (!child.killed && options.cancelOn?.test(stderr)) child.kill('SIGINT');
+    });
     child.on('error', reject);
-    child.on('close', (code) => resolve({ code: code ?? -1, stdout, stderr }));
+    child.on('close', (code, signal) => resolve({ code: code ?? -1, signal, stdout, stderr }));
     if (stdin !== undefined) child.stdin.end(stdin);
   });
 }
@@ -80,9 +88,87 @@ function parseOutput(stdout: string): any {
 const alice = { openId: 'open-a', loginName: 'alice', userName: 'Alice' };
 const bob = { openId: 'open-b', loginName: 'bob', userName: 'Bob' };
 
+function snapshotCredentialFiles(directory: string) {
+  return Object.fromEntries(fs.readdirSync(directory).sort()
+    .map(name => [name, fs.readFileSync(path.join(directory, name))]));
+}
+
+function corruptProjection(directory: string) {
+  const legacy = fs.readdirSync(directory).find(name => name.endsWith('.enc.json') && !name.includes('.accounts.'));
+  assert.ok(legacy);
+  fs.writeFileSync(path.join(directory, legacy), '{"cliToken":"must-not-leak"');
+}
+
+function seedUnreadableCredential(home: string, host: string) {
+  seed(home, host, [{ token: 'cli_preserved', account: alice }]);
+  const directory = path.join(home, '.ae-cli', 'secure-tokens');
+  corruptProjection(directory);
+  return directory;
+}
+
+function printedError(stderr: string): any {
+  const lines = stderr.split('\n');
+  const envelopeStart = lines.findIndex(line => line.startsWith('{'));
+  assert.ok(envelopeStart >= 0, stderr);
+  return parseOutput(lines.slice(envelopeStart).join('\n')).error;
+}
+
+const deviceAuthorizePath = '/agent/api/auth/device/authorize';
+const deviceTokenPath = '/agent/api/auth/device/token';
+const cliGeneratePath = '/v1/ta/cli/token/generate';
+const cliValidatePath = '/v1/ta/cli/token/validate';
+
+async function mockDeviceLogin(options: {
+  onValidate?: () => void;
+  validationStatus?: number;
+  pollInterval?: number;
+} = {}) {
+  const requests: string[] = [];
+  const polled: string[] = [];
+  const server = http.createServer(async (request, response) => {
+    const route = request.url ?? '';
+    requests.push(route);
+    const reply = (status: number, body: object) => {
+      response.writeHead(status, { 'content-type': 'application/json' });
+      response.end(JSON.stringify(body));
+    };
+    switch (route) {
+      case deviceAuthorizePath:
+        reply(200, { device_code: 'fixture-device', user_code: 'FIXTURE', interval: options.pollInterval ?? 0, expires_in: 60 });
+        break;
+      case deviceTokenPath: {
+        let body = '';
+        for await (const chunk of request) body += chunk;
+        polled.push(parseOutput(body).device_code);
+        reply(200, { access_token: 'fixture-access-secret', token_type: 'bearer', expires_in: 60 });
+        break;
+      }
+      case cliGeneratePath:
+        reply(200, { return_code: 0, data: { userSecret: 'cli_fixture_reauthorized' } });
+        break;
+      case cliValidatePath:
+        options.onValidate?.();
+        if (options.validationStatus === 403) {
+          reply(403, { return_code: -1, code: 'CLI_TOKEN_INVALID', return_message: 'CLI token invalid' });
+        } else if (options.validationStatus === 404) {
+          reply(404, { message: 'Validation endpoint unavailable' });
+        } else {
+          reply(200, { return_code: 0, data: bob });
+        }
+        break;
+      default:
+        reply(503, { message: 'Optional CLI configuration unavailable' });
+    }
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  assert.ok(address && typeof address !== 'string');
+  return { host: `http://127.0.0.1:${address.port}`, server, requests, polled };
+}
+
 process.stdout.write('\nauth multi-account command tests\n');
 
-await test('unreadable credentials have a distinct error across commands and block authorization before any request', async () => {
+await test('unreadable credentials report a config error and block account-preserving operations before any request', async () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'ae-auth-unreadable-'));
   let requests = 0;
   const server = http.createServer((_request, response) => {
@@ -95,17 +181,12 @@ await test('unreadable credentials have a distinct error across commands and blo
   assert.ok(address && typeof address !== 'string');
   const host = `http://127.0.0.1:${address.port}`;
   try {
-    seed(home, host, [{ token: 'cli_preserved', account: alice }]);
-    const directory = path.join(home, '.ae-cli', 'secure-tokens');
-    const legacy = fs.readdirSync(directory).find(name => !name.includes('.accounts.'))!;
-    fs.writeFileSync(path.join(directory, legacy), '{"cliToken":"must-not-leak"');
-    const snapshot = () => Object.fromEntries(fs.readdirSync(directory).sort()
-      .map(name => [name, fs.readFileSync(path.join(directory, name), 'utf8')]));
-    const original = snapshot();
+    const directory = seedUnreadableCredential(home, host);
+    const original = snapshotCredentialFiles(directory);
     for (const args of [
       ['auth', 'status'], ['auth', 'list'], ['auth', 'use', '--account', 'alice'],
-      ['auth', 'logout'], ['auth', 'login', '--no-browser', '--no-wait'],
-      ['auth', 'login', '--device-code', 'fixture-code'], ['auth', 'set-token', '--token-stdin'],
+      ['auth', 'logout'], ['auth', 'login', '--add', '--no-browser', '--no-wait'],
+      ['auth', 'login', '--add', '--device-code', 'fixture-code'], ['auth', 'set-token', '--token-stdin'],
       ['capability', 'search', 'fixture', '--domain', 'analysis'],
     ]) {
       const result = await runCli(home, [...args, '--host', host], 'cli_not_saved\n');
@@ -114,9 +195,12 @@ await test('unreadable credentials have a distinct error across commands and blo
       const output = JSON.parse(result.stderr.trim());
       assert.equal(output.error.type, 'config', args.join(' '));
       assert.equal(output.error.code, 'CREDENTIAL_STORE_UNREADABLE', args.join(' '));
-      assert.doesNotMatch(output.error.hint, /Run: ae-cli auth login/);
+      if (args[1] === 'status') {
+        assert.equal(output.error.details?.reason, 'invalid');
+        assert.ok(output.error.hint.includes(`ae-cli auth login --host ${host}`));
+      }
       assert.doesNotMatch(result.stdout + result.stderr, /cli_preserved|must-not-leak|cli_not_saved/);
-      assert.deepEqual(snapshot(), original);
+      assert.deepEqual(snapshotCredentialFiles(directory), original);
     }
     assert.equal(requests, 0);
     const help = await runCli(home, ['auth', '--help']);
@@ -124,6 +208,135 @@ await test('unreadable credentials have a distinct error across commands and blo
     const logs = fs.readdirSync(path.join(home, '.ae-cli', 'log'))
       .map(name => fs.readFileSync(path.join(home, '.ae-cli', 'log', name), 'utf8')).join('\n');
     assert.doesNotMatch(logs, /cli_preserved|must-not-leak|cli_not_saved/);
+  } finally {
+    server.close();
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+await test('split device login preserves unreadable credential bytes until validation and then saves a new credential', async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'ae-auth-recover-split-'));
+  let directory: string;
+  let bytesAtValidation: ReturnType<typeof snapshotCredentialFiles> | undefined;
+  const { host, server, requests, polled } = await mockDeviceLogin({
+    onValidate: () => { bytesAtValidation = snapshotCredentialFiles(directory); },
+  });
+  try {
+    directory = seedUnreadableCredential(home, host);
+    const otherHost = 'https://other-host.invalid';
+    seed(home, otherHost, [{ token: 'cli_other_host', account: alice }]);
+    const original = snapshotCredentialFiles(directory);
+    const started = await runCli(home, ['auth', 'login', '--host', host, '--no-wait']);
+    assert.equal(started.code, 0, started.stderr);
+    const authorization = parseOutput(started.stdout).data;
+    assert.equal(authorization.verification_url, `${host}/agent/device-activate?user_code=FIXTURE`);
+    assert.deepEqual(requests, [deviceAuthorizePath]);
+    assert.deepEqual(snapshotCredentialFiles(directory), original);
+
+    const resumed = await runCli(home, ['auth', 'login', '--host', host, '--device-code', authorization.device_code]);
+    assert.equal(resumed.code, 0, resumed.stderr);
+    assert.equal(parseOutput(resumed.stdout).data.account.login_name, bob.loginName);
+    assert.deepEqual(requests.slice(0, 4), [deviceAuthorizePath, deviceTokenPath, cliGeneratePath, cliValidatePath]);
+    assert.deepEqual(polled, [authorization.device_code]);
+    assert.deepEqual(bytesAtValidation, original);
+    assert.equal(activeCredential(home, host).cliToken, 'cli_fixture_reauthorized');
+    assert.equal(activeCredential(home, otherHost).cliToken, 'cli_other_host');
+    const backup = fs.readdirSync(directory, { withFileTypes: true }).find(entry => entry.isDirectory() && entry.name.includes('.backup-'));
+    assert.ok(backup);
+    assert.deepEqual(snapshotCredentialFiles(path.join(directory, backup.name)), Object.fromEntries(
+      Object.entries(original).filter(([name]) => !name.startsWith('other-host.invalid.')),
+    ));
+    assert.doesNotMatch(resumed.stdout + resumed.stderr, /cli_fixture_reauthorized|fixture-access-secret|must-not-leak/);
+  } finally {
+    server.close();
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+await test('full device login preserves unreadable files on rejection and supports servers without a validation endpoint', async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'ae-auth-recover-full-'));
+  const options = { validationStatus: 403 };
+  const { host, server, requests } = await mockDeviceLogin(options);
+  const login = ['auth', 'login', '--host', host, '--no-browser'];
+  try {
+    const directory = seedUnreadableCredential(home, host);
+    const original = snapshotCredentialFiles(directory);
+    const rejected = await runCli(home, login);
+    assert.equal(rejected.code, 1, rejected.stderr);
+    assert.deepEqual(requests, [deviceAuthorizePath, deviceTokenPath, cliGeneratePath, cliValidatePath]);
+    assert.equal(printedError(rejected.stderr).type, 'auth');
+    assert.deepEqual(snapshotCredentialFiles(directory), original);
+
+    options.validationStatus = 404;
+    requests.length = 0;
+    const approved = await runCli(home, login);
+    assert.equal(approved.code, 0, approved.stderr);
+    const output = parseOutput(approved.stdout).data;
+    assert.equal(output.authenticated, true);
+    assert.equal(Object.hasOwn(output, 'account'), false);
+    assert.deepEqual(requests.slice(0, 4), [deviceAuthorizePath, deviceTokenPath, cliGeneratePath, cliValidatePath]);
+    assert.equal(activeCredential(home, host).cliToken, 'cli_fixture_reauthorized');
+  } finally {
+    server.close();
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+await test('interrupting device login before approval leaves unreadable files and a recoverable journal unchanged', async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'ae-auth-recover-cancel-'));
+  const { host, server, requests } = await mockDeviceLogin({ pollInterval: 30 });
+  try {
+    seed(home, host, [{ token: 'cli_preserved', account: alice }]);
+    assert.throws(() => execFileSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', `
+      import fs from 'node:fs';
+      import { saveCredential } from './src/core/secure-store.ts';
+      const unlink = fs.unlinkSync;
+      fs.unlinkSync = file => {
+        if (String(file).endsWith('.rollback')) process.exit(73);
+        return unlink(file);
+      };
+      saveCredential(${JSON.stringify(host)}, { cliToken: 'cli_interrupted_write' });
+    `], { cwd: process.cwd(), env: childEnv(home), stdio: 'pipe' }), { status: 73 });
+    const directory = path.join(home, '.ae-cli', 'secure-tokens');
+    corruptProjection(directory);
+    const original = snapshotCredentialFiles(directory);
+    assert.ok(Object.keys(original).some(name => name.endsWith('.rollback')));
+    const cancelled = await runCli(home, ['auth', 'login', '--host', host, '--no-browser'], undefined, {
+      cancelOn: /device-activate\?user_code=FIXTURE/,
+      allowCompatCheck: true,
+    });
+    assert.equal(cancelled.signal, 'SIGINT', cancelled.stderr);
+    assert.deepEqual(requests, [deviceAuthorizePath]);
+    assert.deepEqual(snapshotCredentialFiles(directory), original);
+  } finally {
+    server.close();
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+await test('device login reports local save failure after successful authorization and token validation', async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'ae-auth-recover-save-failure-'));
+  const { host, server, requests } = await mockDeviceLogin();
+  try {
+    const blocker = path.join(home, '.ae-cli', 'secure-tokens');
+    fs.mkdirSync(path.dirname(blocker), { recursive: true });
+    fs.mkdirSync(path.join(path.dirname(blocker), 'config.json'));
+    fs.writeFileSync(blocker, 'save blocker');
+    const result = await runCli(home, ['auth', 'login', '--host', host, '--no-browser']);
+    assert.equal(result.code, 1, result.stderr);
+    const error = printedError(result.stderr);
+    assert.equal(error.type, 'config');
+    assert.equal(error.code, 'CLI_CREDENTIAL_SAVE_FAILED');
+    assert.match(error.message, /authorization succeeded.*could not be saved locally/i);
+    assert.match(error.hint, /check access.*credential directory/i);
+    const status = await runCli(home, ['auth', 'status', '--host', host]);
+    assert.equal(status.code, 1, status.stderr);
+    const statusError = printedError(status.stderr);
+    assert.equal(statusError.code, 'CREDENTIAL_STORE_UNREADABLE');
+    assert.equal(statusError.details?.reason, 'access');
+    assert.deepEqual(requests, [deviceAuthorizePath, deviceTokenPath, cliGeneratePath, cliValidatePath]);
+    assert.equal(fs.readFileSync(blocker, 'utf8'), 'save blocker');
+    assert.doesNotMatch(result.stdout + result.stderr, /cli_fixture_reauthorized|fixture-access-secret/);
   } finally {
     server.close();
     fs.rmSync(home, { recursive: true, force: true });
@@ -148,7 +361,7 @@ await test('best-effort version probes skip unreadable credentials while authent
       const unreadable = error => error.code === 'CREDENTIAL_STORE_UNREADABLE';
       await assert.rejects(() => getCliToken(host), unreadable);
       await assert.rejects(() => persistManualCliToken(host, 'cli_new'), unreadable);
-      await assert.rejects(() => persistDeviceTokens(host, { access_token: 'fake-access' }), unreadable);
+      await assert.rejects(() => persistDeviceTokens(host, { access_token: 'fake-access' }, { add: true }), unreadable);
     `], { cwd: process.cwd(), env: childEnv(home), stdio: 'pipe' });
     try {
       execFileSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', `

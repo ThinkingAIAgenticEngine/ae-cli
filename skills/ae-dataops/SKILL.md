@@ -1,7 +1,7 @@
 ---
 name: ae-dataops
-version: 2.3.0
-description: "Use ae-cli for DataOps warehouse tables/views and fields, recycling, workflow configuration (SQL, Python, integration, and instance-check nodes) and release, execution troubleshooting, backfill, SQL queries, and data integration."
+version: 2.4.0
+description: "Use ae-cli for DataOps warehouse tables/views and fields, recycling, resource-group table authorization to spaces and projects, workflow configuration (SQL, Python, integration, and instance-check nodes) and release, execution troubleshooting, backfill, SQL queries, and data integration."
 metadata:
   requires:
     bins: ["ae-cli"]
@@ -40,8 +40,8 @@ Output and errors:
 - For an actual `_notice.host_compat` or explicit version-compatibility warning, briefly report it and quote the supplied upgrade commands accurately. Unrelated stderr output is not a version warning.
 
 Preview semantics:
-- Table-field mutations and entity recycle/delete use server semantic `--dry-run`; inspect the returned blockers and planned changes.
-- Other current DataOps `--dry-run` implementations show a local request only. They do not validate server permissions, connections, SQL, or business state. For flow release differences use `+preview_release_flow`.
+- Table-field mutations, entity recycle/delete, and high-risk resource-group/authorization mutations (`+remove_resource_group_tables`, `+remove_resource_group_regexes`, `+delete_resource_group`, `+revoke_resource_group`) use server semantic `--dry-run`; inspect the returned blockers, affected spaces/projects, and planned changes.
+- Other current DataOps `--dry-run` implementations show a local request only. They do not validate server permissions, connections, SQL, or business state. For flow release differences use `+preview_release_flow`; for resource-group rule matching use `+preview_resource_group_rules`.
 - Current DataOps commands do not implement the global `--validate` server check. Do not treat its informational response as successful validation.
 
 Safety constraints:
@@ -92,12 +92,14 @@ Backfill lifecycle: Discover eligible PROD flow → Create or fully update DRAFT
 
 | User intent | Command group | Reference | Completion boundary |
 |---|---|---|---|
-| Discover or select a space | `dataops_repo` | [Space discovery](#1-space-discovery) | Resolve the intended `spaceCode`; reuse trusted context |
+| Discover or select a space | `dataops_repo` | [Space discovery](#1-space-discovery-and-resource-group-authorization) | Resolve the intended `spaceCode`; reuse trusted context |
+| Put tables/regex rules into a resource group or grant/revoke table read access to spaces and analytics projects | `dataops_repo` | [Resource groups and authorization](references/dataops-resource-group-auth.md) | Verify `PRODUCT`/`IDE` scope, `missingTables` or rule hit preview, and bound `projectId` / `targetSpaceCode` state |
 | Create tables/views or change a field type/comment | `dataops_datatable` | [Table workflows](references/dataops-table.md) | Verify DEV state; publish only when requested |
 | Delete a table/view; inspect or empty one recycle-bin entry | `dataops_datatable` | [Entity lifecycle](references/dataops-table.md#entity-lifecycle-scope-and-safety) | Ordinary deletion stops at recycling; permanent deletion needs separate authorization |
 | Create/configure a flow; add/update/delete SQL, integration, or check tasks and parameters; schedule or release | `dataops_flow` | [Flow configuration](references/dataops-flow-create.md) | Read back the requested DEV or PROD definition; do not add a manual run |
-| Author/update/read Python task nodes; discover Python versions, pip package sources, or mount/DEV directories | `dataops_flow` | [Python nodes](references/dataops-flow-python.md) | Debug locally, upload single-file `main.py` to DEV; release/run only when requested |
-| Execute, inspect, or stop a run; troubleshoot failed work | `dataops_flow`, `dataops_operations` | [Execution and monitoring](references/dataops-flow-monitor.md) | Match the exact instance; whole-flow execution is not failed-node retry |
+| Author/update/read Python task nodes; discover Python versions, pip package sources, or mount/DEV directories | `dataops_flow` | [Python nodes](references/dataops-flow-python.md) | Upload single-file `main.py` to DEV; debug via DEV run or release/run PROD only when requested |
+| Debug/test one DEV node (`TASK_ONLY`) or an entire unreleased DEV flow with bounded logs, SQL preview, and `OUT` params | `dataops_flow` | [DEV workflow runs](references/dataops-flow-dev-run.md) | Verify DEV run outcome (`executeId`); DEV runs never release or touch PROD |
+| Execute, inspect, or stop a PROD run; troubleshoot failed PROD work | `dataops_flow`, `dataops_operations` | [Execution and monitoring](references/dataops-flow-monitor.md) | Match the exact instance; whole-flow execution is not failed-node retry |
 | Fill multiple historical business dates | `dataops_operations` | [Backfill jobs](references/dataops-backfill.md) | Draft creation, job start, and completed plans are different outcomes |
 | Create/test a datasource or configure/run a sync | `dataops_integration` | [Data integration](references/dataops-integration.md) | Verify saved config or the exact run, according to the request |
 | Schedule a sync and publish it without running now | `dataops_integration`, `dataops_flow` | [Data integration](references/dataops-integration.md), then [Flow configuration](references/dataops-flow-create.md) | Confirm the PROD node and schedule; no manual execution |
@@ -105,12 +107,13 @@ Backfill lifecycle: Discover eligible PROD flow → Create or fully update DRAFT
 
 ---
 
-## 1. Space Discovery
+## 1. Space Discovery and Resource-Group Authorization
 
-`dataops_repo` exposes only one read command. Use it to discover a valid `spaceCode` before calling DataOps commands that require one. It returns `createTime`, `spaceCode`, and `spaceDisplayName`.
+`dataops_repo` provides space discovery (`+list_spaces`) plus incremental resource-group table/regex definitions and cross-space / analytics-project read authorization (`+list_auth_tables`, `+list_auth_subjects`, `+list_resource_groups`, `+get_resource_group`, `+preview_resource_group_rules`, `+create_resource_group`, `+update_resource_group`, `+add_resource_group_tables`, `+remove_resource_group_tables`, `+add_resource_group_regexes`, `+remove_resource_group_regexes`, `+delete_resource_group`, `+grant_resource_group`, `+revoke_resource_group`). Detailed resource-group and authorization workflows live in [`references/dataops-resource-group-auth.md`](references/dataops-resource-group-auth.md).
 
+Space discovery rules:
 - If the user already provided a trusted `spaceCode`, reuse it.
-- If `spaceCode` is unknown, run `+list_spaces` first.
+- If `spaceCode` is unknown, run `+list_spaces` first (`createTime`, `spaceCode`, `spaceDisplayName`).
 - If exactly one space is returned, use its `spaceCode`.
 - If multiple spaces are returned and the user intent does not identify one, ask the user which space to use. Do not guess.
 
@@ -138,11 +141,11 @@ Key constraints:
 
 ## 3. Flow Orchestration
 
-Flow references cover **creation and configuration**, **Python task nodes**, **execution and monitoring**, and **backfill jobs**.
+Flow references cover **creation and configuration**, **Python task nodes**, **DEV workflow runs**, **execution and monitoring**, and **backfill jobs**.
 
-**Lifecycle: DEV configuration → Requested release → Requested execution or troubleshooting. Stop at the user's boundary.**
+**Lifecycle: DEV configuration → Optional DEV run (single node or whole DEV flow) → Requested release → Requested PROD execution or troubleshooting. Stop at the user's boundary.**
 
-Detailed creation/configuration commands live in [`references/dataops-flow-create.md`](references/dataops-flow-create.md). Python node authoring, `TE_OUTPUT:` protocol, and environment/directory discovery live in [`references/dataops-flow-python.md`](references/dataops-flow-python.md). Detailed execution, monitoring, operation instance, task log, and stop commands live in [`references/dataops-flow-monitor.md`](references/dataops-flow-monitor.md). Persistent multi-date backfill jobs live in [`references/dataops-backfill.md`](references/dataops-backfill.md).
+Detailed creation/configuration commands live in [`references/dataops-flow-create.md`](references/dataops-flow-create.md). Python node authoring, `TE_OUTPUT:` protocol, and environment/directory discovery live in [`references/dataops-flow-python.md`](references/dataops-flow-python.md). DEV single-node (`TASK_ONLY`) and whole-flow runs live in [`references/dataops-flow-dev-run.md`](references/dataops-flow-dev-run.md). Detailed PROD execution, monitoring, operation instance, task log, and stop commands live in [`references/dataops-flow-monitor.md`](references/dataops-flow-monitor.md). Persistent multi-date backfill jobs live in [`references/dataops-backfill.md`](references/dataops-backfill.md).
 
 Key constraints:
 - Create and update tasks in DEV, preview/release before PROD execution.
@@ -156,7 +159,7 @@ Key constraints:
 - `+update_backfill_job` replaces a DRAFT job's complete configuration; inspect the job first and do not treat it as a partial patch. Treat `+delete_backfill_job` as high-risk and preview it with `--dry-run` before confirmation.
 - Reference flow, workspace, or upstream `OUT` parameters in task SQL or Python scripts as `${paramKey}`. Both `TRINO_SQL` (`+create_sql_task` / `+update_sql_task` / `+get_sql_task`) and `PYTHON` nodes support `--outputParams` (`VARCHAR` `OUT` declarations); inspect parameter sources in `+get_flow_overview` and task `paramCompare` in `+preview_release_flow` before release.
 - Python nodes run a **single self-contained `main.py` script** (never split local helper `.py` modules). Develop and debug single `.py` and `requirements.txt` files locally, upload via `+create_python_task` / `+update_python_task` with `--scriptFile` and `--requirementsFile`, and read existing DEV definitions with `+get_python_task`. Pre-declare `TE_OUTPUT:` outputs via `--outputParams` and print one compact `TE_OUTPUT:{"name":"<paramKey>","value":<jsonValue>}` line per parameter (malformed lines fail the task).
-- All 7 Python commands—including `+list_python_versions`, `+list_python_package_sources`, `+list_python_directories`, and `+browse_python_directory`—require `dwWorkflowEdit` in `spaceCode` (permission denials return `error.type="permission"`, `code: "-10"`). No remote DEV single-node debug-run CLI exists (remote execution requires releasing to PROD and running `+execute_flow`), and `+browse_python_directory` inspects DEV storage only.
+- All 7 Python commands—including `+list_python_versions`, `+list_python_package_sources`, `+list_python_directories`, and `+browse_python_directory`—require `dwWorkflowEdit` in `spaceCode` (permission denials return `error.type="permission"`, `code: "-10"`). To test unreleased DEV nodes or flows remotely without publishing to PROD, use `+list_dev_run_params`, `+run_dev_flow --wait`, `+get_dev_run`, `+list_dev_runs`, and `+stop_dev_run` (`high-risk-write`, `--yes` after confirmation); `+browse_python_directory` inspects DEV storage only.
 
 ---
 

@@ -8,6 +8,7 @@
  * +get-agent     — 查询 Agent 详情
  */
 
+import { detectCliLocale } from "../../tracking/i18n/locale.js";
 import type { Command } from "../../framework/types.js";
 import {
   deleteAgentApi,
@@ -56,7 +57,8 @@ export const listAgents: Command = {
     }
   },
   dryRun: (ctx) => ({ method: "GET", url: `${BASE_PATH}${buildQuery(ctx)}` }),
-  execute: async (ctx) => getAgentApi(ctx, `${BASE_PATH}${buildQuery(ctx)}`),
+  execute: async (ctx) =>
+    getAgentApi(ctx, `${BASE_PATH}${buildQuery(ctx)}`, { "Accept-Language": detectCliLocale() }),
 };
 
 /**

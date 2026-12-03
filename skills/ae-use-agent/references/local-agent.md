@@ -21,12 +21,28 @@ Keep that original host on every request, including authentication:
 
 ```bash
 ae-cli auth status --host <original-host>
-ae-cli auth login --host <original-host>
 ae-cli agent +get-agent-context --help
 ```
 
-Login is needed only when the session is missing or expired. Let the user complete the
-browser login; never request tokens in chat. If the command is unknown, the CLI is too old.
+If the session is missing or expired, start browser authorization. For
+`CREDENTIAL_STORE_UNREADABLE`, follow the CLI hint and use the same flow when it
+directs you to reauthorize.
+
+```bash
+ae-cli auth login --host <original-host> --no-wait
+```
+
+Show the user the returned `verification_url` and let them approve in the browser.
+Then resume on the same host with the returned `device_code` and verify login.
+
+```bash
+ae-cli auth login --host <original-host> --device-code <device_code>
+ae-cli auth status --host <original-host>
+```
+
+Ordinary login backs up unreadable credential files for that host before saving the
+new credentials. Keep token values out of the conversation. If the command is unknown,
+the CLI is too old.
 For the public package, `ae-cli update --dry-run` previews host-compatible updates;
 perform an update only under the client's existing permissions. Internal builds use the
 internal registry above. If the host-supported release lacks this command or endpoint,

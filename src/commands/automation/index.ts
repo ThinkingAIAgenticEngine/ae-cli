@@ -1,5 +1,12 @@
-import { detectCliLocale } from '../../tracking/i18n/locale.js';
+import { detectCliLocale } from "../../tracking/i18n/locale.js";
 import { randomUUID } from "node:crypto";
+import {
+  signalSettings,
+  usesEventInput,
+  sendEvent,
+  waitForSignal,
+} from "./signal.js";
+import { readSignalResponse } from "./signal-errors.js";
 import { currentAgentSpaceId } from "../../core/agent-space-context.js";
 import {
   CliApiError,
@@ -9,10 +16,8 @@ import {
 import { resolveWorkspaceTarget } from "../workspace/target.js";
 import type { Command, Flag, RuntimeContext } from "../../framework/types.js";
 import {
-  getFromMainApp,
-  postToMainApp,
-  patchToMainApp,
-  deleteFromMainApp,
+  fetchSigned,
+  parseResponse,
   TeAgentApiError,
 } from "../../core/te-agent-client.js";
 
@@ -45,12 +50,44 @@ const pageFlags = [
   flag("cursor", "Opaque nextCursor from the previous page"),
 ];
 const waitFlags = [
-  flag("wait", "Wait for this execution to finish", "boolean"),
+  flag(
+    "wait",
+    "Wait for the Run result; webhook sends also wait for dispatch under the same deadline",
+    "boolean",
+  ),
   flag("timeout", "Wait timeout in seconds, 1-86400 (default 300)", "number"),
 ];
 const requestFlag = flag(
   "command-id",
-  "Stable idempotency key; reuse it after an uncertain response",
+  "Manual execution request ID; for a webhook send use the event ID and original content",
+);
+const signalFlags = [
+  flag("queue-policy", "Webhook busy policy: queue or skip"),
+  flag(
+    "hmac-enabled",
+    "Require an HMAC signature in addition to the bearer token: true or false",
+    "json",
+  ),
+  {
+    ...flag(
+      "ip-allowlist",
+      "Accepted sender IPs or CIDRs as a JSON array; [] clears the restriction",
+      "json",
+    ),
+    sensitive: true,
+  },
+];
+const revisionFlag = flag(
+  "expected-auth-revision",
+  "Auth revision from webhook get",
+  "number",
+  true,
+);
+const receiptFlag = flag(
+  "receipt-id",
+  "AE receipt ID from a previously accepted event",
+  "string",
+  true,
 );
 const configFlags = [
   typeFlag,
@@ -60,7 +97,7 @@ const configFlags = [
     sensitive: true,
   },
   flag("clear-message", "Clear task instructions explicitly", "boolean"),
-  flag("trigger-type", "scheduled | manual"),
+  flag("trigger-type", "scheduled | manual | signal (Agent only)"),
   flag("status", "active | paused"),
   flag(
     "cron-expression",
@@ -157,7 +194,52 @@ export function configuration(
   } else if (name.trim().length > 100) {
     throw new Error("--name must contain at most 100 characters");
   }
-  enumValue(ctx.str("triggerType"), ["scheduled", "manual"], "trigger-type");
+  enumValue(
+    ctx.str("triggerType"),
+    ["scheduled", "manual", "signal"],
+    "trigger-type",
+  );
+  if (ctx.str("triggerType") === "signal") {
+    if (!create)
+      throw new CliValidationError(
+        "A webhook trigger cannot change. Use automation webhook update for its settings.",
+      );
+    if (targetType !== "agent")
+      throw new CliValidationError(
+        "Signal automations require a single Agent.",
+      );
+    if (!ctx.str("message").trim())
+      throw new CliValidationError(
+        "A webhook automation requires task instructions in --message.",
+      );
+    if (
+      ctx.str("cronExpression") ||
+      ctx.str("scheduleKind") ||
+      ctx.bool("triggerImmediately")
+    )
+      throw new CliValidationError(
+        "Signal automations run only when an event is received. Omit schedule and immediate-run flags.",
+      );
+    if (ctx.str("commandId"))
+      throw new CliValidationError(
+        "Use --idempotency-key for signal creation.",
+      );
+    Object.assign(result, signalSettings(ctx));
+  } else if (
+    Object.keys(signalSettings(ctx)).length ||
+    ctx.str("idempotencyKey")
+  ) {
+    throw new CliValidationError(
+      "Webhook settings and --idempotency-key require --trigger-type signal.",
+    );
+  }
+  if (
+    ctx.str("idempotencyKey") &&
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+      ctx.str("idempotencyKey"),
+    )
+  )
+    throw new CliValidationError("--idempotency-key must be a UUID.");
   enumValue(ctx.str("status"), ["active", "paused"], "status");
   const kind = ctx.str("scheduleKind"),
     cron = ctx.str("cronExpression");
@@ -366,42 +448,52 @@ async function query(ctx: RuntimeContext, list = false, typed = false) {
   if (typed && ctx.str("targetType"))
     p.set("targetType", ctx.str("targetType"));
   if (list)
-    for (const k of ["limit", "cursor", "status", "q", "targetType"])
+    for (const k of [
+      "limit",
+      "cursor",
+      "status",
+      "q",
+      "targetType",
+      "triggerType",
+    ])
       if (ctx.str(k)) p.set(k, ctx.str(k));
   return p.size ? `?${p}` : "";
 }
 async function request(
   ctx: RuntimeContext,
-  method: string,
+  method: Action["method"],
   path: string,
   body?: unknown,
 ): Promise<any> {
-  if (method === "GET")
-    return getFromMainApp(
-      path,
-      ctx.hostOverride ? ctx.hostOverride() : ctx.host(),
-      "cli-token",
-    );
-  if (method === "POST")
-    return postToMainApp(
-      path,
-      body,
-      ctx.hostOverride ? ctx.hostOverride() : ctx.host(),
-      "cli-token",
-      { "Accept-Language": detectCliLocale() },
-    );
-  if (method === "PATCH")
-    return patchToMainApp(
-      path,
-      body,
-      ctx.hostOverride ? ctx.hostOverride() : ctx.host(),
-      "cli-token",
-    );
-  return deleteFromMainApp(
+  const endpoint = path.slice(base.length).split("?")[0];
+  const triggerType = ctx.str("triggerType");
+  const signal =
+    (!endpoint && triggerType === "signal") ||
+    /^\/[^/]+\/(?:webhook|events)(?:\/|$)/.test(endpoint);
+  const locale = signal
+    ? "en"
+    : method === "POST"
+      ? detectCliLocale()
+      : undefined;
+  const response = await fetchSigned({
+    method,
     path,
-    ctx.hostOverride ? ctx.hostOverride() : ctx.host(),
-    "cli-token",
-  );
+    body: body === undefined ? undefined : JSON.stringify(body),
+    authMode: "cli-token",
+    hostOverride: ctx.hostOverride ? ctx.hostOverride() : ctx.host(),
+    headers: locale ? { "Accept-Language": locale } : undefined,
+  });
+  // An update carries the proposed trigger. Only the immutable target identifies a Team.
+  if (!signal && ctx.str("targetType") === "team")
+    return parseResponse(response, "Main app returned");
+  return readSignalResponse(response, {
+    shared: !signal,
+    stopRun: method === "POST" && /\/runs\/[^/]+\/stop$/.test(endpoint),
+    clearMessage: ctx.bool("clearMessage"),
+    changingTrigger: method === "PATCH" && Boolean(triggerType),
+    receiptId: ctx.str("receiptId"),
+    runId: ctx.str("runId"),
+  });
 }
 
 function withDryRun(path: string) {
@@ -439,11 +531,13 @@ export async function waitForRun(
 type Action = {
   command: string;
   resource?: string;
-  method: string;
+  method: "GET" | "POST" | "PATCH" | "DELETE";
   suffix: (ctx: RuntimeContext) => string;
   flags?: Flag[];
   body?: (ctx: RuntimeContext) => Record<string, unknown>;
   highRisk?: boolean;
+  sensitiveOutput?: boolean;
+  description?: string;
   list?: boolean;
   typed?: boolean;
   wait?: boolean;
@@ -459,7 +553,8 @@ function isUnchangedTeamUpdate(action: Action, body?: Record<string, unknown>) {
 }
 
 function ignoredEffortReceipt(ctx: RuntimeContext) {
-  return ctx.str("targetType") === "team" && (ctx.has?.("effort") ?? Boolean(ctx.str("effort")))
+  return ctx.str("targetType") === "team" &&
+    (ctx.has?.("effort") ?? Boolean(ctx.str("effort")))
     ? { ignoredFields: ["effort"] }
     : {};
 }
@@ -499,6 +594,7 @@ const actions: Action[] = [
     flags: [
       ...pageFlags,
       flag("target-type", "Filter agent | team"),
+      flag("trigger-type", "Filter scheduled | manual | signal"),
       flag("status", "Filter active | paused"),
       flag("q", "Search automation name"),
     ],
@@ -516,6 +612,16 @@ const actions: Action[] = [
     suffix: () => "",
     flags: [
       ...configFlags,
+      ...signalFlags,
+      flag(
+        "idempotency-key",
+        "Creation request UUID for signal tasks; reuse the same UUID and fields after a lost response",
+      ),
+      flag(
+        "form-link",
+        "Include an editable Webhook creation form link with --dry-run; does not create the task",
+        "boolean",
+      ),
       flag("agent-id", "Agent target ID"),
       flag("team-id", "Team target ID"),
       flag(
@@ -555,9 +661,115 @@ const actions: Action[] = [
     command: "run",
     method: "POST",
     suffix: (c) => `/${key(c, "id")}/run`,
-    flags: [idFlag, requestFlag, ...waitFlags],
+    description:
+      "Run a manual task or send a webhook event from a file or stdin. Each accepted event returns the automation detail path in conversationUrl and its own receiptId. Use --wait or events get to track that event.",
+    flags: [
+      idFlag,
+      flag(
+        "event-file",
+        "Path to the original UTF-8 JSON event; use - for stdin",
+      ),
+      flag("stdin", "Read the original UTF-8 JSON event from stdin", "boolean"),
+      requestFlag,
+      ...waitFlags,
+    ],
     body: () => ({}),
     wait: true,
+  },
+  {
+    command: "get",
+    resource: "webhook",
+    method: "GET",
+    suffix: (c) => `/${key(c, "id")}/webhook`,
+    description:
+      "Read the webhook URL, credential mask, versions, busy policy and allowed actions.",
+    flags: [idFlag],
+  },
+  {
+    command: "credential",
+    resource: "webhook",
+    method: "GET",
+    suffix: (c) => `/${key(c, "id")}/webhook/credential`,
+    description:
+      "Explicitly read the current webhook secret as a task manager. Chat returns its management link.",
+    flags: [idFlag],
+    sensitiveOutput: true,
+  },
+  {
+    command: "update",
+    resource: "webhook",
+    method: "PATCH",
+    suffix: (c) => `/${key(c, "id")}/webhook`,
+    description: "Update webhook settings using the revision from webhook get.",
+    highRisk: true,
+    flags: [idFlag, revisionFlag, ...signalFlags],
+    body: (c) => {
+      const changes = signalSettings(c);
+      if (!Object.keys(changes).length)
+        throw new CliValidationError("Specify a webhook setting to update.");
+      return {
+        ...changes,
+        expectedAuthRevision: range(
+          c.num("expectedAuthRevision"),
+          1,
+          Number.MAX_SAFE_INTEGER,
+          "expected-auth-revision",
+        ),
+      };
+    },
+  },
+  {
+    command: "rotate",
+    resource: "webhook",
+    method: "POST",
+    suffix: (c) => `/${key(c, "id")}/webhook/rotate`,
+    description:
+      "Rotate webhook credentials once at the observed versions. After an uncertain response, read the current versions first.",
+    flags: [
+      idFlag,
+      revisionFlag,
+      flag(
+        "expected-version",
+        "Credential version from webhook get",
+        "number",
+        true,
+      ),
+    ],
+    highRisk: true,
+    sensitiveOutput: true,
+    body: (c) => ({
+      expectedVersion: range(
+        c.num("expectedVersion"),
+        1,
+        Number.MAX_SAFE_INTEGER,
+        "expected-version",
+      ),
+      expectedAuthRevision: range(
+        c.num("expectedAuthRevision"),
+        1,
+        Number.MAX_SAFE_INTEGER,
+        "expected-auth-revision",
+      ),
+    }),
+  },
+  {
+    command: "get",
+    resource: "events",
+    method: "GET",
+    suffix: (c) => `/${key(c, "id")}/events/${key(c, "receiptId")}`,
+    description:
+      "Read an accepted event by receipt ID, including its current state and associated run ID.",
+    flags: [idFlag, receiptFlag],
+  },
+  {
+    command: "cancel",
+    resource: "events",
+    method: "POST",
+    suffix: (c) => `/${key(c, "id")}/events/${key(c, "receiptId")}/cancel`,
+    description: "Cancel one waiting webhook event before a run is created.",
+    flags: [idFlag, receiptFlag],
+    highRisk: true,
+    body: () => ({}),
   },
   {
     command: "list",
@@ -587,12 +799,23 @@ export const automationCommands: Command[] = actions.map((a) => ({
   service: "automation",
   resource: a.resource,
   command: a.command,
-  description: `${a.command} ${a.resource ? "an automation execution" : "Agent or team automations"} (Transitional TE REST)`,
+  sensitiveOutput: a.sensitiveOutput,
+  description:
+    a.description ??
+    `${a.command} ${a.resource ? "an automation execution" : "Agent or team automations"} (Transitional TE REST)`,
   risk: a.highRisk ? "high-risk-write" : a.method === "GET" ? "read" : "write",
   flags: [scopeFlag, ...(a.flags ?? [])],
   validate: (ctx) => {
     a.suffix(ctx);
     a.body?.(ctx);
+    if (a.command === "run" && usesEventInput(ctx)) {
+      if (ctx.str("eventFile") && ctx.bool("stdin"))
+        throw new CliValidationError("Use --event-file or --stdin, not both.");
+      if (ctx.str("commandId"))
+        throw new CliValidationError(
+          "A webhook send is identified by event.id. Omit --command-id.",
+        );
+    }
     if (ctx.str("commandId").length > 191)
       throw new Error("--command-id must contain at most 191 characters");
     if (ctx.optionalNum("limit") !== undefined)
@@ -601,6 +824,11 @@ export const automationCommands: Command[] = actions.map((a) => ({
       range(ctx.num("timeout"), 1, 86400, "timeout");
     enumValue(ctx.str("targetType"), ["agent", "team"], "target-type");
     enumValue(ctx.str("status"), ["active", "paused"], "status");
+    enumValue(
+      ctx.str("triggerType"),
+      ["scheduled", "manual", "signal"],
+      "trigger-type",
+    );
     if (
       a.command === "create" &&
       ctx.bool("wait") &&
@@ -610,10 +838,29 @@ export const automationCommands: Command[] = actions.map((a) => ({
   },
   dryRun: async (ctx) => {
     const body = a.body?.(ctx);
-    const commandId = ctx.str("commandId") || randomUUID();
+    if (a.command === "run" && usesEventInput(ctx)) {
+      const path = `${base}/${key(ctx, "id")}/webhook/send${await query(ctx)}`;
+      return {
+        request: redactedPreview("POST", path, {}),
+        validation: await sendEvent(ctx, withDryRun(path), true),
+      };
+    }
+    const signalCreate =
+      a.command === "create" && body?.triggerType === "signal";
+    const formLink = a.command === "create" && ctx.bool("formLink");
+    if (formLink && !signalCreate)
+      throw new CliValidationError(
+        "--form-link requires --trigger-type signal and --dry-run.",
+      );
     const requestBody = body && {
       ...body,
-      ...(a.wait ? { commandId } : {}),
+      ...(signalCreate
+        ? ctx.str("idempotencyKey")
+          ? { idempotencyKey: ctx.str("idempotencyKey") }
+          : {}
+        : a.wait
+          ? { commandId: ctx.str("commandId") || randomUUID() }
+          : {}),
     };
     const path = base + a.suffix(ctx) + (await query(ctx, a.list, a.typed));
     if (isUnchangedTeamUpdate(a, body)) {
@@ -632,14 +879,43 @@ export const automationCommands: Command[] = actions.map((a) => ({
     return {
       request: redactedPreview(a.method, path, requestBody),
       validation: {
-        ...(await request(ctx, a.method, withDryRun(path), requestBody)),
+        ...(await request(
+          ctx,
+          a.method,
+          withDryRun(path) + (formLink ? "&formLink=true" : ""),
+          requestBody,
+        )),
         ...ignoredEffortReceipt(ctx),
       },
     };
   },
   execute: async (ctx) => {
-    const body = a.body?.(ctx),
-      commandId = ctx.str("commandId") || randomUUID();
+    if (a.command === "create" && ctx.bool("formLink"))
+      throw new CliValidationError(
+        "--form-link requires --dry-run. The task was not created.",
+      );
+    if (a.command === "run" && usesEventInput(ctx)) {
+      const search = await query(ctx);
+      const target = `${base}/${key(ctx, "id")}`;
+      const receipt = await sendEvent(
+        ctx,
+        `${target}/webhook/send${search}`,
+        false,
+      );
+      return ctx.bool("wait")
+        ? waitForSignal(ctx, receipt, target, search)
+        : receipt;
+    }
+    const body = a.body?.(ctx);
+    const signalCreate =
+      a.command === "create" && body?.triggerType === "signal";
+    const creationKey = signalCreate
+      ? ctx.str("idempotencyKey") || randomUUID()
+      : undefined;
+    const commandId =
+      a.wait && !signalCreate
+        ? ctx.str("commandId") || randomUUID()
+        : undefined;
     let output;
     try {
       const path = base + a.suffix(ctx) + (await query(ctx, a.list, a.typed));
@@ -649,10 +925,38 @@ export const automationCommands: Command[] = actions.map((a) => ({
         ctx,
         a.method,
         path,
-        body && { ...body, ...(a.wait ? { commandId } : {}) },
+        body && {
+          ...body,
+          ...(creationKey ? { idempotencyKey: creationKey } : {}),
+          ...(commandId ? { commandId } : {}),
+        },
       );
     } catch (error) {
-      if (a.wait && a.command !== "create" && error instanceof TeAgentApiError)
+      if (creationKey && error instanceof TeAgentApiError)
+        throw new TeAgentApiError(
+          error.message,
+          error.status,
+          error.code,
+          error.body,
+          error.errorType,
+          [
+            error.hint,
+            error.status === 0 || error.status >= 500
+              ? `Retry this creation with --idempotency-key ${creationKey} and the same fields.`
+              : `Creation request UUID: ${creationKey}.`,
+          ]
+            .filter(Boolean)
+            .join(" "),
+          error.details,
+        );
+      if (
+        commandId &&
+        a.command !== "create" &&
+        error instanceof TeAgentApiError &&
+        !["SIGNAL_EVENT_REQUIRED", "SIGNAL_RETRY_UNSUPPORTED"].includes(
+          error.code ?? "",
+        )
+      )
         throw new TeAgentApiError(
           error.message,
           error.status,
@@ -671,6 +975,13 @@ export const automationCommands: Command[] = actions.map((a) => ({
     }
     if (a.command === "update" || a.command === "create")
       output = { ...output, ...ignoredEffortReceipt(ctx) };
+    if (signalCreate) return { ...output, idempotencyKey: creationKey };
+    if (a.resource === "webhook" && a.command === "get" && typeof output.url === "string") {
+      const portal = ctx.host();
+      if (portal.startsWith("https://")) {
+        return { ...output, url: new URL(portal).origin + output.url };
+      }
+    }
     if (!a.wait) return output;
     const runId =
       a.command === "create" ? output.execution?.runId : output.runId;

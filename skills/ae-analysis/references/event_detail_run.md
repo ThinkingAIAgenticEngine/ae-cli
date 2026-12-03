@@ -21,7 +21,7 @@ Input:
 - `--use-cache` optional boolean.
 - `--zone-offset` optional number, for example `8` for UTC+8.
 - `--preview-rows` bounds returned business rows. Omit it to use the current cluster synchronous limit; explicit values are checked against that runtime maximum. Agents should normally pass 100.
-- `--timeout-seconds` sync timeout, default 120, max 180.
+- `--timeout-seconds` requested sync timeout (1–180), subject to the deployment budget.
 
 Definition shape:
 

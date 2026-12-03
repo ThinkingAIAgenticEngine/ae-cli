@@ -34,7 +34,9 @@ ae-cli analysis report-data run --project-id <project_id> --report-ids '[1001]' 
 ae-cli analysis report-data run --project-id <project_id> --report-ids '[1001]' --cluster-query-scope SLAVE --slave-cluster-id jp --preview-rows 20
 ```
 
-Input also accepts optional `cluster_query_scope` and conditional `slave_cluster_id`. Omit both for current-self data. Use `GLOBAL` only for explicit cross-cluster aggregation; use `SLAVE` with exactly one ID returned by `analysis query-cluster list`. SQL reports reject `GLOBAL`. Omit `--preview-rows` to use each report model's current cluster synchronous limit; explicit values must not exceed the runtime model limit. Agents should normally pass 100. `--timeout-seconds` defaults to 120 and has a maximum of 180.
+Input also accepts optional `cluster_query_scope` and conditional `slave_cluster_id`. Omit both for current-self data. Use `GLOBAL` only for explicit cross-cluster aggregation; use `SLAVE` with exactly one ID returned by `analysis query-cluster list`. SQL reports reject `GLOBAL`. Omit `--preview-rows` to use each report model's current cluster synchronous limit; explicit values must not exceed the runtime model limit. Agents should normally pass 100. `--timeout-seconds` accepts 1–180. The deployment may apply a shorter synchronous budget. Use `export` for longer runs.
+
+For each saved path report queried through this command on deployments with company-controlled path limits, the current company settings determine the graph's maximum steps and nodes per step. The run and its supported drilldown use those settings even for existing reports. `--preview-rows` can further reduce the number of real nodes returned per step. See [path limits](ai_models/path.md#path-limits).
 
 Timezone contract:
 

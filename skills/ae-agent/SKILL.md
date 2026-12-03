@@ -1,12 +1,10 @@
 ---
 name: ae-agent
-version: 2.1.8
+version: 2.1.10
 description: "Invoke AE Agents through A2A with automatic CLI authorization; AE Agent platform CLI for Agent, resource package import and export, notification, approval, archived conversation, model, MCP, Skill, attachment, and user-memory work. Use when managing these resources, browsing Agent markets, handling approval requests and tasks, restoring archived conversations, persisting user memory, or answering from user preferences, background, stable workflows, or historical conventions."
 ---
 
 # ae-agent
-
-On upgraded 6.1 servers, `auth login` always uses UBA device authorization. In an agent shell, use `auth login --no-wait`, show `verification_url`, then resume with the same `--host` and returned `--device-code`. Keep the code unchanged: its `uba_` prefix pins the UBA issuer across processes; older codes use the supported legacy flow. Only an explicit missing UBA authorize endpoint permits legacy discovery. Never copy tokens or authorization codes into logs.
 
 > **CRITICAL — Before running any `ae-cli agent +<command>` command, you MUST first read the corresponding `references/<command>.md`.** The reference filename equals the command name without the leading `+`, for example `+add-mcp` -> `references/add-mcp.md`.
 > **CRITICAL — Before running hierarchical approval commands, read the matching resource reference: `approval-type.md`, `approval-request.md`, `approval-task.md`, or `approval-effect.md`.**
@@ -18,7 +16,7 @@ On upgraded 6.1 servers, `auth login` always uses UBA device authorization. In a
 
 Agent API requests with an explicit or configured host use CLI-token authentication without reading legacy sandbox `.env` or `credentials.json` files. Legacy model/sync routes outside Agent CRUD retain sandbox identity for authentication and workspace updates. Do not change file permissions or copy secrets to work around authentication errors.
 
-`CREDENTIAL_STORE_UNREADABLE` (`error.type: config`) means local credentials exist but cannot be read or decrypted. Preserve the files and retry in the original OS user/runtime with machine-identifier access. Do not automatically log in, import another token, or log out; this error does not establish server-side token expiration.
+When a local CLI reports `CREDENTIAL_STORE_UNREADABLE`, run `ae-cli auth status --host <host>` for the same host and follow its hint.
 
 Inject credentials into the current CLI invocation through environment variables or a specified file without changing stored machine accounts. This supports automation scripts, CI/CD, shared Agents, and other workflows. Use `AE_CLI_TOKEN` with `AE_CLI_TOKEN_HOST`, `AE_CLI_TOKEN_FILE`, or global `--cli-token-file <path>`. Files contain `{"url":"https://host.example.com","token":"cli_..."}`. Precedence is explicit file > environment token > environment file > existing credentials; a selected invalid source fails without falling back. The bound host is the default and must match an explicit `--host`. External credentials override sandbox identity headers and never replace local accounts. Do not print or persist supplied tokens. `auth status` reports the external source; account-changing auth commands reject with `EXTERNAL_CLI_TOKEN_ACTIVE`. Fix `EXTERNAL_CLI_TOKEN_INVALID` in the supplied source rather than logging in or changing machine accounts.
 

@@ -26,6 +26,17 @@ const expectedSystemIds = [
   'system.admin.upsert',
   'system.admin_function.list',
   'system.admin_function.update',
+  'system.cli_access.batch_update',
+  'system.cli_access.get_default',
+  'system.cli_access.set_default',
+  'system.cli_query_quota.batch_set',
+  'system.cli_query_quota.get',
+  'system.cli_token.batch_generate',
+  'system.external_access.list',
+  'system.external_token.batch_expire',
+  'system.external_token.batch_set_expiry',
+  'system.external_token.expire',
+  'system.external_token.set_expiry',
   'system.function.list',
   'system.member.list',
   'system.member.add',
@@ -40,6 +51,8 @@ const expectedSystemIds = [
   'system.mfa.update',
   'system.node_monitor.list',
   'system.oauth2.update',
+  'system.openapi_scope.get',
+  'system.openapi_scope.update',
   'system.openapi_token.batch_generate',
   'system.openapi_token.get',
   'system.ops_alert_contact.delete',
@@ -53,6 +66,7 @@ const expectedSystemIds = [
   'system.query_alert_rule.update',
   'system.query_monitor.overview',
   'system.query_task.cancel',
+  'system.query_task.cancel_batch',
   'system.query_task.export',
   'system.query_task.get',
   'system.query_task.list',
@@ -190,9 +204,9 @@ function protectedSecretFile(value: string): { dir: string; file: string } {
 
 process.stdout.write('\nanalysis system capability command tests\n');
 
-await test('registers exactly the admitted 63 system commands and 2 project commands', () => {
-  assert.equal(systemCommands.length, 63);
-  assert.equal(new Set(systemCommands.map((item) => item.capabilityId)).size, 63);
+await test('registers exactly the admitted system commands and project commands', () => {
+  assert.equal(systemCommands.length, expectedSystemIds.length);
+  assert.equal(new Set(systemCommands.map((item) => item.capabilityId)).size, expectedSystemIds.length);
   assert.deepEqual(systemCommands.map((item) => item.capabilityId).sort(), expectedSystemIds);
   assert.equal(projectInfoCreate.capabilityId, 'project.info.create');
   assert.equal(projectInfoDelete.capabilityId, 'project.info.delete');
@@ -224,6 +238,7 @@ await test('high-risk system commands rely on the global confirmation gate', () 
     'system.mfa.update',
     'system.member_mfa.unbind',
     'system.query_task.cancel',
+    'system.query_task.cancel_batch',
     'system.query_alert_rule.update',
     'system.ops_alert_contact.delete',
     'system.smtp.delete',
@@ -232,6 +247,15 @@ await test('high-risk system commands rely on the global confirmation gate', () 
     'system.third_party_login.upsert',
     'system.oauth2.update',
     'system.openapi_token.batch_generate',
+    'system.cli_token.batch_generate',
+    'system.external_token.expire',
+    'system.external_token.set_expiry',
+    'system.external_token.batch_expire',
+    'system.external_token.batch_set_expiry',
+    'system.cli_access.set_default',
+    'system.cli_access.batch_update',
+    'system.cli_query_quota.batch_set',
+    'system.openapi_scope.update',
     'system.seat.update',
   ]);
   assert.deepEqual(
@@ -240,6 +264,16 @@ await test('high-risk system commands rely on the global confirmation gate', () 
   );
   for (const command of systemCommands.filter((item) => item.risk === 'high-risk-write')) {
     assert.equal(command.flags.some((flag) => flag.name === 'yes'), false);
+  }
+});
+
+await test('task cancel-batch validates selected IDs and sends explicit confirmation', async () => {
+  const command = byId('system.query_task.cancel_batch');
+  assert.deepEqual(await dryInput(command, { 'company-id': 7, 'task-ids': ['a', 'b'] },
+    ['company_id', 'task_ids', 'yes']), { company_id: 7, task_ids: ['a', 'b'], yes: true });
+  for (const ids of [[], [' '], [1], ['a'.repeat(129)], Array(101).fill('a')]) {
+    assert.throws(() => command.validate?.(ctx({ 'company-id': 7, 'task-ids': JSON.stringify(ids) })),
+      /1 to 100 non-blank task IDs/);
   }
 });
 
@@ -266,6 +300,10 @@ await test('global yes dispatches security changes against their strict server i
       expected: { company_id: 7, login_type: 'feishu', app_id: 'synthetic-app', app_secret: 'synthetic-login-secret' } },
     { capabilityId: 'system.smtp.delete', args: ['system', 'smtp', 'delete', '--company-id', '7'],
       expected: { company_id: 7, yes: true } },
+    { capabilityId: 'system.cli_access.set_default', args: ['system', 'cli-access', 'set-default', '--company-id', '7',
+      '--enabled', 'false'], expected: { company_id: 7, enabled: false, yes: true } },
+    { capabilityId: 'system.cli_query_quota.batch_set', args: ['system', 'cli-query-quota', 'batch-set', '--company-id', '7',
+      '--open-ids', '["ou_a"]', '--unlimited'], expected: { company_id: 7, open_ids: ['ou_a'], daily_limit: null, yes: true } },
     { capabilityId: 'system.openapi_token.batch_generate', args: ['system', 'openapi-token', 'batch-generate', '--company-id', '7',
       '--open-ids', '["ou_a","ou_b","ou_a"]', '--expires-at', '2027-02-01T09:30:00+08:00'],
       expected: { company_id: 7, open_ids: ['ou_a', 'ou_b'], expires_at: '2027-02-01T09:30:00+08:00', yes: true },
@@ -285,9 +323,11 @@ await test('global yes dispatches security changes against their strict server i
         logger.command = () => {}; logger.info = () => {}; logger.error = () => {}; logger.warn = () => {};
         const command = commands.find(item => item.capabilityId === ${JSON.stringify(scenario.capabilityId)});
         const expected = ${JSON.stringify(scenario.expected)};
+        const confirmed = process.env.AE_TEST_EXTERNAL_ACCESS_CONFIRM !== 'false';
         registerCapabilityGatewayRoute('analysis', { gatewayDomain: 'analysis' });
         let executions = 0;
         globalThis.fetch = async (url, init = {}) => {
+          if (!confirmed) throw new Error('Unexpected request without CLI confirmation');
           if (!String(url).endsWith('/execute')) throw new Error('Unexpected request in strict contract test');
           executions += 1;
           const input = JSON.parse(String(init.body)).input;
@@ -300,17 +340,25 @@ await test('global yes dispatches security changes against their strict server i
         };
         const program = new Command(); program.option('--yes').option('--host <host>').option('--format <format>');
         registerCommands(program, [command]);
-        await program.parseAsync(['node', 'test', '--host', ${JSON.stringify(host)}, '--yes', ...${JSON.stringify(scenario.args)}]);
+        await program.parseAsync(['node', 'test', '--host', ${JSON.stringify(host)}, ...(confirmed ? ['--yes'] : []), ...${JSON.stringify(scenario.args)}]);
         if (executions !== 1) throw new Error('Expected exactly one authorized execute request');
       `;
       const env = { ...Object.fromEntries(Object.entries(process.env)
         .filter(([key]) => key !== 'TE_AGENT_CLI_CONFIG_DIR' && !key.startsWith('AE_CLI_TOKEN'))),
       TE_AGENT_CLI_CONFIG_DIR: folder, TA_CLI_CONTEXT_FILE: join(folder, 'absent-context.json'),
-      AE_CLI_TOKEN: 'cli_synthetic_system_wire_token', AE_CLI_TOKEN_HOST: host, AE_CLI_NO_COMPAT_CHECK: '1' };
+      AE_CLI_TOKEN: 'cli_synthetic_system_wire_token', AE_CLI_TOKEN_HOST: host, AE_CLI_NO_COMPAT_CHECK: '1',
+      AE_TEST_EXTERNAL_ACCESS_CONFIRM: 'true' };
       const child = spawnSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', code],
         { env, encoding: 'utf8', input: '', timeout: 10_000 });
       assert.equal(child.status, 0, `${scenario.capabilityId}: ${child.stderr}`);
       assert.deepEqual(JSON.parse(child.stdout).data, scenario.expectedData ?? { accepted: true });
+      if (scenario.capabilityId === 'system.cli_access.set_default') {
+        const denied = spawnSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', code],
+          { env: { ...env, AE_TEST_EXTERNAL_ACCESS_CONFIRM: 'false' }, encoding: 'utf8', input: '', timeout: 10_000 });
+        assert.equal(denied.status, 1, denied.stderr);
+        assert.equal(JSON.parse(denied.stderr).error.code, 'CONFIRMATION_REQUIRED');
+        assert.equal(denied.stdout, '');
+      }
     }
   } finally {
     rmSync(secret.dir, { recursive: true, force: true });
@@ -416,6 +464,134 @@ await test('member add rejects empty or incomplete member batches locally', () =
     })),
     /missing user_name/,
   );
+});
+
+await test('external access capabilities send typed inputs and confirm writes only during execute', async () => {
+  const expiresAt = '2027-02-01T09:30:00+08:00';
+  const token = 'synthetic-external-secret';
+  const absent = { status: 'not_generated' };
+  const active = { status: 'active', expires_at: '2027-02-01T01:30:00Z' };
+  const member = {
+    open_id: 'ou_a', login_name: 'a', user_name: 'A', cli_enabled: false, cli_source: 'default',
+    cli_token: active, openapi_token: absent, mcp_token: absent,
+  };
+  const list = { items: [member], total: 1, page: 2, page_size: 20 };
+  const issuance = {
+    items: [{ open_id: 'ou_a', status: 'generated', expires_at: active.expires_at },
+      { open_id: 'ou_b', status: 'failed', code: 'NOT_FOUND' }],
+    generated_count: 1, skipped_count: 0, failed_count: 1,
+  };
+  const cases: Array<{
+    id: string;
+    flags: Record<string, unknown>;
+    input: Record<string, unknown>;
+    response?: unknown;
+    expectedData?: unknown;
+  }> = [
+    {
+      id: 'external_access.list',
+      flags: { query: 'a', page: 2, 'page-size': 20, 'cli-status': 'active', 'openapi-status': 'not_generated',
+        'mcp-status': 'expired' },
+      input: { query: 'a', page: 2, page_size: 20, cli_status: 'active', openapi_status: 'not_generated',
+        mcp_status: 'expired' },
+      response: {
+        ...list, token, items: [{ ...member, token, cli_token: { ...active, token }, mcp_token: { ...absent, expires_at: { token } } }],
+      },
+      expectedData: list,
+    },
+    {
+      id: 'cli_token.batch_generate',
+      flags: { 'open-ids': ['ou_a', ' ou_b ', 'ou_a'], 'expires-at': expiresAt },
+      input: { open_ids: ['ou_a', 'ou_b'], expires_at: expiresAt },
+      response: { ...issuance, token, items: [{ ...issuance.items[0], token }, { ...issuance.items[1], details: { token } }] },
+      expectedData: issuance,
+    },
+    { id: 'external_token.expire', flags: { 'open-id': ' ou_a ', type: 'mcp' }, input: { open_id: 'ou_a', type: 'mcp' } },
+    { id: 'external_token.set_expiry', flags: { 'open-id': 'ou_a', type: 'openapi', 'expires-at': expiresAt },
+      input: { open_id: 'ou_a', type: 'openapi', expires_at: expiresAt } },
+    { id: 'external_token.batch_expire', flags: { 'open-ids': ['ou_a'], types: ['cli', 'openapi'] },
+      input: { open_ids: ['ou_a'], types: ['cli', 'openapi'] } },
+    { id: 'external_token.batch_set_expiry', flags: { 'open-ids': ['ou_a'], types: ['cli', 'mcp'], 'expires-at': expiresAt },
+      input: { open_ids: ['ou_a'], types: ['cli', 'mcp'], expires_at: expiresAt } },
+    { id: 'cli_access.get_default', flags: {}, input: {} },
+    { id: 'cli_access.set_default', flags: { enabled: false }, input: { enabled: false } },
+    { id: 'cli_access.batch_update', flags: { 'open-ids': ['ou_a'], enabled: false },
+      input: { open_ids: ['ou_a'], enabled: false } },
+    { id: 'cli_query_quota.get', flags: { 'open-id': 'ou_a' }, input: { open_id: 'ou_a' } },
+    { id: 'cli_query_quota.batch_set', flags: { 'open-ids': ['ou_a', 'ou_b'], unlimited: true },
+      input: { open_ids: ['ou_a', 'ou_b'], daily_limit: null } },
+    { id: 'cli_query_quota.batch_set', flags: { 'open-ids': ['ou_a', ' ou_a '], 'daily-limit': 0 },
+      input: { open_ids: ['ou_a'], daily_limit: 0 } },
+    { id: 'cli_query_quota.batch_set', flags: { 'open-ids': ['ou_a', 'ou_b'], 'daily-limit': 10 },
+      input: { open_ids: ['ou_a', 'ou_b'], daily_limit: 10 } },
+    { id: 'openapi_scope.get', flags: {}, input: {} },
+    { id: 'openapi_scope.update', flags: { paths: [] }, input: { paths: [] } },
+  ];
+  const host = 'https://ta.example.com';
+  const originalFetch = globalThis.fetch;
+  setCliTokenManual('cli_synthetic_external_access_auth', host);
+  try {
+    for (const scenario of cases) {
+      const id = 'system.' + scenario.id;
+      const command = byId(id);
+      const values = ctx({ 'company-id': 7, ...scenario.flags });
+      const requests: string[] = [];
+      globalThis.fetch = async (request, init) => {
+        const { pathname } = new URL(String(request));
+        if (pathname.endsWith('/token/renew')) return new Response('{"return_code":0}');
+        const stage = pathname.split('/').at(-1)!;
+        assert.equal(pathname, '/api/cli/analysis/v1/capabilities/' + id + '/' + stage);
+        requests.push(stage);
+        assert.deepEqual(JSON.parse(String(init?.body)).input, {
+          company_id: 7,
+          ...scenario.input,
+          ...(stage === 'execute' && command.risk === 'high-risk-write' ? { yes: true } : {}),
+        });
+        const data = stage === 'execute' ? scenario.response ?? { accepted: true } : {};
+        return new Response(JSON.stringify({ ok: true, data, meta: { invocation_id: 'external-access-test' } }));
+      };
+      await command.validateInput!(values);
+      await command.dryRun!(values);
+      const result = await command.execute(values);
+      assert.deepEqual(requests, ['validate', 'dry-run', 'execute']);
+      const output = JSON.parse(await formatOutput(result, 'json'));
+      assert.deepEqual(output.data, scenario.expectedData ?? { accepted: true });
+      assert.doesNotMatch(await formatOutput(result, 'json', '.. | strings'), /synthetic-external-secret/);
+      assert.equal(output.meta.invocation_id, 'external-access-test');
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearCliToken(host);
+  }
+});
+
+await test('external access preflight validates filters, types, quotas, and scope locally', async () => {
+  const cases: Array<[string, Record<string, unknown>, RegExp]> = [
+    ['external_access.list', { 'openapi-status': 'enabled' }, /--openapi-status must be one of/],
+    ['external_access.list', { page: 1.5 }, /--page must be an integer/],
+    ['external_access.list', { 'page-size': 201 }, /--page-size must be an integer/],
+    ['external_token.expire', { 'open-id': ' ', type: 'cli' }, /nonblank member open ID/],
+    ['external_token.set_expiry', { 'open-id': 'ou_a', type: 'mcp', 'expires-at': '2027-02-01T00:00:00Z' },
+      /--type must be one of cli, openapi/],
+    ['external_token.batch_expire', { 'open-ids': ['ou_a'], types: ['cli', 'cli'] }, /distinct token types/],
+    ['external_token.batch_expire', { 'open-ids': ['ou_a'], types: [] }, /nonempty JSON array/],
+    ['external_token.batch_expire', { 'open-ids': ['ou_a'], types: '"cli"' }, /nonempty JSON array/],
+    ['external_token.batch_set_expiry', { 'open-ids': ['ou_a'], types: ['mcp'], 'expires-at': '2027-02-01' },
+      /explicit timezone/],
+    ['cli_query_quota.batch_set', { 'open-ids': ['ou_a'], 'daily-limit': 1, unlimited: true }, /exactly one/],
+    ['cli_query_quota.batch_set', { 'open-ids': ['ou_a'] }, /exactly one/],
+    ['cli_query_quota.batch_set', { 'open-ids': ['ou_a'], unlimited: false }, /exactly one/],
+    ['cli_query_quota.batch_set', { 'open-ids': ['ou_a', 'ou_b'], 'daily-limit': 0 }, /single member/],
+    ['cli_query_quota.batch_set', { 'open-ids': ['ou_a'], 'daily-limit': 1.5 }, /--daily-limit must be an integer/],
+    ['openapi_scope.update', { paths: ['/path', '/path'] }, /distinct nonblank OpenAPI paths/],
+    ['openapi_scope.update', { paths: [' '] }, /distinct nonblank OpenAPI paths/],
+  ];
+  for (const [id, values, error] of cases) {
+    const command = byId('system.' + id);
+    const localContext = ctx({ 'company-id': 7, ...values });
+    assert.throws(() => command.preflight!(localContext), error);
+    await assert.rejects(command.validateInput!(localContext), error);
+  }
 });
 
 await test('OpenAPI token batch previews normalized members without sending confirmation', async () => {

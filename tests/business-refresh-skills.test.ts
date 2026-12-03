@@ -6,6 +6,7 @@ import path from 'node:path';
 import test, { after, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import spawn from 'cross-spawn';
+import { deferResponse, startLoopbackHttp } from './fixtures/loopback-http.js';
 
 const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ae-business-refresh-skills-')));
 const repository = fileURLToPath(new URL('..', import.meta.url));
@@ -52,7 +53,6 @@ async function fixture(t: TestContext, enabled = false) {
   for (const key of cleared) delete process.env[key];
   for (const name of ['.codex', '.claude', '.cursor']) fs.mkdirSync(path.join(home, name));
   clearCliTokenCache();
-  const host = 'https://business-refresh.example.invalid';
   const token = 'cli_business_refresh_fixture';
   const fingerprint = createHash('sha256').update(token).digest('hex');
   const directory = path.join(home, '.ae-cli');
@@ -61,11 +61,13 @@ async function fixture(t: TestContext, enabled = false) {
   let businesses: Record<string, unknown> | undefined = { ...closed, dataops: enabled };
   let unavailable = false;
   const requests: string[] = [];
-  saveCredential(host, { cliToken: token });
-  saveConfig({ activeHost: host, hosts: { [host]: { label: 'fixture' } } });
-  t.mock.method(globalThis, 'fetch', async (input: string | URL | Request) => {
-    const url = new URL(String(input));
-    assert.equal(url.origin, host);
+  let configResponse: () => Response | Promise<Response> = () =>
+    unavailable ? new Response('Unavailable', { status: 503 }) : Response.json({ data: {
+      versions: { clusterVersion: '6.0', aeCliVersion: pkg.version },
+      features: { projectSemanticKbAutoDiscovery: true },
+      ...(businesses === undefined ? {} : { businesses }),
+    } });
+  const { host, close } = await startLoopbackHttp(url => {
     requests.push(url.pathname);
     if (url.pathname === '/v1/ta/cli/token/renew') return Response.json({ return_code: 0 });
     if (url.pathname.startsWith('/api/cli/dataops/v1/capabilities')) {
@@ -74,12 +76,11 @@ async function fixture(t: TestContext, enabled = false) {
         : url.pathname.endsWith('/capabilities') ? [metadata] : metadata });
     }
     assert.equal(url.pathname, '/v1/ta/cli/config');
-    return unavailable ? new Response('Unavailable', { status: 503 }) : Response.json({ data: {
-      versions: { clusterVersion: '6.0', aeCliVersion: pkg.version },
-      features: { projectSemanticKbAutoDiscovery: true },
-      ...(businesses === undefined ? {} : { businesses }),
-    } });
+    return configResponse();
   });
+  t.after(close);
+  saveCredential(host, { cliToken: token });
+  saveConfig({ activeHost: host, hosts: { [host]: { label: 'fixture' } } });
   const initial = await refreshEnvironmentConfig(host);
   assert.equal(initial.skills.status, 'success', JSON.stringify(initial));
   for (const root of roots) assert.equal(fs.existsSync(path.join(root, 'ae-dataops')), enabled);
@@ -119,6 +120,7 @@ async function fixture(t: TestContext, enabled = false) {
     host, token, fingerprint, directory, roots, closed, requests, workerActions,
     setBusinesses(value: Record<string, unknown> | undefined) { businesses = value; },
     setUnavailable(value: boolean) { unavailable = value; },
+    setConfigResponse(value: typeof configResponse) { configResponse = value; },
     failApply(value: boolean) { failApply = value; },
     expireCompat, expireBusiness, assertDataops, records,
     ledger: () => fs.readFileSync(path.join(directory, 'business-skills.json'), 'utf8'),
@@ -284,19 +286,19 @@ test('the daily feature config refresh also applies a changed business state', a
 
 test('a newer unchanged response prevents an older changed response from restoring closed Skills', async t => {
   const f = await fixture(t);
-  let completeOlder!: (value: Response) => void;
+  const deferred = deferResponse();
   let requests = 0;
   const response = (businesses: Record<string, unknown>) => Response.json({ data: {
     versions: { clusterVersion: '6.0', aeCliVersion: pkg.version }, businesses,
   } });
-  t.mock.method(globalThis, 'fetch', () => {
+  f.setConfigResponse(() => {
     requests += 1;
-    return requests === 1 ? new Promise<Response>(resolve => { completeOlder = resolve; }) : Promise.resolve(response(f.closed));
+    return requests === 1 ? deferred.respond() : response(f.closed);
   });
   const older = f.compatibility();
-  assert.equal(typeof completeOlder, 'function');
+  await deferred.waitForRequest(older);
   await f.compatibility();
-  completeOlder(response({ ...f.closed, dataops: true }));
+  deferred.complete(response({ ...f.closed, dataops: true }));
   await older;
   f.assertDataops(false);
   assert.equal(readBusinessConfig(f.host, f.token)?.dataops, false, 'the stale response must not replace the newer business snapshot');
@@ -305,14 +307,14 @@ test('a newer unchanged response prevents an older changed response from restori
 
 test('a credential change while config is in flight prevents the old identity from applying Skills', async t => {
   const f = await fixture(t);
-  let complete!: (value: Response) => void;
-  t.mock.method(globalThis, 'fetch', () => new Promise<Response>(resolve => { complete = resolve; }));
+  const deferred = deferResponse();
+  f.setConfigResponse(deferred.respond);
   const refresh = f.compatibility();
-  assert.equal(typeof complete, 'function');
+  await deferred.waitForRequest(refresh);
   const nextToken = 'cli_business_refresh_new_identity_fixture';
   saveCredential(f.host, { cliToken: nextToken });
   clearCliTokenCache(f.host);
-  complete(Response.json({ data: {
+  deferred.complete(Response.json({ data: {
     versions: { clusterVersion: '6.0', aeCliVersion: pkg.version }, businesses: { ...f.closed, dataops: true },
   } }));
   await refresh;
@@ -327,21 +329,21 @@ test('a stale daily feature response cannot overwrite a newer successful feature
   fs.writeFileSync(path.join(f.directory, 'feature-config.json'), JSON.stringify({ entries: {
     [`${f.host}#${f.fingerprint}`]: { enabled: false, available: true, fetchedAt: Date.now() - 25 * 60 * 60 * 1000 },
   } }));
-  let completeOlder!: (value: Response) => void;
+  const deferred = deferResponse();
   let requests = 0;
   const response = (enabled: boolean, businesses: Record<string, unknown>) => Response.json({ data: {
     versions: { clusterVersion: '6.0', aeCliVersion: pkg.version },
     features: { projectSemanticKbAutoDiscovery: enabled }, businesses,
   } });
-  t.mock.method(globalThis, 'fetch', () => {
+  f.setConfigResponse(() => {
     requests += 1;
-    return requests === 1 ? new Promise<Response>(resolve => { completeOlder = resolve; }) : Promise.resolve(response(true, f.closed));
+    return requests === 1 ? deferred.respond() : response(true, f.closed);
   });
   const older = runFeatureConfigCheck(undefined, argv);
-  assert.equal(typeof completeOlder, 'function');
+  await deferred.waitForRequest(older);
   assert.deepEqual(await runFeatureConfigCheck(undefined, argv), { enabled: true, source: 'remote' });
   const latestCache = fs.readFileSync(path.join(f.directory, 'feature-config.json'), 'utf8');
-  completeOlder(response(false, { ...f.closed, dataops: true }));
+  deferred.complete(response(false, { ...f.closed, dataops: true }));
   assert.deepEqual(await older, { enabled: true, source: 'cache' });
   assert.equal(peekKbAutoDiscoveryFeature(f.host, f.token), true);
   assert.equal(fs.readFileSync(path.join(f.directory, 'feature-config.json'), 'utf8'), latestCache);

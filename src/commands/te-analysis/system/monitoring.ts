@@ -138,6 +138,23 @@ export const systemMonitoringCommands: Command[] = [
   }),
   defineSystemCommand({
     resource: 'query-task',
+    command: 'cancel-batch',
+    capabilityId: 'system.query_task.cancel_batch',
+    description: 'Request cancellation of selected queued or running query-monitor tasks.',
+    risk: 'high-risk-write',
+    fields: [
+      { flag: 'task-ids', type: 'json', required: true, array: true, desc: 'JSON array of 1-100 query-monitor task IDs.' },
+    ],
+    validate: (_ctx, input) => {
+      const ids = input.task_ids;
+      if (!Array.isArray(ids) || ids.length < 1 || ids.length > 100
+        || ids.some((id) => typeof id !== 'string' || !id.trim() || id.length > 128)) {
+        throw validation('--task-ids must contain 1 to 100 non-blank task IDs of at most 128 characters.');
+      }
+    },
+  }),
+  defineSystemCommand({
+    resource: 'query-task',
     command: 'export',
     capabilityId: 'system.query_task.export',
     asyncArtifact: true,

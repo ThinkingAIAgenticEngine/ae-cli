@@ -8,6 +8,8 @@ Use `run` for bounded results. For full, unknown-size, over-limit, long-running 
 
 Normally pass `--preview-rows 100`; omit it to use the model's configured synchronous limit. An explicit value must fit that runtime limit. Member list commands are the exception: omission returns at most 1000 rows. Summary rows do not consume business-row slots. Detail, drilldown and member previews have no row pagination; `has_more=true` requires export when complete data is needed. Use returned `has_more`, not the number of rows alone, to decide completeness.
 
+Keep `meta.request_id` for caller correlation. When a synchronous query returns `meta.execution_request_id`, use that ID to correlate this execution with server traces. A retry can keep the same caller request ID while receiving a new execution ID.
+
 Saved history-tag reports allow at most 1000 tag-value groups per preview. Their native result keeps `x`, `y`, and `union_groups`; `returned_rows` counts the returned tag-value groups, excluding the total-user record, and `has_more` compares that count with the exact total `group_num`.
 
 ## Preserve and interpret results
@@ -49,7 +51,7 @@ Convert selected cells before summing or dividing; handle missing values and a z
 
 ## Cache policy for report and ad-hoc data
 
-Apply this policy only to commands that expose `--use-cache`. `dashboard-report-data export` uses native full download and has no cache-selection flag.
+Apply this policy to inline queries that expose `--use-cache`. [Dashboard report export](dashboard_report_data_export.md) runs fresh by default. Pass `--use-cache true` to opt in when a valid, complete snapshot is available for the supported report.
 
 For an ordinary query, omit `--use-cache`; the default permits cache reads but does not prove a cache hit. Use `--use-cache false` for an explicit request for fresh data, refresh or recomputation, bypass/disable cache, newly updated data, or comparison with a freshly refreshed analysis UI. “Latest” or “current” only implies this when it means data freshness, not a time window.
 

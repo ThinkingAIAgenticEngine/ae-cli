@@ -4,6 +4,12 @@ Shared input: [common building blocks](../ai_models.md#common-building-blocks).
 
 Use for event metrics, trends, grouping, filters, and comparisons.
 
+## Analysis identity
+
+Ad-hoc event definitions can specify root `analysis_entity` for drilldown. For saved writes, inspect the event model branch of the connected server's `analysis.report.create` or `analysis.report.update` capability. When the write schema excludes this selector, supplying any value is rejected, including `#user_id` or `null`. New reports on those deployments use the project's default user identity (`#user_id`) for report-level drilldown. Use metric-level `quota_entities` for an individual metric's counting identity.
+
+`analysis report get` can return the stored custom root selector of a historical report. For metadata or presentation changes, omit the entire `definition` to preserve the stored identity. On servers that reject the selector, a full definition replacement without it can reset the identity to the default. Avoid that replacement when the custom identity must be preserved. If the connected server's update schema still accepts the selector, preserve the returned value when editing other definition fields.
+
 ## Unknown business metric
 
 When the requested metric's event, aggregation or property is unknown, resolve it with [`../metadata_resolution.md`](../metadata_resolution.md), confirm the business mapping once, then submit the complete definition:

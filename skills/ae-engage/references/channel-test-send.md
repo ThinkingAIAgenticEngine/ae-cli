@@ -31,7 +31,7 @@ ae-cli engage-setting channel test-send \
 
 ## Decision Rules
 
-- Use this command when the user asks to send a test message to a channel / verify channel delivery.
+- Use this command for server-side channel single-push tests. For `client_push` channels, use [client-channel-test](client-channel-test.md) to create and query a client Debug task instead.
 - Discover the real channel id with `ae-cli engage-setting channel list` first; never invent a channel id.
 - `--mock-push` is useful to inspect the request body/headers without actually delivering a message.
 - Risk is `write`; sending a real test push to a recipient is a write action.

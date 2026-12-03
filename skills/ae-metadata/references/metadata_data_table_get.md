@@ -31,6 +31,16 @@ Each call to this capability's Gateway `execute` endpoint consumes one unit of t
 
 Default JSON returns the complete server payload under `data`, including columns and bindings. `--include-preview true` additionally requests preview rows; it is not required to read saved SQL configuration.
 
+### Inspect columns and bindings
+
+For a dimension-table binding, find the actual key in `columns[]` by `is_primary_key: true`. Use the corresponding `column_name` and `select_type` for an explicit binding list. To audit an existing binding, match the `property_name` and `property_scope` in `bindings[]` and review its `dict_columns` and `timestamp_join_format`.
+
+```bash
+ae-cli metadata data-table get --project-id <project_id> --data-table-id <id> --jq '{columns: [.columns[] | {column_name, select_type, is_primary_key}], bindings}'
+```
+
+### Saved SQL configuration
+
 On servers that support SQL definition output, SQL tables add the following fields in both default and preview responses. Non-SQL tables omit them.
 
 | Field | Meaning |

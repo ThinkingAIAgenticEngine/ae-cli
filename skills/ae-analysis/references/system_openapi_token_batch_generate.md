@@ -1,6 +1,6 @@
 # system openapi-token batch-generate
 
-Use only when an authorized company operator asks to generate OpenAPI Tokens for named members of their company. Resolve the exact member `open_id` values with [system member list](system_member_list.md) if the operator also has permission to view company members. Use the confirmed member selection and expiration time for the entire batch.
+Use only when an authorized company operator asks to generate OpenAPI Tokens for named members of their company. Use [external access list](system_external_access_list.md) to resolve the exact member `open_id` values and current Token status. [System member list](system_member_list.md) also supplies member IDs when the operator has member-view permission. Use the confirmed member selection and expiration time for the entire batch.
 
 ```bash
 ae-cli system openapi-token batch-generate --dry-run --company-id <company-id> --open-ids '["<open-id>"]' --expires-at '<ISO-8601-with-offset>'

@@ -13,8 +13,10 @@ import { TeAgentApiError, type TeAgentHttpMethod } from '../../core/te-agent-cli
 
 export { TeAgentApiError };
 
-export function getAgentApi<T = unknown>(ctx: RuntimeContext, path: string): Promise<T> {
-  return getFromMainApp<T>(path, ctx.host());
+export function getAgentApi<T = unknown>(
+  ctx: RuntimeContext, path: string, headers?: HeadersInit,
+): Promise<T> {
+  return getFromMainApp<T>(path, ctx.host(), 'auto', headers);
 }
 
 export function postAgentApi<T = unknown>(

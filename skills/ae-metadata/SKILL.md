@@ -1,6 +1,6 @@
 ---
 name: ae-metadata
-version: 1.0.5
+version: 1.0.6
 description: "AE metadata capability-gateway CLI: list, inspect, create, update, delete and download metadata data tables; bind an existing dimension table to a property or create and bind a CSV dimension table. Local file upload and event/property discovery are separate prerequisite capabilities."
 ---
 

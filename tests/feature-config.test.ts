@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { startLoopbackHttp } from './fixtures/loopback-http.js';
 
 const previousHome = process.env.HOME;
 const previousSandbox = process.env.SANDBOX_RUNTIME_ROOT;
@@ -74,25 +75,21 @@ try {
   assert.equal(cacheText.includes('cli_two'), false);
   assert.equal(fs.statSync(file).mode & 0o777, 0o600);
 
-  const featureHost = 'https://features.test';
+  let configCalls = 0;
+  const { host: featureHost, close } = await startLoopbackHttp(({ pathname }) => {
+    assert.equal(pathname, '/v1/ta/cli/config');
+    configCalls += 1;
+    return Response.json({
+      data: {
+        versions: { clusterVersion: '6.1', aeCliVersion: '6.1.24' },
+        features: { projectSemanticKbAutoDiscovery: true },
+      },
+    });
+  });
   const featureToken = 'cli_features';
   setCliTokenManual(featureToken, featureHost);
-  const originalFeatureFetch = globalThis.fetch;
   const originalWrite = process.stdout.write;
-  let configCalls = 0;
   let output = '';
-  globalThis.fetch = (async (request) => {
-    if (String(request).includes('/v1/ta/cli/config')) {
-      configCalls += 1;
-      return new Response(JSON.stringify({
-        data: {
-          versions: { clusterVersion: '6.1', aeCliVersion: '6.1.24' },
-          features: { projectSemanticKbAutoDiscovery: true },
-        },
-      }), { status: 200 });
-    }
-    return new Response('{}', { status: 200 });
-  }) as typeof fetch;
   process.stdout.write = ((chunk: string) => {
     output += String(chunk);
     return true;
@@ -128,37 +125,24 @@ try {
       source: 'cache',
     });
     assert.equal(configCalls, 1);
-  } finally {
-    process.stdout.write = originalWrite;
-    globalThis.fetch = originalFeatureFetch;
-    clearCliToken(featureHost);
-  }
 
-  const sandboxRoot = path.join(testHome, 'sandbox');
-  fs.mkdirSync(path.join(sandboxRoot, '.ae-config'), { recursive: true });
-  fs.writeFileSync(path.join(sandboxRoot, '.ae-config', 'cli-token.json'), JSON.stringify({
-    url: 'https://sandbox.test', token: 'cli_sandbox',
-  }));
-  process.env.SANDBOX_RUNTIME_ROOT = sandboxRoot;
-  const originalFetch = globalThis.fetch;
-  let sandboxFetches = 0;
-  globalThis.fetch = (async () => {
-    sandboxFetches += 1;
-    return new Response(JSON.stringify({
-      data: {
-        versions: { clusterVersion: '6.1', aeCliVersion: '6.1.24' },
-        features: { projectSemanticKbAutoDiscovery: true },
-      },
-    }), { status: 200 });
-  }) as typeof fetch;
-  try {
+    process.stdout.write = originalWrite;
+    clearCliToken(featureHost);
+    const sandboxRoot = path.join(testHome, 'sandbox');
+    fs.mkdirSync(path.join(sandboxRoot, '.ae-config'), { recursive: true });
+    fs.writeFileSync(path.join(sandboxRoot, '.ae-config', 'cli-token.json'), JSON.stringify({
+      url: featureHost, token: 'cli_sandbox',
+    }));
+    process.env.SANDBOX_RUNTIME_ROOT = sandboxRoot;
     assert.deepEqual(await runFeatureConfigCheck(undefined, ['node', 'ae-cli', 'analysis', 'report', 'list']),
       { enabled: true, source: 'remote' });
     assert.deepEqual(await runFeatureConfigCheck(undefined, ['node', 'ae-cli', 'analysis', 'report', 'list']),
       { enabled: true, source: 'cache' });
-    assert.equal(sandboxFetches, 1, 'sandbox runtime must refresh config once and reuse its daily cache');
+    assert.equal(configCalls, 2, 'sandbox runtime must refresh config once and reuse its daily cache');
   } finally {
-    globalThis.fetch = originalFetch;
+    process.stdout.write = originalWrite;
+    clearCliToken(featureHost);
+    await close();
   }
 } finally {
   if (previousHome === undefined) delete process.env.HOME;

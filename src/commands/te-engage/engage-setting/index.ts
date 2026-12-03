@@ -5,6 +5,9 @@ import { channelTouchLimitsToggle } from './channel-touch-limits/toggle.js';
 import { channelTouchLimitsSave } from './channel-touch-limits/save.js';
 import { channelUpdateConfig } from './channel/update-config.js';
 import { channelTestSend } from './channel/test-send.js';
+import { clientChannelTestStart } from './client-channel-test/start.js';
+import { clientChannelTestStatus } from './client-channel-test/status.js';
+import { clientChannelTestEnd } from './client-channel-test/end.js';
 import { channelList } from './channel/list.js';
 import { channelGet } from './channel/get.js';
 import { channelCreate } from './channel/create.js';
@@ -45,6 +48,9 @@ const commands: Command[] = [
   channelTouchLimitsSave,
   channelUpdateConfig,
   channelTestSend,
+  clientChannelTestStart,
+  clientChannelTestStatus,
+  clientChannelTestEnd,
   channelList,
   channelGet,
   channelCreate,
@@ -85,6 +91,9 @@ export { channelTouchLimitsToggle } from './channel-touch-limits/toggle.js';
 export { channelTouchLimitsSave } from './channel-touch-limits/save.js';
 export { channelUpdateConfig } from './channel/update-config.js';
 export { channelTestSend } from './channel/test-send.js';
+export { clientChannelTestStart } from './client-channel-test/start.js';
+export { clientChannelTestStatus } from './client-channel-test/status.js';
+export { clientChannelTestEnd } from './client-channel-test/end.js';
 export { channelList } from './channel/list.js';
 export { channelGet } from './channel/get.js';
 export { channelCreate } from './channel/create.js';

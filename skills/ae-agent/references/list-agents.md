@@ -6,12 +6,12 @@ Domain: **Agents / read**
 
 ## Use Cases
 - List Agents visible to the current user (personal / company / system scopes).
-- Returns an array of Agent summaries; key fields include `id`, `name`, `description`, `scope`.
-- Use this to discover a real Agent ID before creating an automation with `--agent-id` or `--agent-name`.
+- Returns an array of Agent summaries; key fields include `id`, `name` (stored name), `displayName` (localized UI label), `description`, `scope`.
+- Use this to discover a real Agent ID before creating an automation with `--agent-id`.
 
 ## Mandatory Rules (MUST)
 - Do not guess Agent IDs. Always call `+list-agents` first when an Agent reference is needed.
-- If the user references an Agent by name, match the name against the returned list before proceeding.
+- If the user references an Agent by name, search the displayed name with `--q`. A full localized preset name resolves across all four UI languages. Match ID and scope, and clarify when more than one visible Agent matches.
 
 ## Command
 ```bash

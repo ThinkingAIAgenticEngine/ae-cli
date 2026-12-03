@@ -24,6 +24,20 @@ interface DataopsApiSpec {
 
 const TOOL_API_MAP: Record<string, DataopsApiSpec> = {
   repo_list_spaces: { method: 'GET', path: '/api/cli/dataops/v1/gaia/repo/spaces' },
+  repo_list_auth_tables: { method: 'GET', path: '/api/cli/dataops/v1/gaia/repo/data-auth/tables' },
+  repo_list_auth_subjects: { method: 'GET', path: '/api/cli/dataops/v1/gaia/repo/data-auth/subjects' },
+  repo_list_resource_groups: { method: 'GET', path: '/api/cli/dataops/v1/gaia/repo/data-auth/resource-groups' },
+  repo_get_resource_group: { method: 'GET', path: '/api/cli/dataops/v1/gaia/repo/data-auth/resource-groups/detail' },
+  repo_preview_resource_group_rules: { method: 'POST', path: '/api/cli/dataops/v1/gaia/repo/data-auth/resource-groups/preview-rules' },
+  repo_create_resource_group: { method: 'POST', path: '/api/cli/dataops/v1/gaia/repo/data-auth/resource-groups' },
+  repo_update_resource_group: { method: 'POST', path: '/api/cli/dataops/v1/gaia/repo/data-auth/resource-groups/update' },
+  repo_add_resource_group_tables: { method: 'POST', path: '/api/cli/dataops/v1/gaia/repo/data-auth/resource-groups/tables/add' },
+  repo_remove_resource_group_tables: { method: 'POST', path: '/api/cli/dataops/v1/gaia/repo/data-auth/resource-groups/tables/remove' },
+  repo_add_resource_group_regexes: { method: 'POST', path: '/api/cli/dataops/v1/gaia/repo/data-auth/resource-groups/regexes/add' },
+  repo_remove_resource_group_regexes: { method: 'POST', path: '/api/cli/dataops/v1/gaia/repo/data-auth/resource-groups/regexes/remove' },
+  repo_delete_resource_group: { method: 'POST', path: '/api/cli/dataops/v1/gaia/repo/data-auth/resource-groups/delete' },
+  repo_grant_resource_group: { method: 'POST', path: '/api/cli/dataops/v1/gaia/repo/data-auth/resource-groups/grant' },
+  repo_revoke_resource_group: { method: 'POST', path: '/api/cli/dataops/v1/gaia/repo/data-auth/resource-groups/revoke' },
 
   datatable_get_table_detail: { method: 'GET', path: '/api/cli/dataops/v1/gaia/datatable/table-detail' },
   datatable_dict_search_tables: { method: 'GET', path: '/api/cli/dataops/v1/gaia/datatable/dict-tables' },
@@ -62,6 +76,11 @@ const TOOL_API_MAP: Record<string, DataopsApiSpec> = {
   flow_list_python_package_sources: { method: 'GET', path: '/api/cli/dataops/v1/gaia/workflow/python-package-sources' },
   flow_list_python_directories: { method: 'GET', path: '/api/cli/dataops/v1/gaia/workflow/python-directories' },
   flow_browse_python_directory: { method: 'GET', path: '/api/cli/dataops/v1/gaia/workflow/python-directory-tree' },
+  flow_list_dev_run_params: { method: 'GET', path: '/api/cli/dataops/v1/gaia/workflow/dev-run-params' },
+  flow_run_dev_flow: { method: 'POST', path: '/api/cli/dataops/v1/gaia/workflow/dev-runs' },
+  flow_list_dev_runs: { method: 'GET', path: '/api/cli/dataops/v1/gaia/workflow/dev-runs' },
+  flow_get_dev_run: { method: 'GET', path: '/api/cli/dataops/v1/gaia/workflow/dev-runs/detail' },
+  flow_stop_dev_run: { method: 'POST', path: '/api/cli/dataops/v1/gaia/workflow/dev-runs/stop' },
   flow_delete_task: { method: 'POST', path: '/api/cli/dataops/v1/gaia/workflow/task-deletion' },
   flow_add_task_relation: { method: 'POST', path: '/api/cli/dataops/v1/gaia/workflow/task-relation' },
   flow_get_flow_params: { method: 'GET', path: '/api/cli/dataops/v1/gaia/workflow/flow-params' },
@@ -315,7 +334,8 @@ function compactArgs(args: Record<string, unknown>, toolName?: string): Record<s
   for (const [key, value] of Object.entries(args)) {
     const allowEmptyClear = (toolName === 'flow_update_flow_param' && key === 'remark')
       || (toolName === 'flow_update_sql_task' && (key === 'preSql' || key === 'postSql'))
-      || (toolName === 'flow_update_python_task' && (key === 'requirementsTxt' || key === 'remark'));
+      || (toolName === 'flow_update_python_task' && (key === 'requirementsTxt' || key === 'remark'))
+      || (toolName === 'repo_update_resource_group' && key === 'remark');
     if (value === undefined || value !== value || value === null || (value === '' && !allowEmptyClear)) {
       continue;
     }

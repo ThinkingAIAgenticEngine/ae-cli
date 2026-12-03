@@ -307,45 +307,56 @@ Fallback branch keeps only `branchId` + `branchType: 2`.
 
 #### `ab_split_flow`
 
+Exactly one branch must be the control group (`branchType: 1`). Set every experiment group to `branchType: 2`, use distinct branch IDs, and allocate 100% of traffic across the branches. Define at least one winning indicator using an event from the target project. This example measures whether a user logs in within one day.
+
 ```json
 {
   "branchList": [
-    { "branchId": "control", "branchName": "Control Group", "branchType": 1, "order": 1, "percentageInExperiment": 50 },
-    { "branchId": "experiment_a", "branchName": "Experiment Group A", "branchType": 2, "order": 2, "percentageInExperiment": 50 }
+    {
+      "branchId": "0157_6611910382",
+      "branchName": "对照组",
+      "branchType": 1,
+      "order": 1,
+      "percentageInExperiment": 50
+    },
+    {
+      "branchId": "0157_1126751103",
+      "branchName": "实验组 A",
+      "branchType": 2,
+      "order": 2,
+      "percentageInExperiment": 50
+    }
   ],
   "indicatorsDef": [
     {
-      "indicatorsUuid": "metric_1",
-      "name": "Maximum payment amount",
+      "indicatorsUuid": "UTK30wwD",
+      "name": "指标1",
       "desc": "",
       "completionIndicatorType": 0,
       "touch_cycle_num": 1,
       "touch_cycle_num_unit": "day",
-      "eventDefinition": {
-        "type": "event",
-        "event": "payment",
-        "aggregation": "max",
-        "property": "pay_amount",
-        "operator": "gt",
-        "value": 0,
-        "filters": {
-          "relation": "and",
-          "items": [
-            { "field": "gold", "operator": "gt", "values": [20] }
-          ]
+      "event": {
+        "eventName": "login",
+        "eventDesc": "login",
+        "eventType": "event",
+        "relation": 1,
+        "op": "gt",
+        "num": "0",
+        "count": 0,
+        "uceCalcuSymbol": "C03",
+        "key": "xAtzB-5v",
+        "taPropQuota": {
+          "analysis": "A200",
+          "analysisDesc": "次数",
+          "analysisParams": "",
+          "quota": "",
+          "quotaDesc": ""
         }
       }
     }
-  ],
-  "activateIndicatorsDef": null
+  ]
 }
 ```
-
-Use `eventDefinition` for new Capability requests. Its top-level `operator` compares the aggregate
-result with `value`; each `filters.items[].operator` compares an event property with its `values`.
-Both comparison levels are explicit and must not be omitted. Do not construct persisted fields such
-as `event`, `taPropQuota`, `uceCalcuSymbol`, `num`, `filts`, or `calcuSymbol`; Hermes compiles them.
-Legacy `event` remains accepted temporarily for older clients, but never send both fields.
 
 #### `event_judge`
 

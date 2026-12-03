@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { startLoopbackHttp } from './fixtures/loopback-http.js';
 
 const {
   CliTokenValidationUnavailableError,
@@ -231,28 +232,26 @@ await test('reports network validation failures as unavailable', async () => {
 });
 
 await test('compat-check authenticates with cli-token only and never sends Authorization', async () => {
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = (async (input, init) => {
-    const url = new URL(String(input));
+  const { host, close } = await startLoopbackHttp((url, request) => {
     assert.equal(url.pathname, '/v1/ta/cli/config');
     assert.equal(url.searchParams.get('cli-token'), 'cli_compat');
-    assert.equal((init?.headers as Record<string, string>).Authorization, undefined);
-    return new Response(JSON.stringify({
+    assert.equal(request.headers.authorization, undefined);
+    return Response.json({
       return_code: 0,
       data: {
         versions: { clusterVersion: '6.0.0', aeCliVersion: '6.0.47' },
         features: { projectSemanticKbAutoDiscovery: true },
       },
-    }), { status: 200 });
-  }) as typeof fetch;
+    });
+  });
   try {
-    assert.deepEqual(await fetchCliConfig('https://compat.internal', 'cli_compat'), {
+    assert.deepEqual(await fetchCliConfig(host, 'cli_compat'), {
       clusterVersion: '6.0.0',
       aeCliVersion: '6.0.47',
       projectSemanticKbAutoDiscovery: true,
     });
   } finally {
-    globalThis.fetch = originalFetch;
+    await close();
   }
 });
 

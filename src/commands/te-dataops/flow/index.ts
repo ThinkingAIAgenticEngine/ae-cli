@@ -29,6 +29,11 @@ import { listPythonVersions } from './list-python-versions.js';
 import { listPythonPackageSources } from './list-python-package-sources.js';
 import { listPythonDirectories } from './list-python-directories.js';
 import { browsePythonDirectory } from './browse-python-directory.js';
+import { listDevRunParams } from './list-dev-run-params.js';
+import { runDevFlow } from './run-dev-flow.js';
+import { listDevRuns } from './list-dev-runs.js';
+import { getDevRun } from './get-dev-run.js';
+import { stopDevRun } from './stop-dev-run.js';
 import { deleteTask } from './delete-task.js';
 import { listHighFrequencyReleaseFlows } from './list-high-frequency-release-flows.js';
 
@@ -63,6 +68,11 @@ const commands: Command[] = [
   listPythonPackageSources,
   listPythonDirectories,
   browsePythonDirectory,
+  listDevRunParams,
+  runDevFlow,
+  listDevRuns,
+  getDevRun,
+  stopDevRun,
   deleteTask,
 ];
 
@@ -85,5 +95,10 @@ export {
   listPythonPackageSources,
   listPythonDirectories,
   browsePythonDirectory,
+  listDevRunParams,
+  runDevFlow,
+  listDevRuns,
+  getDevRun,
+  stopDevRun,
   deleteTask,
 };

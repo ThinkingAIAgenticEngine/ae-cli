@@ -473,7 +473,7 @@ try {
     assert.match(flowPythonRef, /one `TE_OUTPUT:` line per parameter/);
     assert.match(flowPythonRef, /malformed `TE_OUTPUT:` protocol line fails/);
     assert.match(flowPythonRef, /dwWorkflowEdit/);
-    assert.match(flowPythonRef, /No remote DEV single-node debug-run CLI/i);
+    assert.match(flowPythonRef, /dataops-flow-dev-run\.md/);
     assert.match(flowPythonRef, /\| Command \| Purpose \| Risk \| Key Flags \|/);
     assert.match(flowPythonRef, /flow_create_python_task/);
     assert.match(flowPythonRef, /flow_browse_python_directory/);

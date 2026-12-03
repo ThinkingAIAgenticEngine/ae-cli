@@ -14,7 +14,7 @@ ae-cli analysis drilldown-events run \
   --coordinate '{"group_values":["Beijing"],"date":"2026-07-16","metric_index":0}' \
   [--properties '[{...}]'] \
   [--preview-rows 100] \
-  [--timeout-seconds 120]
+  [--timeout-seconds 30]
 ```
 
 `--project-id` must be the project used by that synchronous preview; Common rejects it if it does not match the stored query context. `--query-context-id` must come from the same synchronous preview that returned the selected source and options. `--source` is required only to disambiguate multiple returned sources. Assemble `--coordinate` only by merging the selected returned option fragments. Do not pass `target_id`, raw QP, display-only dates, or values from an export/download.

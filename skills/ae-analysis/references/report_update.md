@@ -6,7 +6,7 @@ For ordinary-model labels, date annotations, retention key periods/display grain
 
 Do not use raw QP, `qp`, `report_model`, or `analysis_query`. When changing the definition, pass `model_type` and AI QP `definition` together.
 
-Read [`ai_models.md`](ai_models.md) for the single AI-facing model registry. Report update supports the 13 analysis models plus `tag` for saved tag report data.
+Read [`ai_models.md`](ai_models.md) for the single AI-facing model registry. Report update supports the 12 analysis models plus `tag` for saved tag report data.
 
 Command:
 
@@ -43,5 +43,7 @@ For a SQL `part_date` parameter, `use_timezone` is a boolean saved definition fi
 After a successful update, call `analysis-meta asset url-get` with the updated `report_id` and output its `markdown_link`.
 
 The capability schema includes model-specific nested definition validation. Unknown fields, including nested filter/time-range fields and diagnostic backing fields, are rejected instead of silently ignored. Use canonical snake_case keys and aggregation names such as `user_count`; event report metrics and funnel `steps[]` may additionally carry `display_name`. When replacing a funnel definition, preserve every step's returned `display_name` so custom labels survive the round trip. Inspect the report capability itself for the full saved-report definition schema.
+
+Before replacing a saved definition, run `ae-cli capability inspect analysis.report.update --project-id <project_id>` and check the matching model schema. For a [path report](ai_models/path.md#path-limits), omit each limit the schema excludes and preserve returned limits that it still accepts unless the user wants to change them. For an [event report](ai_models/event.md#analysis-identity) with a stored custom root `analysis_entity`, check whether the schema still accepts that field. If it excludes the field, a full definition replacement can reset the identity. A metadata or presentation update that omits the entire `definition` preserves it.
 
 Use `--report-desc ""` to clear an existing description. Omitting `--report-desc` preserves the saved description. Clearing only the description is a valid metadata-only update.

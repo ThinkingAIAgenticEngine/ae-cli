@@ -21,12 +21,12 @@ import { MultiselectCancelled, promptSingleSelect } from '../core/multiselect.js
 import { ExternalCliTokenError, readExternalCliToken } from '../core/external-cli-token.js';
 import {
   runDeviceFlow,
+  authorizeDevice,
   pollDeviceFlow,
   buildVerificationUrl,
   DeviceFlowUnsupportedError,
   type DeviceTokenResponse,
 } from '../core/device-auth.js';
-import { authorizeLoginDevice, resolveDeviceSessionRoute, resolveLegacyLoginBase } from '../core/login-device-flow.js';
 import {
   activateCredential,
   assertCredentialsReadable,
@@ -35,6 +35,7 @@ import {
   listCredentials,
   removeActiveCredential,
   saveCredential,
+  saveCredentialAfterLogin,
   updateCredentialMetadata,
   SecureStoreAuthError,
   CredentialStoreUnreadableError,
@@ -45,10 +46,6 @@ import {
 const HOST_OPTION_DESC = 'Override active AE host URL (e.g., https://ta.thinkingdata.cn)';
 
 type AuthHostOpts = { host?: string };
-
-function shellArgument(value: string): string {
-  return `'${value.replace(/'/g, `'\\''`)}'`;
-}
 
 type SetTokenOpts = AuthHostOpts & {
   add?: boolean;
@@ -74,6 +71,14 @@ type ValidationState = {
   details: CliTokenValidationResult;
 };
 
+class CliCredentialSaveError extends Error {
+  readonly code = 'CLI_CREDENTIAL_SAVE_FAILED';
+
+  constructor(readonly hint: string) {
+    super('AE authorization succeeded, but the CLI credential could not be saved locally.');
+  }
+}
+
 async function validateExistingCliToken(host: string, cliToken: string, external = false): Promise<ValidationState> {
   try {
     return { valid: true, trusted: false, details: await validateCliTokenOnServer(host, cliToken) };
@@ -98,7 +103,7 @@ async function validateExistingCliToken(host: string, cliToken: string, external
       error.message,
       external
         ? 'Replace the external CLI token with a valid token for this host.'
-        : `Run: ae-cli auth logout --host ${host}, then ae-cli auth login --host ${host}`,
+        : `Run ae-cli auth login --host ${host} to reauthorize.`,
     );
     process.exitCode = 1;
     return { valid: false, trusted: false, details: {} };
@@ -287,15 +292,14 @@ async function switchActiveAccount(
 export async function persistDeviceTokens(
   host: string,
   tokens: DeviceTokenResponse,
-  options: { add?: boolean; signal?: AbortSignal; checkCompatibility?: boolean } = {},
+  options: { add?: boolean } = {},
 ): Promise<StoredCredential> {
-  assertCredentialsReadable(host);
-  const cliToken = await mintCliToken(host, tokens.access_token, options.signal);
+  if (options.add) assertCredentialsReadable(host);
+  const cliToken = await mintCliToken(host, tokens.access_token);
   let validation: CliTokenValidationResult = {};
   try {
-    validation = await validateCliTokenOnServer(host, cliToken, options.signal);
+    validation = await validateCliTokenOnServer(host, cliToken);
   } catch (error) {
-    options.signal?.throwIfAborted();
     if (error instanceof CliTokenValidationUnavailableError) {
       logger.warn(`auth login: ${error.message}; saving CLI token without account metadata for compatibility`);
     } else {
@@ -306,17 +310,24 @@ export async function persistDeviceTokens(
   let saved: StoredCredential;
   try {
     invalidateBusinessSkillSynchronization();
-    saved = saveCredential(host, {
+    const credential = {
       cliToken,
       ...(validation.account ? { account: validation.account } : {}),
       ...(validation.cliTokenExpiresAt ? { cliTokenExpiresAt: validation.cliTokenExpiresAt } : {}),
-    }, options);
+    };
+    saved = options.add
+      ? saveCredential(host, credential, options)
+      : saveCredentialAfterLogin(host, credential);
   } catch (error) {
+    if (error instanceof SecureStoreAuthError) throw error;
+    const hint = error instanceof CredentialStoreUnreadableError && error.reason === 'recovery'
+      ? 'Wait for the credential writer or recovery to finish, then retry auth login.'
+      : 'Check access to the AE CLI credential directory and the machine identifier, then retry auth login.';
+    throw new CliCredentialSaveError(hint);
+  } finally {
     clearCliTokenCache(host);
-    throw error;
   }
-  clearCliTokenCache(host);
-  if (options.checkCompatibility !== false) await runHostCompatCheck(getLocalCliPackageInfo(), host);
+  await runHostCompatCheck(getLocalCliPackageInfo(), host);
   return saved;
 }
 
@@ -366,7 +377,9 @@ function manualTokenSummary(host: string, credential: StoredCredential) {
 }
 
 export function resolveLoginTeClaudeBase(host: string): string {
-  return resolveLegacyLoginBase(host);
+  const base = host.replace(/\/+$/, '');
+  const basePath = process.env.TE_CLAUDE_BASE_PATH || '/agent';
+  return base.endsWith(basePath) ? base : base + basePath;
 }
 
 export function registerAuth(program: Command): void {
@@ -374,14 +387,16 @@ export function registerAuth(program: Command): void {
     .command('auth')
     .description('Manage authentication or switch the active account interactively')
     .hook('preAction', (_command, actionCommand) => {
-      if (['auth', 'login', 'set-token', 'use', 'logout'].includes(actionCommand.name()) && readExternalCliToken()) {
+      const name = actionCommand.name();
+      const options = actionCommand.opts<AuthHostOpts & { add?: boolean }>();
+      if (['auth', 'login', 'set-token', 'use', 'logout'].includes(name) && readExternalCliToken()) {
         throw new ExternalCliTokenError(
           'Stored-account changes are unavailable while an external CLI token is selected.',
           'EXTERNAL_CLI_TOKEN_ACTIVE',
         );
       }
-      if (['login', 'set-token'].includes(actionCommand.name())) {
-        const host = resolveAuthHost(program, actionCommand.opts());
+      if (name === 'set-token' || (name === 'login' && options.add)) {
+        const host = resolveAuthHost(program, options);
         if (host) assertCredentialsReadable(host);
       }
     })
@@ -391,7 +406,7 @@ export function registerAuth(program: Command): void {
 
   auth
     .command('login')
-    .description('Log in to AE; by default replaces this host credentials, --add keeps existing accounts')
+    .description("Reauthorize AE and replace this host's saved credentials. Use --add to keep existing accounts")
     .option('--host <url>', HOST_OPTION_DESC)
     .option('--add', 'Add another account for the host and keep existing accounts')
     .option('--no-browser', 'Do not auto-open the browser; only print the authorization URL')
@@ -405,48 +420,41 @@ export function registerAuth(program: Command): void {
         process.exit(1);
       }
 
-      const config = loadConfig();
-      if (!config.hosts[host]) {
-        config.hosts[host] = { label: host };
-        if (!config.activeHost) config.activeHost = host;
-        saveConfig(config);
-        process.stderr.write(`[ae-cli] Config saved for ${host}\n`);
-      }
-
       const noBrowser = !opts.browser;
       const format = program.opts().format || 'json';
+      const teClaudeBase = resolveLoginTeClaudeBase(host);
       const emit = (message: string) => process.stderr.write(`[ae-cli] ${message}\n`);
 
       try {
-        if (opts.deviceCode) {
-          const route = resolveDeviceSessionRoute(host, opts.deviceCode);
-          const tokens = await pollDeviceFlow(route.baseUrl, opts.deviceCode, { protocol: route.protocol }, emit);
-          const saved = await persistDeviceTokens(host, tokens, { add: opts.add });
-          activateHostAfterLogin(host, explicitHost);
-          const environment = await refreshEnvironmentAfterLogin(host);
-          emit('Login successful! CLI token saved securely.');
-          await printOutput({ ...loginSummary(host, saved), ...(environment ? { environment: environmentRefreshOutput(program, environment) } : {}) }, format);
-          return;
-        }
-
-        const session = await authorizeLoginDevice(host);
-        const authResp = session.authorization;
-        if (opts.wait === false) {
+        if (!opts.deviceCode && opts.wait === false) {
+          const authResp = await authorizeDevice(teClaudeBase);
+          const config = loadConfig();
+          if (!config.hosts[host]) {
+            config.hosts[host] = { label: host };
+            if (!config.activeHost) config.activeHost = host;
+            try {
+              saveConfig(config);
+              emit(`Config saved for ${host}`);
+            } catch {
+              emit('The AE host could not be saved in the local configuration. Use --host when resuming authorization.');
+            }
+          }
           const addFlag = opts.add ? ' --add' : '';
+          const hostFlag = explicitHost ? ' --host <AE_HOST>' : '';
           await printOutput({
             device_code: authResp.device_code,
             user_code: authResp.user_code,
-            verification_url: buildVerificationUrl(session.baseUrl, authResp.user_code, session.protocol),
+            verification_url: buildVerificationUrl(teClaudeBase, authResp.user_code),
             interval: authResp.interval,
             expires_in: authResp.expires_in,
-            next: `Open verification_url in a browser to authorize, then run: ae-cli auth login${addFlag} --host ${shellArgument(host)} --device-code ${shellArgument(authResp.device_code)}`,
+            next: `Open verification_url in a browser to authorize, then run: ae-cli auth login${addFlag}${hostFlag} --device-code ${authResp.device_code}`,
           }, format);
           return;
         }
 
-        const tokens = await runDeviceFlow(session.baseUrl, {
-          noBrowser, protocol: session.protocol, authorization: authResp,
-        }, emit);
+        const tokens = opts.deviceCode
+          ? await pollDeviceFlow(teClaudeBase, opts.deviceCode, {}, emit)
+          : await runDeviceFlow(teClaudeBase, { noBrowser }, emit);
         const saved = await persistDeviceTokens(host, tokens, { add: opts.add });
         activateHostAfterLogin(host, explicitHost);
         const environment = await refreshEnvironmentAfterLogin(host);
@@ -454,6 +462,11 @@ export function registerAuth(program: Command): void {
         await printOutput({ ...loginSummary(host, saved), ...(environment ? { environment: environmentRefreshOutput(program, environment) } : {}) }, format);
       } catch (error: any) {
         if (error instanceof CredentialStoreUnreadableError) throw error;
+        if (error instanceof CliCredentialSaveError) {
+          printError('config', error.message, error.hint, error.code);
+          process.exitCode = 1;
+          return;
+        }
         if (error instanceof DeviceFlowUnsupportedError) {
           printError('auth', error.message, 'Upgrade the AE server to a version that supports device login.');
           process.exit(1);
@@ -565,7 +578,18 @@ export function registerAuth(program: Command): void {
         return;
       }
 
-      const active = getActiveCredential(host);
+      let active: StoredCredential | null;
+      try {
+        active = getActiveCredential(host);
+      } catch (error) {
+        if (!(error instanceof CredentialStoreUnreadableError)) throw error;
+        const hint = error.reason === 'invalid'
+          ? `Run ae-cli auth login --host ${host} to reauthorize. The CLI backs up unreadable credentials when saving the new login.`
+          : error.hint;
+        printError('config', error.message, hint, error.code, undefined, { details: { reason: error.reason } });
+        process.exitCode = 1;
+        return;
+      }
       if (active) {
         const state = await validateExistingCliToken(host, active.cliToken);
         if (!state.valid) return;

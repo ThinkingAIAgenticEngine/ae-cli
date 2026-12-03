@@ -6,15 +6,15 @@ Open the selected model file directly from the registry and construct `definitio
 
 ## Capability coverage
 
-- `analysis adhoc run/export`: supports the 13 analysis models only.
-- `analysis report create/update`: supports the same 13 analysis models plus `tag` for saved tag report data.
+- `analysis adhoc run/export`: supports the 12 analysis models only.
+- `analysis report create/update`: supports the same 12 analysis models plus `tag` for saved tag report data.
 - `analysis report-data run/export`, `analysis dashboard-report-data run/export`, and `analysis bi-panel-page-data run/export`: execute existing saved assets. They do not accept `model_type`; use their own command references.
 
 Do not pass raw QP, `events`, `eventView`, `visualView`, frontend DTOs, schema-generated payloads, `scenario`, `history_tag`, or `cluster` as AI-facing `definition` or `model_type`.
 
 ## Model type registry
 
-Common analysis models (10):
+Common analysis models (9):
 
 - [`event`](ai_models/event.md): event analysis
 - [`retention`](ai_models/retention.md): retention analysis
@@ -25,7 +25,6 @@ Common analysis models (10):
 - [`path`](ai_models/path.md): path analysis
 - [`prop_analysis`](ai_models/prop_analysis.md): property analysis
 - [`sql`](ai_models/sql.md): SQL analysis
-- [`session`](ai_models/session.md): session analysis
 
 Scenario analysis models (3):
 
@@ -69,10 +68,10 @@ Calendar settings belong at the definition root, alongside `time_range` or the m
 
 Analysis identity:
 
-- Root `analysis_entity` is supported by `event`, `retention`, `funnel`, `interval`, `distribution`, `path`, `attribution`, `revenue`, `prop_analysis`, and `heat_map`. Omission uses the primary user ID. SQL, ranking, and tag reports do not accept this selector.
+- Root `analysis_entity` is supported by `retention`, `funnel`, `interval`, `distribution`, `path`, `attribution`, `revenue`, `prop_analysis`, and `heat_map`. The ad-hoc `event` model also accepts it. New queries and reports use the primary user ID by default. For saved event report writes, follow the [event identity contract](ai_models/event.md#analysis-identity). SQL, ranking, and tag reports do not accept this selector.
 - Supply exactly one selector: `{"id": 42}`, `{"name": "Devices"}`, or `{"property": {"name": "device_id", "type": "event_property"}}`. IDs must be positive and come from the current project's `project.entity.list` capability. Names must exactly identify one visible entity. Never guess entity IDs.
 - Property references support `event_property` or `user_property` and must resolve to a visible numeric or string property. The property must be bound to a visible registered project entity; inspect `project entity list` or create the test entity before use. This selector preserves older reports that omitted the entity ID, but does not bypass entity registration. Do not supply native property metadata such as `tableType` or `selectType`.
-- Entity choices survive saved-report get → update → run. For `event` and `prop_analysis`, root `analysis_entity` selects the drilldown identity; it does not change metric counting. Event metrics count their individual `quota_entities` overrides, while property metrics retain native user semantics. Preserve returned `quota_entities`, `quota_time_ranges`, and `event_split_indexes` on regular event metrics as well as formulas.
+- Preserve root entity choices on saved report updates when the model's write contract supports them. For ad-hoc `event` and `prop_analysis`, the root entity selects the drilldown identity. Event metrics can use individual `quota_entities` overrides; property metrics retain native user counting. Preserve returned `quota_entities`, `quota_time_ranges`, and `event_split_indexes` on regular event metrics as well as formulas.
 - For heat maps, root `analysis_entity` controls metric counting. `heat_map.event_processing.entity` independently controls the entity used when selecting FIRST/LAST/MAX/MIN events; omission there uses primary users even when the metric counts another entity.
 
 Field reference:
