@@ -7,6 +7,7 @@ export const taskCreate = createEngageActivityCapabilityCommand({
   command: 'create',
   capabilityId: 'engage-activity.task.create',
   description: 'Create a standalone task under an activity from an OperationTaskOpDTO payload.',
+  helpText: 'To select a task group, pass its groupId. If omitted, the server decides how to handle the request. Pass 0 explicitly for an ungrouped task if the server supports it.',
   flags: [
     { name: 'project-id', type: 'number', required: true, alias: 'p', desc: 'Numeric project ID.' },
     {

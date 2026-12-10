@@ -113,8 +113,8 @@ function printedError(stderr: string): any {
   return parseOutput(lines.slice(envelopeStart).join('\n')).error;
 }
 
-const deviceAuthorizePath = '/agent/api/auth/device/authorize';
-const deviceTokenPath = '/agent/api/auth/device/token';
+const deviceAuthorizePath = '/v1/ta/cli/auth/device/authorize';
+const deviceTokenPath = '/v1/ta/cli/auth/device/token';
 const cliGeneratePath = '/v1/ta/cli/token/generate';
 const cliValidatePath = '/v1/ta/cli/token/validate';
 
@@ -134,7 +134,7 @@ async function mockDeviceLogin(options: {
     };
     switch (route) {
       case deviceAuthorizePath:
-        reply(200, { device_code: 'fixture-device', user_code: 'FIXTURE', interval: options.pollInterval ?? 0, expires_in: 60 });
+        reply(200, { device_code: 'uba_fixture-device', user_code: 'FIXTURE', interval: options.pollInterval ?? 1, expires_in: 60 });
         break;
       case deviceTokenPath: {
         let body = '';
@@ -229,7 +229,7 @@ await test('split device login preserves unreadable credential bytes until valid
     const started = await runCli(home, ['auth', 'login', '--host', host, '--no-wait']);
     assert.equal(started.code, 0, started.stderr);
     const authorization = parseOutput(started.stdout).data;
-    assert.equal(authorization.verification_url, `${host}/agent/device-activate?user_code=FIXTURE`);
+    assert.equal(authorization.verification_url, `${host}/#/cli/device-activate?user_code=FIXTURE`);
     assert.deepEqual(requests, [deviceAuthorizePath]);
     assert.deepEqual(snapshotCredentialFiles(directory), original);
 

@@ -10,7 +10,7 @@ This command is the final write step. Do not use it as the first step in task co
 
 Recommended workflow:
 
-1. `ae-cli engage-setting channel list --project-id <projectId>`
+1. Follow [project channel selection](channel-list.md#select-a-channel-for-a-task-or-flow).
 2. `ae-cli engage-task task build-save-guide --project-id <projectId> --req '{...}'`
 3. If the guide indicates a custom target audience, build the semantic
    `targetConfig.definitionRequest` contract used by Analysis. Hermes compiles it to persisted QP.
@@ -63,12 +63,17 @@ Notes:
 - the whole `req` must be a JSON object, not a stringified JSON string
 - for update mode, Hermes allows modifying **draft** or **paused** tasks (`status` 0 or 2); running/ended tasks are rejected with `invalid_status`
 - in update mode, omitted fields are backfilled from the existing task before validation, so partial updates (e.g. rename only) are allowed
+- `baseInfo.taskDesc` accepts up to 60 characters. For projects with timezone support disabled, use `baseInfo.tzOffset: 99`, the project default marker. Otherwise use an offset enabled for the project.
 
 ### Response shape
 
-The save result is under `data.result`, and any object keys inside it are recursively snake_case.
-A successful create/update commonly yields the task ID as `data.result`; validation failures use
-fields such as `data.result.operation_mode`, `data.result.errors`, and `data.result.warnings`.
+Read the full JSON response for `meta.task_saved`. If it is `false`, report the structured reasons in
+`data.result.errors` and stop the write workflow, even if the outer `ok` is `true`. A successful
+create/update returns a task ID string in `data.result`. Check for the task ID on older CLI versions
+that omit the metadata, then verify the draft with `ae-cli engage-task task get --project-id <project_id> --task-id <task_id>`.
+Rejection details may also include `data.result.operation_mode` and `data.result.warnings`.
+`--validate` and `--dry-run` perform preflight checks. Actual save can still reject project settings,
+task state, or compiled definitions.
 
 ---
 
@@ -90,6 +95,10 @@ Purpose:
 
 Never invent a `channelId`.
 
+Follow the [shared channel selection workflow](channel-list.md#select-a-channel-for-a-task-or-flow)
+when no matching channel is enabled. After recovering a verified `channelId`, run the
+save guide with that channel and the previously confirmed task settings.
+
 ### 2.2 Build the Scenario Guide
 
 Run:
@@ -106,6 +115,8 @@ Use the guide to determine:
 - correct content schema
 - current handoff template
 - whether the current payload is already close to submit-ready
+
+If the guide cannot return the email content schema, follow the [channel detail fallback](build-task-save-guide.md#fieldruleschannelcontentschema).
 
 ### 2.3 Build Semantic Conditions
 
@@ -234,10 +245,53 @@ Rules:
 Content guidance:
 
 - do not invent channel-specific payload structures from memory
-- use `fieldRules.channelContentSchema` from `build_task_save_guide`
-- take valid keys, expected item shape, and examples from the guide
+- use `data.result.field_rules.channel_content_schema` from `task build-save-guide` for valid keys,
+  item shape, and examples. For a verified AWS SES channel, also check the
+  [email fallback](build-task-save-guide.md#email-content-fallback).
 - when schema fields include `paramType`, copy it exactly
 - do not use free-form content items such as `{"text":"..."}` as the primary pattern
+
+#### Email draft content
+
+With `channelType=7`, serialize the email items with `JSON.stringify` and set the resulting
+string at `channelConfig.groupContentList[].contentList[].content`. Keep the guide's language
+and experiment group fields when replacing `content`. Serialize the outer `--req` in the host
+language and reuse it for `--validate` or `--dry-run` and the actual save. Both prechecks report
+invalid JSON array syntax at the indexed content path before calling the Gateway.
+
+##### Marketing unsubscribe footer
+
+Read `emailType` from the verified AWS SES channel's parsed `config`. Reuse the channel data
+from selection or use [channel get](channel-detail.md) in the same project. If the config lacks
+a valid `emailType`, report a configuration error before building the draft. Apply the footer
+for `MARKETING`. For `TRANSACTIONAL`, default to plain-text `body.value` and omit
+`body.config` for plain text.
+
+When drafting a new marketing body for a task or Flow, use the [scenario defaults and shared
+HTML layout](marketing-email.md). Its footer includes a localized unsubscribe link in each
+authored body, including the `default` language entry. For custom copy or a supplied layout,
+keep any existing HTML anchor with `href="{{unsubscribe_url}}"` and visible link text in its
+original position. If the custom body has no such link, add a final HTML paragraph with
+`<a href="{{unsubscribe_url}}">…</a>` and a label in the body language. For a full HTML
+document, add the paragraph before `</body>`. Use `editor=html` and `version=1` in the JSON
+string for `body.config` when writing new HTML.
+
+Hermes binds the placeholder to a recipient-specific URL at send time. If the project is
+known to lack a body unsubscribe URL, keep the placeholder, save the draft, and tell the user
+to configure the URL before sending. After saving a marketing task draft, use `task get` to
+check that each newly authored language and group has its intended unsubscribe link.
+
+##### Marketing email draft audience
+
+Save the requested task or Flow draft once the intended audience, channel, and trigger are
+valid, even if the project has no separate marketing opt-in field, value, or segment.
+Look up or clarify opt-in details only when the user requests an opt-in audience filter.
+For that filter, resolve the actual field and value or an existing segment. Preserve existing
+audience filters on edits unless the user requests a change.
+
+Hermes filters recipients with an applicable unsubscribe record at marketing email delivery.
+An available email address and the absence of an unsubscribe record are insufficient evidence
+of opt-in.
 
 ### 4.3 `targetConfig`
 
@@ -290,7 +344,8 @@ Rules:
 
 For `triggerType=4/5`, the second B rule is always an aggregate rule. It also requires
 `delayTime`, `delayTimeSymbol`, and `eventCondition`; use `1` for `triggerType=4` and `0` for
-`triggerType=5`.
+`triggerType=5`. For "did not complete B", define B as the positive completion event
+(`aggregation: "count"`, `operator: "gte"`, `value: 1`) and use `eventCondition: 0` to negate it.
 
 #### `eventTriggerType=0`: accumulated completion
 
@@ -439,6 +494,24 @@ For a main goal (`completionIndicatorType=0`), always include `touch_cycle_num` 
 `touch_cycle_num=1` and `touch_cycle_num_unit="day"`. Static Capability validation may accept a
 main goal without these fields, but the Hermes save service rejects it.
 
+#### Task frequency limits
+
+Set `controlConfig.frequencyLimits` when the user asks to cap task delivery. To limit delivery to
+one message per user over the lifetime of this task, use the following value for that field:
+
+```json
+{
+  "enableFrequencyLimits": true,
+  "ruleList": [{ "ruleType": "TASK", "maxTimes": 1 }]
+}
+```
+
+The field accepts a JSON object or a stringified JSON object. For enabled rules, use a non-empty
+`ruleList`. Known rule types are `TASK`, `TIME_CYCLE`, `TIME_CYCLE_ROLL`, and `CLIENT_START`.
+`TASK.maxTimes` must be an integer from 1 to 100. After saving, read the task with `engage-task task get`
+and check the returned `frequency_limits` for the enabled flag and requested rule. Decode the field
+if it is returned as a JSON string.
+
 ### Natural completion-goal windows
 
 Set these fields on `req.controlConfig.completionIndicatorDef.completionIndicators[]`,
@@ -559,7 +632,7 @@ Before submission, verify:
 
 1. `channelId` comes from a real channel query.
 2. `build_task_save_guide` has already been called for the current scenario or partial draft.
-3. `fieldRules.channelContentSchema` was used as the source of truth for content structure.
+3. Content structure comes from `fieldRules.channelContentSchema` or the [email channel detail fallback](build-task-save-guide.md#email-content-fallback).
 4. Audience, trigger, and completion conditions use semantic definitions only.
 5. `targetClusterType` matches the presence or absence of `clusterKey` / `definitionRequest`.
 6. `channelType`, `triggerType`, and `eventTriggerType` match the trigger envelope matrix.
@@ -570,6 +643,7 @@ Before submission, verify:
 11. No placeholder IDs or fabricated resource names remain in the request.
 12. Every main goal includes `touch_cycle_num` and `touch_cycle_num_unit`.
 13. For experiments, `expGroupList` and `groupContentList` contain identical group tuples.
+14. For a requested frequency cap, `controlConfig.frequencyLimits` is enabled and its rules match the requested scope and count.
 
 ---
 

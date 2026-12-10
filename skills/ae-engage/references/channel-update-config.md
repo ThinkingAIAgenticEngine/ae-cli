@@ -33,5 +33,22 @@ ae-cli engage-setting channel update-config \
 
 - Use this command when the user asks to edit/update an existing channel's name, config, push-id type, or reach-funnel settings.
 - `--config` is the channel-specific JSON config; discover the existing config with `ae-cli engage-setting channel get` first rather than inventing it.
+- For [traditional In-app](in-app-message.md), preserve the existing template and `inAppFunnel` marker when changing `inAppFunnel.clickButton`. Hermes sets the receipt event names.
 - Keep webhook vs client rules from `add-channel.md` when editing `url` / `pushIdType` / `userParamsList`.
 - Risk is `write`; ordinary update, no confirmation gate.
+
+## AWS SES email configuration
+
+Find the channel with `--provider-list '["aws_ses_email"]'`, then read its details with `channel get`. Carry the current `enable_touch_event` value into `--enable-touch-event` to keep the reach funnel setting. For a name-only edit, omit `--config`.
+
+For a config edit, provide the full replacement as a JSON string in `--config`. Include the required `emailType` (`MARKETING` or `TRANSACTIONAL`) and retain the [AWS SES settings](add-channel.md#c-aws-ses-email-channel) that the user is keeping. Hermes owns the derived template and sender identity metadata. A channel must be disabled before replacing its email configuration.
+
+If the edit needs an AWS SES authorization that has not been verified, give the user the [project authorization link](add-channel.md#when-aws-ses-authorization-is-needed) and wait for authorization.
+
+```bash
+ae-cli engage-setting channel update-config --project-id "$PROJECT_ID" --channel-id "$CHANNEL_ID" \
+  --enable-touch-event "$CURRENT_ENABLE_TOUCH_EVENT" --validate \
+  --config "$EMAIL_CONFIG_JSON"
+```
+
+Gateway validation checks the proposed config against the stored channel type. Read the channel again after executing an authorized update to confirm the saved configuration.

@@ -253,7 +253,8 @@ It includes:
 
 #### `fieldRules.channelContentSchema`
 
-Treat this as the source of truth for channel content construction.
+Use the guide schema when it is available. In the CLI JSON response it is under
+`data.result.field_rules.channel_content_schema`.
 
 Use it to get:
 
@@ -269,6 +270,25 @@ Do not invent free-form content items such as:
 ```
 
 Instead, use the valid item structure and put message text into `value`.
+
+##### Email content fallback
+
+Provide the verified `channelId` and `channelType=7` in `context` or `draft.channelConfig`.
+Use `data.result.field_rules.channel_content_schema` when the Gateway supplies it.
+
+If the schema is unavailable, use [channel get](channel-detail.md) in the same project:
+
+```bash
+ae-cli engage-setting channel get --project-id <project_id> --channel-id <channel_id>
+```
+
+Verify that the selected `aws_ses_email` channel is enabled. Parse `data.item.config` as JSON and
+use `paramsList` in that config to verify the `subject` (`STRING`) and `body` (`TEXT`) definitions,
+including required fields and length constraints. If the lookup fails, report the error. If the
+definitions are missing, ask the user to correct the channel configuration before building the request.
+
+Use the [email draft example](save-task.md#email-draft-content) to fill in content and
+keep the guide's group associations and remaining validation requirements.
 
 #### `fieldRules.blocks.triggerConfig.triggerDefinitionSchema`
 
@@ -314,6 +334,13 @@ because the save service performs this additional business validation.
 For natural goal windows, read `naturalWindowRule` in the same rule object.
 See [save-task.md](save-task.md#natural-completion-goal-windows) for the field contract.
 
+#### `fieldRules.blocks.controlConfig.frequencyLimitsDefault`
+
+The disabled example (`enableFrequencyLimits: false`, `ruleList: []`) is the default for tasks
+without a frequency cap. If the user requests a cap, set the rule in `controlConfig.frequencyLimits`
+before previewing or saving. Use the [task frequency limit contract](save-task.md#task-frequency-limits)
+for the task-lifetime rule. Surface a missing or rejected cap before reporting the draft as complete.
+
 ### 4.9 `handoff`
 
 This is the final section before `save_task`.
@@ -343,11 +370,15 @@ Recommended usage pattern:
 
 1. resolve a real `channelId` with `engage-setting channel list`
 2. call `engage-task task build-save-guide`
-3. read `fieldRules.channelContentSchema`
+3. read `fieldRules.channelContentSchema` or follow the [email channel detail fallback](#email-content-fallback). For
+   marketing email, use the [scenario defaults and shared HTML layout](marketing-email.md)
+   and apply the [unsubscribe footer rules](save-task.md#marketing-unsubscribe-footer)
+   to each newly authored body when filling the template.
 4. read `handoff.reqTemplate`
 5. fix everything in `blockingPlaceholders`
 6. if the guide points to an audience, trigger, or completion condition, add the semantic
-   definition directly
+   definition directly. For marketing email, use the [requested audience](save-task.md#marketing-email-draft-audience).
+   Resolve opt-in details only when the user requests an opt-in audience filter.
 7. omit `clientConfig.clientQp`; partial updates preserve the server-authored value
 8. call `engage-task task save`
 9. after an experiment save succeeds, call `engage-task task get` and verify that both

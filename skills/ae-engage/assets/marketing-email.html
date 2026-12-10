@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="[[LANGUAGE]]">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>[[SUBJECT]]</title>
+  </head>
+  <body class="email-page">
+    <table class="email-background" role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
+      <tr>
+        <td class="email-frame" align="center">
+          <table class="email-card" role="presentation" width="600" cellspacing="0" cellpadding="0" border="0">
+            <tr>
+              <td class="email-content" align="center">
+                <h1 class="email-heading">[[HEADLINE]]</h1>
+                [[PARAGRAPHS]]
+                <table class="email-cta-layout" role="presentation" align="center" cellspacing="0" cellpadding="0" border="0">
+                  <tr>
+                    <td class="email-cta-cell" align="center">
+                      <[[BUTTON_TAG]] class="email-cta" [[BUTTON_ATTRIBUTES]]>[[CTA_LABEL]]</[[BUTTON_TAG]]>
+                    </td>
+                  </tr>
+                </table>
+              </td>
+            </tr>
+            <tr>
+              <td class="email-footer" align="center">
+                <p class="email-signature">[[SIGNATURE]]</p>
+                <a class="email-unsubscribe" href="{{unsubscribe_url}}">[[UNSUBSCRIBE_LABEL]]</a>
+              </td>
+            </tr>
+          </table>
+        </td>
+      </tr>
+    </table>
+    <style>
+      .email-page {
+        margin: 0;
+        padding: 0;
+        background-color: #EFF3F8;
+      }
+
+      .email-background {
+        width: 100%;
+        background-color: #EFF3F8;
+        font-family: Arial, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+      }
+
+      .email-frame {
+        padding: 8px 12px;
+      }
+
+      .email-card {
+        width: 100%;
+        max-width: 600px;
+        background-color: #FFFFFF;
+        border-radius: 12px;
+      }
+
+      .email-content {
+        padding: 32px 24px 24px;
+        overflow-wrap: anywhere;
+      }
+
+      .email-heading {
+        margin: 0 0 22px;
+        color: #111827;
+        font-size: 28px;
+        line-height: 1.5;
+        font-weight: bold;
+      }
+
+      .email-paragraph {
+        margin: 0 0 16px;
+        color: #475569;
+        font-size: 16px;
+        line-height: 1.8;
+      }
+
+      .email-cta-layout {
+        margin: 8px auto 0;
+      }
+
+      .email-cta-cell {
+        background-color: [[ACCENT]];
+        border-radius: 8px;
+      }
+
+      .email-cta {
+        display: inline-block;
+        padding: 14px 30px;
+        border-radius: 8px;
+        color: [[BUTTON_TEXT]];
+        font-size: 16px;
+        line-height: 1.5;
+        font-weight: bold;
+        text-decoration: none;
+        overflow-wrap: anywhere;
+      }
+
+      .email-footer {
+        padding: 0 24px 26px;
+        color: #64748B;
+        font-size: 14px;
+        line-height: 1.6;
+        overflow-wrap: anywhere;
+      }
+
+      .email-signature {
+        margin: 0 0 10px;
+        padding-top: 16px;
+        border-top: 1px solid #DCE3ED;
+      }
+
+      .email-unsubscribe {
+        color: #64748B;
+        text-decoration: underline;
+      }
+
+      .email-preheader {
+        display: none !important;
+        visibility: hidden;
+        opacity: 0;
+        color: transparent;
+        height: 0;
+        width: 0;
+        max-height: 0;
+        max-width: 0;
+        overflow: hidden;
+        mso-hide: all;
+      }
+    </style>
+  </body>
+</html>

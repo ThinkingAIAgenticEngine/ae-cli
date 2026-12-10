@@ -1,7 +1,7 @@
 ---
 name: ae-engage
-version: 1.0.3
-description: "AE Engage capability gateway: config center, flows, push/config channels, strategies, templates, task management, operation activities, and query lifecycle. Trigger words: config center, scene config, push channel, config channel, operation strategy, operation task, operation activity, query lifecycle, template, config item, Engage, Hermes, engage-scene, engage-setting, engage-flow, engage-task, engage-activity, engage-query."
+version: 1.0.18
+description: "AE Engage capability gateway: config center, flows, push/config channels, strategies, templates, task management, operation activities, and query lifecycle. Covers A/B and holdout experiments in engagement tasks and A/B splits on flow canvases. Trigger words: config center, scene config, push channel, email channel, AWS SES, config channel, operation strategy, operation task, operation activity, query lifecycle, template, config item, Engage, Hermes, engage-scene, engage-setting, engage-flow, engage-task, engage-activity, engage-query."
 ---
 
 # ae-engage
@@ -19,6 +19,12 @@ AE CLI (`ae-cli`) is the command-line tool for the Agentic Engine data analysis 
 ## Cross-skill collaboration
 
 When remaining work is outside this skill's scope, or a necessary prerequisite needs another capability, follow [the collaboration protocol](references/collaboration.md). Choose from the skills available in this run by capability, preserve verified context, and continue the remaining task. Reuse this protocol if already loaded.
+
+For A/B requests, identify what the user wants to vary before discovering experiment tools:
+
+- Delivery content or behavior within an Engage task uses `engage-task task save` with `expConfig`. See [task save](references/save-task.md) for supported variants and holdout groups.
+- Routes within an Engage journey use an `ab_split_flow` node. Read its [node schema](references/flow-node-config-schema.md), then use [flow save](references/save-flow.md).
+- Product feature variants and feature rollouts use `ae-experiment` for Atlas experiments. If the request only says "A/B test", ask whether the experiment belongs to a task, a flow canvas, or a product feature before choosing a workflow.
 
 ## Global AE CLI Rules
 
@@ -66,6 +72,7 @@ When the user mentions a product term below (including common Chinese UI labels)
 | **Scene config** | Same as config center; params, groups, metrics, channels, strategies, and templates under a config item | `engage-scene` | `references/scene-config-item.md` | Same as above; params/groups/metrics: `scene-config-param.md`, `scene-config-group.md`, `scene-preset-metric.md`, `scene-config-metric.md` |
 | **Config item** | A single config item in the config center | `engage-scene` | `references/scene-config-item.md` | `scene-config-param.md`, `scene-preset-metric.md`, `scene-config-metric.md`, `scene-strategy.md`, `scene-template.md` |
 | **Push channel** | Project-level message push channels (Webhook, FCM, APNS, client, etc.) | `engage-setting` | `references/channel-list.md` | `channel-detail.md`, `add-channel.md` (**Webhook vs Client differ**: `url` = HTTP vs scene key; custom params `user:` vs `user:`/`client:`), `update-channel-status.md`, `delete-channel.md`, `channel-update-config.md`, `channel-test-send.md`, `client-channel-test.md`, `channel_touch_limits_list.md` |
+| **Email channel / AWS SES** | Engage project mail delivery channel with project-level SES authorization discovery | `engage-setting` | [Create an AWS SES email channel](references/add-channel.md#c-aws-ses-email-channel) | [List](references/channel-list.md), [get](references/channel-detail.md), [edit](references/channel-update-config.md), [test-send](references/channel-test-send.md) |
 | **Config channel** | Config-center Webhook/client config channels (not the same as push channels) | `engage-scene` | `references/scene-config-channel.md` | `channel-mgmt.md` (create/enable-disable/copy/delete workflows). User params in `config.customsParamList` require `columnName` with `user:` prefix (e.g. `user:#account_id`); reuse verified property names or discover a property lookup capability. |
 | **Operation strategy** | Ops/delivery strategies under a config item | `engage-scene` | `references/scene-strategy.md` | Custom audience: [`scene-strategy-audience.md`](references/scene-strategy-audience.md) — semantic `definitionRequest` (Analysis condition shape); do not pass `targetClusterQp`/`qp`; preflight props (stop + list if missing); template: `scene-template.md` |
 | **Operation task** | Hermes push/engagement tasks (list, save, lifecycle, reports) | `engage-task` | `references/task-list.md` | `task-detail.md` (get), `save-task.md`, `build-task-save-guide.md`, `task-stats.md`, `task-delete.md`, `push-record-query.md`, `task-user-detail-export.md`, `task-indicator-user.md`, `task-data-overview.md`, `task-data-detail.md`, `task-metric-detail.md`, `task-metric-update.md`, `task-experiment-report.md` |
@@ -75,6 +82,13 @@ When the user mentions a product term below (including common Chinese UI labels)
 **Easy to confuse:**
 
 - **Push channel** → `ae-cli engage-setting channel …` (Hermes push channel settings)
+- **Missing or unverified AWS SES authorization** → Give the user the [project authorization link](references/add-channel.md#when-aws-ses-authorization-is-needed) and wait for them to open it and complete authorization themselves. This applies to terminal and desktop agents.
+- **Create an AWS SES email channel** → Set the required `emailType` inside the JSON string in `req.config`. Use `MARKETING` for campaigns or `TRANSACTIONAL` for service messages such as order confirmations. If the purpose is unclear, ask the user before running the command. The CLI rejects an omitted, null, empty, or unrecognized value.
+- **Test an AWS SES email channel** → Follow the [plain-text connection test](references/channel-test-send.md#aws-ses-email-test) for marketing or transactional channels. To test a link in a marketing channel email, follow the [unsubscribe link options](references/channel-test-send.md#marketing-email-unsubscribe-link). Use the task or Flow workflow to test the campaign itself.
+- **Save an AWS SES email draft** → Use the [email task content format](references/save-task.md#email-draft-content) or the [dedicated `email_push` node](references/save-flow.md#email_push). For an existing canvas, [verify the update target](references/save-flow.md#update-an-existing-canvas-draft) before commit.
+- **Select a marketing email draft audience** → Save the draft with the [requested audience](references/save-task.md#marketing-email-draft-audience). Look up or clarify marketing opt-in details only when the user requests an opt-in audience filter.
+- **Write marketing email copy** → Use the [scenario defaults and shared HTML layout](references/marketing-email.md) for new task or Flow copy. Adapt it to verified product details and honor supplied copy or layouts. Follow the [marketing unsubscribe footer rules](references/save-task.md#marketing-unsubscribe-footer) to verify the channel type and preserve any existing link.
+- For AWS SES email creation, [discover authorization and confirm the sender and recipient mapping](references/add-channel.md#c-aws-ses-email-channel) before validating the full request. After the user configures an authorization, repeat discovery in the same project.
 - **Config channel** → `ae-cli engage-scene config-channel …` (config-center channels; see `channel-mgmt.md`)
 - Flow / Task canvas nodes use `channelId` from **push channels**; config items bind `channel_id` from **config channels**
 
@@ -113,6 +127,9 @@ ae-cli engage-setting channel list --project-id 1
 
 # Filter by provider
 ae-cli engage-setting channel list --project-id 1 --provider-list '["webhook","fcm"]'
+
+# Find AWS SES email channels
+ae-cli engage-setting channel list --project-id <project_id> --provider-list '["aws_ses_email"]'
 
 # Query config channels (config center channel management — use engage-scene, not legacy +config_channel_*)
 ae-cli engage-scene config-channel list --project-id 1 --channel-type 0
@@ -179,6 +196,7 @@ Common metrics support rolling windows and natural day/week/month windows via
 `--time-cycle-def`. Read [common-metric.md](references/common-metric.md) for the public
 snake_case definition, update omission/null semantics, and required backend support.
 
+For traditional In-app Message channels, use the [In-app Message workflow](references/in-app-message.md) for template setup, device tests, task content, and receipt queries.
 
 ### 2. task
 
@@ -421,15 +439,14 @@ When the user wants to "create a flow / generate a flow canvas / save a flow", d
 3. Build condition-related nodes with semantic `targetDefinitionRequest` and
    `triggerDefinition` objects. Resolve real event and property names through Analysis metadata;
    do not create an intermediate cluster merely to obtain persisted QP.
+   For `ab_split_flow` indicators, use `indicatorsDef[].eventDefinition`; always provide the
+   aggregate `operator`/`value` and every event-property filter's `operator`/`values`.
 
-4. Before building touchpoint nodes such as `message_push`, `wechat_push`, or `webhook_push`, you must call:
-
-```bash
-ae-cli engage-setting channel list --project-id <projectId>
-```
+4. Before building touchpoint nodes such as `message_push`, `wechat_push`, `webhook_push`, or
+   `email_push`, follow [project channel selection](references/channel-list.md#select-a-channel-for-a-task-or-flow).
 
 5. `engage-flow flow save` is **operation-based** (protocol v2). The `--req` object must carry an `operation` of `build`, `preview`, or `commit`. Do **not** use the old `nodeList` / `edgeList` field names — use `nodes` / `edges` with `operation=build`. A legacy `nodeList`/`edgeList` payload (or a missing `operation`) is rejected with `Unsupported save_flow operation: null`.
-6. Run the lifecycle: `build` (returns `data.result.status = ready_to_preview` or `need_input`) → resolve any `data.result.next_slot` → `preview` (re-issues response fields `data.result.draft_version` + `data.result.confirm_token`) → `commit` (maps those values to request fields `draftVersion` + `confirmToken`) → reads the final ID from `data.result.result.flow_uuid`.
+6. Run the lifecycle: `build` (returns `data.result.status = ready_to_preview` or `need_input`) → resolve any `data.result.next_slot` → `preview` (re-issues `data.result.draft_version` and `data.result.confirm_token`) → `commit` (maps them to `draftVersion` and `confirmToken`). Read the committed UUID from `data.result.result` when it is a string, or from `data.result.result.flow_uuid` when it is an object.
 7. `nodes[].config` / `edges[].config` may be a JSON object or a JSON string. Custom audience nodes and branches use semantic `targetDefinitionRequest`; Hermes compiles it to the node's stored execution format.
    Never send `targetClusterQp`. Each audience `event` and `behavior_sequence` must include
    its own `time_range`; Flow entry dates do not replace that range. Use only properties that
@@ -595,7 +612,7 @@ All writes require the corresponding user intent. High-risk delete commands (`ri
 
 For task draft creation or update, use this workflow:
 
-1. `ae-cli engage-setting channel list --project-id <projectId>`
+1. Follow [project channel selection](references/channel-list.md#select-a-channel-for-a-task-or-flow).
 2. `ae-cli engage-task task build-save-guide --project-id <projectId> --req '{...}'`
 3. For a custom audience, pass the Analysis semantic contract as
    `targetConfig.definitionRequest`. For an event-triggered task, use semantic
@@ -613,13 +630,16 @@ For task draft creation or update, use this workflow:
    Select the audience by delivery side: server-side channels allow custom (`1`) or existing (`2`)
    and reject all users (`3`); `client_push` (`channelType=3`) allows custom (`1`) or all users (`3`)
    and rejects existing (`2`). Do not infer audience support from `triggerType` alone.
-4. `ae-cli engage-task task save --project-id <projectId> --req '{...}'`
+4. If the user requests a frequency cap, set `controlConfig.frequencyLimits` before previewing the save. The guide's `frequencyLimitsDefault` describes disabled frequency control. For one delivery per user over the task lifetime, use the [TASK frequency rule](references/save-task.md#task-frequency-limits). Resolve frequency errors before saving and report any unmet cap.
+5. `ae-cli engage-task task save --project-id <projectId> --req '{...}'`
+6. Inspect `meta.task_saved` in the full JSON response. If it is `false`, report the errors in `data.result.errors` and stop the write workflow. A successful save returns a task ID string as `data.result`; use that result on older CLI versions too, then run `engage-task task get` to verify the draft and any requested frequency cap.
 
 For a draft-only request, stop after saving and verifying the draft. Submit approval
 only when that separate action is included in the user's intent:
 `ae-cli engage-task task submit-approval --project-id <projectId> --task-id <taskId>`.
 
 `engage-task task build-save-guide` is a read-only helper. It returns scenario-specific required fields, channel content schema, unsupported combinations, examples, and a handoff template for `save_task`.
+If the email content schema is unavailable, use the [channel detail fallback](references/build-task-save-guide.md#fieldruleschannelcontentschema).
 When `enableExp=true`, capability `engage-task.task.build-save-guide` enriches the handoff so
 `groupContentList` association fields
 (`expGroupName`/`expGroupType`/`percentageInExperiment`/`order`) stay aligned with

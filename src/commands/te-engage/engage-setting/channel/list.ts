@@ -9,8 +9,8 @@ export const channelList = createEngageSettingCapabilityCommand({
   description: 'Query channels in a project.',
   flags: [
     { name: 'project-id', type: 'number', required: true, alias: 'p', desc: 'Numeric project ID.' },
-    { name: 'provider-list', type: 'json', required: false, desc: 'Channel provider subtype JSON array.' },
-    { name: 'channel-status', type: 'number', required: false, desc: 'Channel status: 0 disabled, 1 enabled.' },
+    { name: 'provider-list', type: 'json', required: false, desc: 'Channel provider subtype JSON array, for example ["aws_ses_email"] for AWS SES email.' },
+    { name: 'channel-status', type: 'number', required: false, desc: 'Channel status: 1 enabled, 2 disabled.' },
   ],
   risk: 'read',
   buildInput: (ctx) => ({

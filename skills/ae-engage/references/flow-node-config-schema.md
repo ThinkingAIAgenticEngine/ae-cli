@@ -37,6 +37,8 @@ Do not use this command to build an old full `FlowSaveReqDTO`, `nodeList`, or `e
 
 ### `--node-type`
 
+Pass one explicit `--node-type` per request. If an older server warning suggests omitting the type, choose an explicit type from the documented examples instead. For an audience-based branch use `feature_split_flow`; for an A/B experiment use `ab_split_flow`.
+
 Schema-backed node types include:
 
 - `single_trigger`
@@ -45,6 +47,7 @@ Schema-backed node types include:
 - `feature_judge`
 - `event_judge`
 - `message_push`
+- `email_push`
 - `wechat_push`
 - `webhook_push`
 - `time_control`
@@ -57,6 +60,7 @@ Schema-backed node types include:
 
 ```bash
 ae-cli engage-flow node-config schema --project-id 1 --node-type message_push
+ae-cli engage-flow node-config schema --project-id 1 --node-type email_push
 ```
 
 Typical flow:

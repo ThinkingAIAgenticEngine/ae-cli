@@ -7,6 +7,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { channelTouchLimitsList } from '../../src/commands/te-engage/engage-setting/channel-touch-limits/list.ts';
 import { channelList } from '../../src/commands/te-engage/engage-setting/channel/list.ts';
+import { channelCreate } from '../../src/commands/te-engage/engage-setting/channel/create.ts';
+import { channelGet } from '../../src/commands/te-engage/engage-setting/channel/get.ts';
+import { channelUpdateConfig } from '../../src/commands/te-engage/engage-setting/channel/update-config.ts';
+import { channelTestSend } from '../../src/commands/te-engage/engage-setting/channel/test-send.ts';
 import { clientChannelTestStart } from '../../src/commands/te-engage/engage-setting/client-channel-test/start.ts';
 import { clientChannelTestStatus } from '../../src/commands/te-engage/engage-setting/client-channel-test/status.ts';
 import { clientChannelTestEnd } from '../../src/commands/te-engage/engage-setting/client-channel-test/end.ts';
@@ -28,11 +32,12 @@ import { taskCreate as activityTaskCreate } from '../../src/commands/te-engage/e
 import { topicCreate as activityTopicCreate } from '../../src/commands/te-engage/engage-activity/topic/create.ts';
 import { capabilityGatewayHint } from '../../src/framework/runner.ts';
 import { CapabilityGatewayError } from '../../src/core/capability-api.ts';
-import { unwrapOutputData } from '../../src/framework/output.ts';
+import { formatOutput, unwrapOutputData } from '../../src/framework/output.ts';
 import {
   clearCapabilityGatewayRoutesForTest,
   registerCapabilityGatewayRoute,
 } from '../../src/core/capability-routing.ts';
+import { logger } from '../../src/core/logger.ts';
 
 const ROOT = process.cwd();
 const HOST = 'http://localhost';
@@ -97,27 +102,40 @@ function makeCtx(opts) {
   };
 }
 
-async function captureCapabilityDryRun(cmd, opts) {
+async function captureCapabilityRequest(invoke, response) {
   let capturedUrl = '';
   let capturedBody;
   const prevFetch = globalThis.fetch;
   globalThis.fetch = (async (url, init) => {
-    capturedUrl = String(url);
+    const requestUrl = String(url);
+    if (new URL(requestUrl).pathname === '/v1/ta/cli/token/renew') {
+      return Response.json({ return_code: 0 });
+    }
+    capturedUrl = requestUrl;
     capturedBody = init?.body ? JSON.parse(String(init.body)) : undefined;
-    return new Response(JSON.stringify({ ok: true, data: { dry_run: true } }), {
+    // Command input assertions are independent of the invoking agent's context.
+    delete capturedBody?.client_context;
+    const payload = typeof response === 'function' ? response(capturedUrl, capturedBody) : response;
+    return new Response(JSON.stringify(payload), {
       status: 200,
       headers: { 'Content-Type': 'application/json' },
     });
   });
   try {
-    const result = await cmd.dryRun(makeCtx(opts));
-    assert.equal(JSON.stringify(result), JSON.stringify({ dry_run: true }));
-    // Agent runtime metadata is covered separately; this contract checks capability inputs.
-    delete capturedBody?.client_context;
-    return { url: capturedUrl, body: capturedBody };
+    const result = await invoke();
+    return { url: capturedUrl, body: capturedBody, result };
   } finally {
     globalThis.fetch = prevFetch;
   }
+}
+
+async function captureCapabilityDryRun(cmd, opts) {
+  const data = { dry_run: true };
+  const { url, body, result } = await captureCapabilityRequest(
+    () => cmd.dryRun(makeCtx(opts)), { ok: true, data },
+  );
+  assert.equal(JSON.stringify(result), JSON.stringify(data));
+  return { url, body };
 }
 
 const touchLimitsDryRun = await captureCapabilityDryRun(channelTouchLimitsList, {
@@ -142,6 +160,322 @@ assert.deepEqual(channelListDryRun.body, {
   input: { project_id: 1, provider_list: ['webhook'], channel_status: 0 },
 });
 
+const emailListPreview = await captureCapabilityDryRun(channelList, {
+  projectId: 1, providerList: '["aws_ses_email"]', channelStatus: 2,
+});
+assert.deepEqual(emailListPreview.body.input, {
+  project_id: 1, provider_list: ['aws_ses_email'], channel_status: 2,
+});
+
+const emailConfig = JSON.stringify({
+  schemaVersion: 1,
+  providerCode: 'AWS_SES',
+  appAuthId: 'test-authorization',
+  fromAddress: 'sender@example.com',
+  emailType: 'TRANSACTIONAL',
+});
+const emailReq = {
+  channelType: 7,
+  channelSubBizType: 'aws_ses_email',
+  channelName: 'Order email',
+  pushIdType: 'user:email',
+  enableTouchEvent: 0,
+  touchEventSource: 'system',
+  config: emailConfig,
+};
+const emailInput = { project_id: 1, req: emailReq };
+assert.doesNotThrow(() => channelCreate.validate(makeCtx({ projectId: 1, req: emailReq })));
+
+const emailCreateHelp = runCli(['engage-setting', 'channel', 'create', '--help']);
+assert.equal(emailCreateHelp.status, 0);
+assert.match(emailCreateHelp.stdout, /req\.config\.appAuthId/);
+assert.match(emailCreateHelp.stdout, /required req\.config\.emailType to MARKETING or TRANSACTIONAL/);
+for (const field of ['schemaVersion', 'providerCode', 'fromAddress']) {
+  assert.match(emailCreateHelp.stdout, new RegExp(field));
+}
+
+const incompleteEmailReq = { ...emailReq, config: '{}' };
+const incompleteEmailValidation = runCli([
+  'engage-setting', 'channel', 'create', '--project-id', '3',
+  '--req', JSON.stringify(incompleteEmailReq), '--validate',
+]);
+assert.equal(incompleteEmailValidation.status, 1);
+assert.equal(incompleteEmailValidation.stdout, '');
+const incompleteEmailError = JSON.parse(incompleteEmailValidation.stderr).error;
+assert.equal(incompleteEmailError.type, 'validation');
+assert.equal(incompleteEmailError.code, 'SETTING_INPUT_INVALID');
+const reportedEmailFields = incompleteEmailError.message.match(/req\.config\.\w+/g);
+assert.deepEqual(reportedEmailFields, ['req.config.schemaVersion', 'req.config.providerCode', 'req.config.fromAddress', 'req.config.emailType']);
+
+for (const [field, value] of [
+  ...[undefined, null, '', 'UNKNOWN'].map(value => ['emailType', value]),
+  ...[123, false, {}, []].map(value => ['appAuthId', value]),
+]) {
+  const req = {
+    ...emailReq,
+    config: JSON.stringify({ ...JSON.parse(emailConfig), [field]: value }),
+  };
+  const ctx = makeCtx({ projectId: 3, req });
+  for (const method of ['validateInput', 'dryRun', 'execute']) {
+    const rejected = await captureCapabilityRequest(
+      () => assert.rejects(() => channelCreate[method](ctx), {
+        code: 'SETTING_INPUT_INVALID',
+        message: new RegExp(`req\\.config\\.${field}`),
+      }),
+      () => assert.fail(`Invalid ${field} must be rejected before a Gateway request`),
+    );
+    assert.equal(rejected.url, '');
+  }
+}
+
+const missingEmailAuthReq = {
+  ...emailReq, config: JSON.stringify({ ...JSON.parse(emailConfig), appAuthId: undefined }),
+};
+const emailAuthContext = makeCtx({ projectId: 3, req: missingEmailAuthReq });
+const emailAuthLookup = `${HOST}/api/cli/engage/v1/capabilities/engage-setting.email_authorization.list/execute`;
+const missingEmailAuth = await captureCapabilityRequest(
+  () => assert.rejects(() => channelCreate.execute(emailAuthContext), {
+    code: 'EMAIL_AUTHORIZATION_REQUIRED',
+    hint: /For security, complete AWS SES authorization yourself.*currentProjectId=3/s,
+  }),
+  { ok: true, data: { items: [] } },
+);
+assert.equal(missingEmailAuth.url, emailAuthLookup);
+assert.deepEqual(missingEmailAuth.body, { input: { project_id: 3 } });
+
+const authorization = { app_auth_id: 'project-3-ses', app_auth_name: 'Project SES' };
+const createCalls = [];
+const afterAuthorization = await captureCapabilityRequest(
+  () => channelCreate.execute(emailAuthContext),
+  (url) => {
+    createCalls.push(url);
+    if (url === emailAuthLookup) return { ok: true, data: { items: [authorization] } };
+    return { ok: true, data: { item: { channel_id: 'email-3' } } };
+  },
+);
+assert.deepEqual(createCalls, [
+  emailAuthLookup,
+  `${HOST}/api/cli/engage/v1/capabilities/engage-setting.channel.create/execute`,
+]);
+assert.deepEqual(afterAuthorization.body.input, {
+  project_id: 3,
+  req: { ...emailReq, config: afterAuthorization.body.input.req.config },
+});
+assert.deepEqual(JSON.parse(afterAuthorization.body.input.req.config), {
+  ...JSON.parse(emailConfig), appAuthId: authorization.app_auth_id,
+});
+assert.equal(afterAuthorization.result.item.channel_id, 'email-3');
+
+const createdChannel = {
+  channel_id: afterAuthorization.result.item.channel_id,
+  config: afterAuthorization.body.input.req.config,
+};
+const afterAuthorizationReadback = await captureCapabilityRequest(
+  () => channelGet.execute(makeCtx({ projectId: 3, channelId: createdChannel.channel_id })),
+  { ok: true, data: { item: createdChannel } },
+);
+assert.equal(afterAuthorizationReadback.url, `${HOST}/api/cli/engage/v1/capabilities/engage-setting.channel.get/execute`);
+assert.deepEqual(afterAuthorizationReadback.body, { input: { project_id: 3, channel_id: 'email-3' } });
+assert.equal(JSON.parse(afterAuthorizationReadback.result.item.config).appAuthId, authorization.app_auth_id);
+
+const multipleEmailAuth = await captureCapabilityRequest(
+  () => assert.rejects(() => channelCreate.validateInput(makeCtx({
+    projectId: 3, req: { ...missingEmailAuthReq, appAuthId: authorization.app_auth_id },
+  })), {
+    code: 'EMAIL_AUTHORIZATION_AMBIGUOUS',
+    hint: /"Project SES".*"Secondary SES".*"provider_code":"AWS_SES".*"region":"ap-southeast-1".*"remark":"Orders".*req\.config\.appAuthId.*JSON string/,
+  }),
+  { ok: true, data: { items: [authorization, {
+    app_auth_id: 'auth-2',
+    app_auth_name: 'Secondary SES',
+    provider_code: 'AWS_SES',
+    region: 'ap-southeast-1',
+    remark: 'Orders',
+  }] } },
+);
+assert.equal(multipleEmailAuth.url, emailAuthLookup);
+
+const unsupportedEmailAuth = await captureCapabilityRequest(
+  () => assert.rejects(() => channelCreate.execute(emailAuthContext), {
+    code: 'EMAIL_AUTHORIZATION_LOOKUP_UNAVAILABLE',
+  }),
+  { ok: false, error: { code: 'CAPABILITY_NOT_FOUND', message: 'Capability not found.' } },
+);
+assert.equal(unsupportedEmailAuth.url, emailAuthLookup);
+
+const deniedEmailAuth = await captureCapabilityRequest(
+  () => assert.rejects(() => channelCreate.execute(emailAuthContext), {
+    code: 'CAPABILITY_PERMISSION_DENIED',
+  }),
+  { ok: false, error: { code: 'CAPABILITY_PERMISSION_DENIED', message: 'Authorization lookup denied.' } },
+);
+assert.equal(deniedEmailAuth.url, emailAuthLookup);
+
+const emailCreatePreview = await captureCapabilityDryRun(channelCreate, {
+  projectId: 1, req: JSON.stringify(emailReq),
+});
+assert.equal(emailCreatePreview.url, `${HOST}/api/cli/engage/v1/capabilities/engage-setting.channel.create/dry-run`);
+assert.deepEqual(emailCreatePreview.body, { input: emailInput });
+
+const marketingConfig = { ...JSON.parse(emailConfig), appAuthId: undefined, emailType: 'MARKETING' };
+const marketingCreatePreview = await captureCapabilityRequest(
+  () => channelCreate.dryRun(makeCtx({ projectId: 3, req: { ...emailReq, config: JSON.stringify(marketingConfig) } })),
+  url => url === emailAuthLookup
+    ? { ok: true, data: { items: [authorization] } }
+    : { ok: true, data: { dry_run: true } },
+);
+assert.equal(marketingCreatePreview.url, emailCreatePreview.url);
+assert.deepEqual(JSON.parse(marketingCreatePreview.body.input.req.config), {
+  ...marketingConfig, appAuthId: authorization.app_auth_id,
+});
+
+const selectedEmailValidation = await captureCapabilityRequest(
+  () => channelCreate.validateInput(makeCtx({ projectId: 3, req: {
+    ...emailReq,
+    config: JSON.stringify({ ...JSON.parse(emailConfig), appAuthId: authorization.app_auth_id }),
+  } })),
+  (url) => {
+    assert.equal(url, `${HOST}/api/cli/engage/v1/capabilities/engage-setting.channel.create/validate`);
+    return { ok: true, data: { valid: true } };
+  },
+);
+assert.equal(selectedEmailValidation.body.input.project_id, 3);
+assert.deepEqual(JSON.parse(selectedEmailValidation.body.input.req.config), {
+  ...JSON.parse(emailConfig), appAuthId: authorization.app_auth_id,
+});
+
+const endpointOverride = 'AE_CLI_CAPABILITY_GATEWAY_DOMAIN_ENGAGE_SETTING';
+const previousDomain = process.env[endpointOverride];
+process.env[endpointOverride] = '';
+try {
+  const data = { valid: true, normalized_input: emailInput };
+  const validation = await captureCapabilityRequest(
+    () => channelCreate.validateInput(makeCtx({ projectId: 1, req: emailReq })),
+    { ok: true, data },
+  );
+  assert.equal(validation.url, `${HOST}/api/cli/v1/capabilities/engage-setting.channel.create/validate`);
+  assert.deepEqual(validation.body, { input: emailInput });
+  assert.equal(JSON.stringify(validation.result), JSON.stringify(data));
+
+  const invalidReq = { ...emailReq, channelType: 1 };
+  const error = {
+    type: 'validation',
+    code: 'SETTING_INPUT_INVALID',
+    message: 'req.channelType must be 7 when req.channelSubBizType is aws_ses_email.',
+  };
+  const rejection = await captureCapabilityRequest(
+    () => assert.rejects(
+      () => channelCreate.validateInput(makeCtx({ projectId: 1, req: invalidReq })),
+      { name: 'CapabilityGatewayError', ...error },
+    ),
+    { ok: false, error },
+  );
+  assert.equal(rejection.url, validation.url);
+  assert.deepEqual(rejection.body.input.req, invalidReq);
+} finally {
+  if (previousDomain === undefined) delete process.env[endpointOverride];
+  else process.env[endpointOverride] = previousDomain;
+}
+
+for (const req of [
+  { channelType: 1, channelSubBizType: 'webhook', config: '{"url":"https://example.com/webhook"}' },
+  { channelType: 3, channelSubBizType: 'client', config: '{"url":"welcome"}' },
+]) {
+  assert.doesNotThrow(() => channelCreate.validate(makeCtx({ projectId: 1, req })));
+  const preview = await captureCapabilityDryRun(channelCreate, { projectId: 1, req });
+  assert.deepEqual(preview.body, { input: { project_id: 1, req } });
+}
+
+const emailDetail = {
+  item: { channel_id: 'email-1', channel_type: 7, channel_sub_biz_type: 'aws_ses_email', config: emailConfig },
+};
+const emailGet = await captureCapabilityRequest(
+  () => channelGet.execute(makeCtx({ projectId: 1, channelId: 'email-1' })),
+  { ok: true, data: emailDetail },
+);
+assert.deepEqual(emailGet.body, { input: { project_id: 1, channel_id: 'email-1' } });
+assert.equal(JSON.stringify(emailGet.result), JSON.stringify(emailDetail));
+
+const emailEdit = await captureCapabilityDryRun(channelUpdateConfig, {
+  projectId: 1, channelId: 'email-1', enableTouchEvent: 0, config: emailConfig,
+});
+assert.deepEqual(emailEdit.body.input, {
+  project_id: 1, channel_id: 'email-1', enable_touch_event: 0, config: emailConfig,
+});
+const emailRename = await captureCapabilityDryRun(channelUpdateConfig, {
+  projectId: 1, channelId: 'email-1', enableTouchEvent: 0, channelName: 'Order updates',
+});
+assert.deepEqual(emailRename.body.input, {
+  project_id: 1, channel_id: 'email-1', enable_touch_event: 0, channel_name: 'Order updates',
+});
+
+const sendOptions = {
+  projectId: 1,
+  channelId: 'email-1',
+  pushId: 'recipient@example.com',
+  contentList: [
+    { key: 'subject', type: 'STRING', value: 'Channel test' },
+    { key: 'body', type: 'TEXT', value: 'Private test content' },
+  ],
+  userParamsList: [{ key: 'test', value: 'Private test parameter' }],
+  mockPush: false,
+};
+const emailTest = await captureCapabilityRequest(
+  () => channelTestSend.execute(makeCtx(sendOptions)),
+  { ok: true, data: { push_succeeded: true } },
+);
+assert.equal(emailTest.url, `${HOST}/api/cli/engage/v1/capabilities/engage-setting.channel.test-send/execute`);
+assert.deepEqual(emailTest.body.input, {
+  project_id: 1,
+  channel_id: 'email-1',
+  push_id: sendOptions.pushId,
+  content_list: sendOptions.contentList,
+  user_params_list: sendOptions.userParamsList,
+  mock_push: false,
+});
+assert.equal(JSON.stringify(emailTest.result), JSON.stringify({ push_succeeded: true }));
+
+const emailTestHelp = runCli(['engage-setting', 'channel', 'test-send', '--help']);
+assert.equal(emailTestHelp.status, 0);
+assert.match(emailTestHelp.stdout, /plain-text body \(TEXT\) for marketing or transactional email/);
+assert.match(emailTestHelp.stdout, /For AWS SES, use --validate/);
+
+const marketingLinkErrorMessage = 'Invalid capability request: body_link_required';
+const marketingLinkHint = capabilityGatewayHint(new CapabilityGatewayError(
+  marketingLinkErrorMessage, 'INVALID_CAPABILITY_REQUEST', 400, undefined,
+  { capability_id: 'engage-setting.channel.test-send' }, 'validation',
+));
+assert.match(marketingLinkHint, /This Hermes environment still requires an HTML unsubscribe link/);
+assert.match(marketingLinkHint, /Channel Settings > Send Test/);
+assert.equal(capabilityGatewayHint(new CapabilityGatewayError(
+  'The test email content could not be prepared.', 'EMAIL_TEST_CONTENT_INVALID', 500, undefined,
+  { capability_id: 'engage-setting.channel.test-send' },
+)), undefined);
+assert.equal(capabilityGatewayHint(new CapabilityGatewayError(
+  'Invalid capability request: unrelated_field', 'INVALID_CAPABILITY_REQUEST', 400, undefined,
+  { capability_id: 'engage-setting.channel.test-send' }, 'validation',
+)), undefined);
+
+const originalLog = logger.info;
+let sendLog;
+try {
+  logger.info = (message) => { sendLog = message; };
+  logger.command('engage-setting channel test-send', sendOptions,
+    channelTestSend.flags.filter((flag) => flag.sensitive).map((flag) => flag.name));
+} finally {
+  logger.info = originalLog;
+}
+assert.match(sendLog, /--pushId=\*\*\* --contentList=\*\*\* --userParamsList=\*\*\*/);
+assert.doesNotMatch(sendLog, /recipient@example\.com|Private test/);
+
+const invalidEmailTest = runCli([
+  'engage-setting', 'channel', 'test-send', '--project-id', '1', '--channel-id', 'email-1',
+  '--push-id', sendOptions.pushId, '--content-list', '[Private test content',
+]);
+assert.equal(invalidEmailTest.status, 1);
+assert.equal(invalidEmailTest.stdout, '');
+assert.equal(JSON.parse(invalidEmailTest.stderr).error.type, 'validation');
+assert.doesNotMatch(invalidEmailTest.stdout + invalidEmailTest.stderr, /Private test content|recipient@example\.com/);
 for (const [command, action, opts, input] of [
   [clientChannelTestStart, 'start', { projectId: 1, channelId: 'client-1', deviceId: 'device-1' },
     { project_id: 1, channel_id: 'client-1', device_id: 'device-1', content_list: [] }],
@@ -186,6 +520,20 @@ try {
 } finally {
   globalThis.fetch = previousFetch;
 }
+
+const inAppTestContent = [{ key: 'inAppMessage', type: 'STRING', value: '{"layout":"modal"}' }];
+const inAppChannelTest = await captureCapabilityDryRun(channelTestSend, {
+  projectId: 1, channelId: 'channel-1', deviceId: 'debug-device', contentList: inAppTestContent,
+});
+assert.equal(inAppChannelTest.url, `${HOST}/api/cli/engage/v1/capabilities/engage-setting.channel.test-send/dry-run`);
+assert.deepEqual(inAppChannelTest.body.input, {
+  project_id: 1, channel_id: 'channel-1', device_id: 'debug-device', content_list: inAppTestContent, mock_push: false,
+});
+const legacyChannelTest = await captureCapabilityDryRun(channelTestSend, {
+  projectId: 1, channelId: 'channel-2', pushId: 'test-user', contentList: [{ key: 'title', value: 'Hello' }],
+});
+assert.equal(legacyChannelTest.body.input.push_id, 'test-user');
+assert.equal('device_id' in legacyChannelTest.body.input, false);
 
 const approverAddDryRun = await captureCapabilityDryRun(approvalApproverAdd, {
   projectId: 1,
@@ -642,16 +990,27 @@ assert.equal(approvalSubmitHelp.status, 0,
 const validActivityContent = [{
   contentList: [{ pushLanguageCode: 'default', content: '[]' }],
 }];
-assert.doesNotThrow(() => activityTaskCreate.validate(makeCtx({
-  payload: {
-    triggerType: 0,
-    triggerTime: '2026-07-30 10:00',
-    triggerTimeStrategy: 'fixed_time_zone',
-    tzOffset: 8,
-    expConfig: { enableExp: false },
-    groupContentList: validActivityContent,
-  },
-})));
+const activityDraft = {
+  activityId: 'activity-1',
+  triggerType: 0,
+  triggerTime: '2026-07-30 10:00',
+  triggerTimeStrategy: 'fixed_time_zone',
+  tzOffset: 8,
+  expConfig: { enableExp: false },
+  groupContentList: validActivityContent,
+};
+for (const payload of [activityDraft, { ...activityDraft, groupId: 0 }, { ...activityDraft, groupId: 123 }]) {
+  const opts = { projectId: 1, payload };
+  assert.doesNotThrow(() => activityTaskCreate.validate(makeCtx(opts)));
+  const preview = await captureCapabilityDryRun(activityTaskCreate, opts);
+  assert.deepEqual(preview.body.input.payload, payload);
+}
+const legacyActivityCreate = await captureCapabilityRequest(
+  () => activityTaskCreate.execute(makeCtx({ projectId: 1, payload: activityDraft })),
+  { ok: true, data: { task_id: 'activity-task-1' } },
+);
+assert.equal(legacyActivityCreate.url, `${HOST}/api/cli/engage/v1/capabilities/engage-activity.task.create/execute`);
+assert.deepEqual(legacyActivityCreate.body.input, { project_id: 1, payload: activityDraft });
 assert.throws(
   () => activityTaskCreate.validate(makeCtx({
     payload: {
@@ -1179,5 +1538,111 @@ const relative = await captureCapabilityDryRun(taskSave, { projectId: 1, req: go
 assert.deepEqual(relative.body.input.req, goalReq);
 assert.equal('timeCycleDef' in relative.body.input.req.controlConfig
   .completionIndicatorDef.completionIndicators[0], false);
+
+const taskFrequencyLimits = { enableFrequencyLimits: true, ruleList: [{ ruleType: 'TASK', maxTimes: 1 }] };
+for (const frequencyLimits of [taskFrequencyLimits, JSON.stringify(taskFrequencyLimits),
+  { enableFrequencyLimits: false, ruleList: [] }]) {
+  const req = { taskId: '0042', baseInfo: { taskDesc: 'a'.repeat(60) },
+    controlConfig: { frequencyLimits } };
+  assert.doesNotThrow(() => taskSave.validate(makeCtx({ projectId: 1, req })));
+  assert.deepEqual((await captureCapabilityDryRun(taskSave, { projectId: 1, req })).body.input.req, req);
+}
+for (const [frequencyLimits, field] of [
+  ['{', ''],
+  [{ enableFrequencyLimits: true, ruleList: [] }, '.ruleList'],
+  [{ enableFrequencyLimits: true, ruleList: [{ ruleType: 1, maxTimes: 1 }] }, '.ruleList[0].ruleType'],
+  [{ enableFrequencyLimits: true, ruleList: [{ ruleType: 'TASK', maxTimes: 101 }] }, '.ruleList[0].maxTimes'],
+  [JSON.stringify({ enableFrequencyLimits: true, ruleList: [{ ruleType: 'TASK', maxTimes: 0 }] }), '.ruleList[0].maxTimes'],
+]) {
+  assert.throws(
+    () => taskSave.validate(makeCtx({ req: { controlConfig: { frequencyLimits } } })),
+    (error) => error.code === 'TASK_FREQUENCY_LIMITS_INVALID'
+      && error.location.field === `req.controlConfig.frequencyLimits${field}`,
+  );
+}
+const legacyActivityReq = { baseInfo: { activityId: 'activity-1' } };
+const legacyActivityOpts = { projectId: 1, req: legacyActivityReq };
+assert.doesNotThrow(() => taskSave.validate(makeCtx(legacyActivityOpts)));
+assert.deepEqual((await captureCapabilityDryRun(taskSave, legacyActivityOpts)).body.input.req, legacyActivityReq);
+
+const oversizedDescriptionReq = { baseInfo: { taskDesc: 'a'.repeat(61) } };
+for (const mode of [[], ['--validate'], ['--dry-run']]) {
+  const result = runCli([...mode, 'engage-task', 'task', 'save', '--project-id', '1',
+    '--req', JSON.stringify(oversizedDescriptionReq)]);
+  assert.equal(result.status, 1, result.stderr);
+  assert.equal(result.stdout, '');
+  const error = JSON.parse(result.stderr);
+  assert.equal(error.error.code, 'TASK_DESCRIPTION_TOO_LONG');
+  assert.equal(error.meta.location.field, 'req.baseInfo.taskDesc');
+}
+
+const testSendHelp = runCli(['engage-setting', 'channel', 'test-send', '--help']);
+assert.equal(testSendHelp.status, 0, testSendHelp.stderr);
+assert.match(testSendHelp.stdout, /1\. Default test URL[^\n]*\n\s*2\. Project-configured unsubscribe URL\n\s*3\. Custom test unsubscribe URL/);
+assert.match(testSendHelp.stdout, /AWS SES channels may reject --mock-push/);
+assert.match(testSendHelp.stdout, /--validate to check input without sending/);
+assert.equal(channelTestSend.flags.find((flag) => flag.name === 'content-list').sensitive, true);
+for (const href of ['https://www.example.com', '{{unsubscribe_url}}', 'https://sender.example/unsubscribe']) {
+  const contentList = [{ key: 'body', value: `<a href="${href}">Unsubscribe</a>` }];
+  const opts = { projectId: 1, channelId: 'email-1', pushId: 'tester@example.com', contentList };
+  const preview = await captureCapabilityDryRun(channelTestSend, opts);
+  assert.match(preview.url, /\/engage-setting\.channel\.test-send\/dry-run$/);
+  assert.deepEqual(preview.body.input.content_list, contentList);
+}
+
+const { nodeConfigSchema } = await import('../../src/commands/te-engage/engage-flow/node-config/schema.ts');
+const nodeSchemaHelp = runCli(['engage-flow', 'node-config', 'schema', '--help']);
+assert.equal(nodeSchemaHelp.status, 0, nodeSchemaHelp.stderr);
+assert.match(nodeSchemaHelp.stdout, /--node-type feature_split_flow/);
+assert.match(nodeSchemaHelp.stdout, /--node-type ab_split_flow/);
+assert.equal(nodeConfigSchema.flags.find((flag) => flag.name === 'node-type').required, true);
+
+{
+  const originalFetch = globalThis.fetch;
+  const originalStderrWrite = process.stderr.write;
+  let responseData;
+  let requestedPath;
+  let stderr = '';
+  globalThis.fetch = async (url) => {
+    requestedPath = new URL(String(url)).pathname;
+    return new Response(JSON.stringify({ ok: true, data: responseData, meta: { invocation_id: 'inv-1' } }));
+  };
+  process.stderr.write = (message) => {
+    stderr += message.toString();
+    return true;
+  };
+  const runWithData = async (command, ctx, data) => {
+    responseData = data;
+    return JSON.parse(await formatOutput(await command.execute(ctx), 'json'));
+  };
+  try {
+    const ctx = makeCtx({ projectId: 1, req: { taskId: '0042' } });
+    const saved = await runWithData(taskSave, ctx, { result: '0042' });
+    assert.match(requestedPath, /\/engage-task\.task\.save\/execute$/);
+    assert.deepEqual(saved, { ok: true, data: { result: '0042' }, meta: { invocation_id: 'inv-1', task_saved: true } });
+    assert.equal(stderr, '');
+
+    const rejection = { result: { valid: false, code: -1008, errors: ['invalid rule'] } };
+    const rejected = await runWithData(taskSave, ctx, rejection);
+    assert.deepEqual(rejected, { ok: true, data: rejection, meta: { invocation_id: 'inv-1', task_saved: false } });
+    assert.match(stderr, /Task save was rejected/);
+
+    const unexpected = await runWithData(taskSave, ctx, { result: { valid: true } });
+    assert.equal('task_saved' in unexpected.meta, false);
+
+    const known = { schema: { query_node_type: 'ab_split_flow', node_spec: { type: 'ab_split_flow' } } };
+    const knownOutput = await runWithData(nodeConfigSchema, makeCtx({ projectId: 1, nodeType: 'ab_split_flow' }), known);
+    assert.deepEqual(knownOutput.data, known);
+    const unknown = { schema: { query_node_type: 'branch_flow', node_spec: null,
+      warning: 'unknown nodeType, call without nodeType to get full node_types' } };
+    const unknownOutput = await runWithData(nodeConfigSchema, makeCtx({ projectId: 1, nodeType: 'branch_flow' }), unknown);
+    assert.equal(unknownOutput.data.schema.node_spec, null);
+    assert.equal(unknownOutput.data.schema.query_node_type, 'branch_flow');
+    assert.match(unknownOutput.data.schema.warning, /explicit --node-type.*feature_split_flow.*ab_split_flow/);
+  } finally {
+    process.stderr.write = originalStderrWrite;
+    globalThis.fetch = originalFetch;
+  }
+}
 
 process.stdout.write('engage capability command contract: OK\n');

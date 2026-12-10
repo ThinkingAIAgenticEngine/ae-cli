@@ -35,47 +35,68 @@ function validateContentListShape(contentList: unknown): void {
       printError(
         'validation',
         `--content-list[${index}] must include a non-empty string key and a value field.`,
-        'The key must match a channel template param from engage-setting channel get data.item.config.params_list[].key.',
+        'Match a channel template key from engage-setting channel get. Parse data.item.config as JSON to read paramsList.',
       );
       process.exit(1);
     }
   }
 }
 
-/** Sends a test push message to a channel for a specific recipient (push_id), with content and optional user params. */
+/** Sends a test push to a recipient or queues a traditional In-app test for a Debug device. */
 export const channelTestSend = createEngageSettingCapabilityCommand({
   resource: 'channel',
   command: 'test-send',
   capabilityId: 'engage-setting.channel.test-send',
-  description: 'Send a test push message to a channel for a specific recipient (push_id), with content and optional user params.',
+  description: 'Send a channel test to a recipient, or queue a traditional In-app test for a registered Debug device.',
+  helpText: [
+    'For AWS SES channel connection tests, use a subject (STRING) and a plain-text body (TEXT) for marketing or transactional email.',
+    'Marketing email unsubscribe link choices:',
+    '  1. Default test URL (https://www.example.com)',
+    '  2. Project-configured unsubscribe URL',
+    '  3. Custom test unsubscribe URL',
+    'See the ae-engage channel-test-send reference for preparing the test content.',
+    'AWS SES channels may reject --mock-push. Use --validate to check input without sending. Actual test sends also check channel configuration and rendering.',
+  ].join('\n'),
   flags: [
     { name: 'project-id', type: 'number', required: true, alias: 'p', desc: 'Numeric project ID.' },
     { name: 'channel-id', type: 'string', required: true, desc: 'Channel ID to test.' },
-    { name: 'push-id', type: 'string', required: true, desc: 'Recipient send ID (e.g. a test device id).' },
+    { name: 'push-id', type: 'string', required: false, sensitive: true, desc: 'Recipient send ID for a standard channel test, such as an AWS SES test email address.' },
+    { name: 'device-id', type: 'string', required: false, sensitive: true, desc: 'Registered Debug device ID for a traditional In-app test. Provide either this flag or --push-id.' },
     {
       name: 'content-list',
       type: 'json',
       required: true,
-      desc: "JSON array of direct channel template key/value entries, e.g. '[{\"key\":\"title\",\"value\":\"hello\"}]'. Do not pass the task/flow pushLanguageCode/content wrapper.",
+      sensitive: true,
+      desc: 'Direct channel template key/value entries as a JSON array, e.g. [{"key":"title","value":"hello"}]. '
+        + 'For AWS SES email channel tests, use subject (STRING) and body (TEXT). '
+        + 'Pass entries without the task/flow pushLanguageCode/content wrapper.',
     },
     {
       name: 'user-params-list',
       type: 'json',
       required: false,
+      sensitive: true,
       desc: 'Optional JSON array of custom user params for the test push.',
     },
     { name: 'push-environment', type: 'string', required: false, desc: 'Push environment: dev or pro.' },
-    { name: 'mock-push', type: 'boolean', required: false, desc: 'Mock the push (build request only, do not send).' },
+    { name: 'mock-push', type: 'boolean', required: false, desc: 'Simulate a supported send or validate an In-app message without creating a Debug task. For AWS SES, use --validate to check input.' },
     { name: 'channel-template-id', type: 'string', required: false, desc: 'WeChat channel template ID.' },
   ],
   risk: 'write',
   validate: (ctx) => {
+    const pushId = ctx.str('push-id').trim();
+    const deviceId = ctx.str('device-id').trim();
+    if (Boolean(pushId) === Boolean(deviceId)) {
+      printError('validation', 'Provide exactly one of --push-id and --device-id.', 'Use --device-id for traditional In-app channels.');
+      process.exit(1);
+    }
     validateContentListShape(ctx.json('content-list'));
   },
   buildInput: (ctx) => ({
     project_id: ctx.num('project-id'),
     channel_id: ctx.str('channel-id'),
-    push_id: ctx.str('push-id'),
+    push_id: ctx.str('push-id') || undefined,
+    device_id: ctx.str('device-id') || undefined,
     content_list: ctx.json('content-list'),
     user_params_list: ctx.json('user-params-list') || undefined,
     push_environment: ctx.str('push-environment') || undefined,
