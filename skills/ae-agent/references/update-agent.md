@@ -62,10 +62,10 @@ ae-cli agent +update-agent --dry-run --id <agent-cuid> --name "new-name"
 - To rename safely without `409`, check for name conflicts first or use `+create-agent --auto-rename` (PATCH has no auto-rename).
 
 ## Next Steps on Failure
-- `404` / `Agent 不存在`: re-run `+list-agents` to verify the Agent ID.
-- `403` / `无权编辑该 Agent`: the Agent is not yours and you are not root.
+- HTTP 404 (Agent not found): re-run `+list-agents` to verify the Agent ID.
+- HTTP 403 (edit permission denied): the Agent is not yours and you are not root.
 - `409` / `NAME_EXISTS`: pick a different `--name` (PATCH cannot auto-rename).
-- `模型不存在或已删除`: verify the model ID with `+list-models`.
+- Missing or deleted model: verify the model ID with `+list-models`.
 
 ## Recommended Chaining
 - `+list-agents` → confirm `id` → `+update-agent` → `+get-agent` (verify)

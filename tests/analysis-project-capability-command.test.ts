@@ -5,6 +5,10 @@
  */
 
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { RuntimeContext } from '../src/framework/types.ts';
 import {
   clearCapabilityGatewayRoutesForTest,
@@ -212,6 +216,115 @@ await test('project timezone update rejects response-only toggle fields before d
       && error.code === 'INVALID_TIMEZONE_PAYLOAD'
       && /requires boolean field toggle/.test(error.message),
   );
+});
+
+const crossMappingCapability = 'project.cross_mapping.update';
+const crossMappingHost = 'https://project-cross-mapping-test.invalid';
+const crossMappingToken = 'cli_synthetic_project_cross_mapping_token';
+
+function runCrossMapping(args: string[], { forbidden = false, projectId = '606' } = {}) {
+  const directory = mkdtempSync(join(tmpdir(), 'ae-project-cross-mapping-'));
+  const requestFile = join(directory, 'requests.ndjson');
+  const code = `
+    import { appendFileSync } from 'node:fs';
+    import { Command } from 'commander';
+    import { registerCommands } from './src/framework/register.ts';
+    import { baseCommands } from './src/commands/te-analysis/index.ts';
+    globalThis.fetch = async (url, options = {}) => {
+      if (String(url).endsWith('/v1/ta/cli/token/renew')) return new Response('{}', { status: 404 });
+      const { input } = JSON.parse(String(options.body));
+      const headers = new Headers(options.headers);
+      appendFileSync(${JSON.stringify(requestFile)}, JSON.stringify({
+        url: String(url), method: options.method, input,
+        token: headers.get('cli-token'), authorization: headers.get('authorization'),
+      }) + '\\n');
+      if (${forbidden}) return Response.json({ ok: false, error: {
+        code: 'CAPABILITY_PERMISSION_DENIED', message: 'Project administration permission required',
+      }, meta: { invocation_id: 'denied-invocation' } }, { status: 403 });
+      return Response.json({ ok: true, data: { project_id: input.project_id, configured: input.enabled } });
+    };
+    const program = new Command().option('--yes').option('--dry-run').option('--host <host>');
+    registerCommands(program, baseCommands);
+    await program.parseAsync(${JSON.stringify([
+      'node', 'ae-cli', '--host', crossMappingHost, 'project', 'cross-mapping', 'update', '--project-id', projectId, ...args,
+    ])});
+  `;
+  const env = { ...process.env, HOME: directory, USERPROFILE: directory, AE_CLI_TOKEN: crossMappingToken,
+    AE_CLI_TOKEN_HOST: crossMappingHost, AE_CLI_NO_COMPAT_CHECK: '1', TA_CLI_CONTEXT_FILE: join(directory, 'absent.json') };
+  try {
+    const result = spawnSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', code], {
+      cwd: new URL('../', import.meta.url), env, encoding: 'utf8', input: '', timeout: 10_000,
+    });
+    assert.ifError(result.error);
+    const requests = existsSync(requestFile)
+      ? readFileSync(requestFile, 'utf8').trim().split('\n').map(line => JSON.parse(line))
+      : [];
+    return { ...result, requests };
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+function crossMappingRequest(operation: 'execute' | 'dry-run', enabled: boolean) {
+  return {
+    url: `${crossMappingHost}/api/cli/analysis/v1/capabilities/${crossMappingCapability}/${operation}`,
+    method: 'POST', input: { project_id: 606, enabled, ...(operation === 'execute' ? { yes: true } : {}) },
+    token: crossMappingToken, authorization: null,
+  };
+}
+
+await test('project cross-mapping exposes one high-risk update with explicit boolean input', () => {
+  const commands = projectCommands.filter(command => command.resource === 'cross-mapping');
+  assert.deepEqual(commands.map(command => command.capabilityId), [crossMappingCapability]);
+  assert.equal(commands[0].risk, 'high-risk-write');
+  const enabled = commands[0].flags.find(flag => flag.name === 'enabled');
+  assert.equal(enabled?.type, 'boolean');
+  assert.equal(enabled?.required, true);
+});
+
+await test('project cross-mapping dry-run sends false to preview without executing or requiring --yes', () => {
+  const result = runCrossMapping(['--enabled', 'false', '--dry-run']);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(result.requests, [crossMappingRequest('dry-run', false)]);
+});
+
+await test('project cross-mapping execute preserves true and false after outer confirmation', () => {
+  for (const enabled of [true, false]) {
+    const result = runCrossMapping(['--enabled', String(enabled), '--yes']);
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(result.requests, [crossMappingRequest('execute', enabled)]);
+    const output = JSON.parse(result.stdout);
+    assert.equal(output.ok, true);
+    assert.deepEqual(output.data, { project_id: 606, configured: enabled });
+  }
+});
+
+await test('project cross-mapping rejects missing confirmation and invalid input before any request', () => {
+  const unconfirmed = runCrossMapping(['--enabled', 'false']);
+  assert.equal(unconfirmed.status, 1);
+  assert.equal(JSON.parse(unconfirmed.stderr).error.code, 'CONFIRMATION_REQUIRED');
+  assert.deepEqual(unconfirmed.requests, []);
+
+  const invalid = runCrossMapping(['--enabled', 'maybe', '--yes']);
+  assert.equal(invalid.status, 1);
+  assert.match(JSON.parse(invalid.stderr).error.message, /Invalid boolean for --enabled/);
+  assert.deepEqual(invalid.requests, []);
+
+  const invalidProject = runCrossMapping(['--enabled', 'false', '--dry-run'], { projectId: '2147483648' });
+  assert.equal(invalidProject.status, 1);
+  assert.equal(JSON.parse(invalidProject.stderr).error.code, 'INVALID_PROJECT_ID');
+  assert.deepEqual(invalidProject.requests, []);
+});
+
+await test('project cross-mapping preserves a gateway permission error and does not retry', () => {
+  const result = runCrossMapping(['--enabled', 'false', '--yes'], { forbidden: true });
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, '');
+  assert.deepEqual(result.requests, [crossMappingRequest('execute', false)]);
+  const output = JSON.parse(result.stderr);
+  assert.equal(output.error.type, 'permission');
+  assert.equal(output.error.code, 'CAPABILITY_PERMISSION_DENIED');
+  assert.deepEqual(output.meta, { invocation_id: 'denied-invocation' });
 });
 
 if (fail > 0) {

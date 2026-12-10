@@ -45,7 +45,7 @@ ae-cli agent +read-skill-asset --dry-run --id <skill-cuid> --path icon.png
 
 ## Next Steps on Failure
 - `404` / not found: re-run `+list-skill-assets` to verify the file path.
-- `文件不存在`: the file path does not exist in the assets directory.
+- Missing file: the path does not exist in the assets directory.
 
 ## Recommended Chaining
 - `+list-skill-assets` → confirm `path` → `+read-skill-asset --output` → `+del-skill-asset` (if cleanup needed)

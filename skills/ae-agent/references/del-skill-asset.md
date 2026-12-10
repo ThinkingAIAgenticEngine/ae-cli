@@ -35,7 +35,7 @@ ae-cli agent +del-skill-asset --id <skill-cuid> --path icon.png --yes
 
 ## Next Steps on Failure
 - `404` / not found: re-run `+list-skill-assets` to verify the file path.
-- `文件不存在`: the file path does not exist in the assets directory.
+- Missing file: the path does not exist in the assets directory.
 
 ## Recommended Chaining
 - `+list-skill-assets` → confirm `path` → `+del-skill-asset` → `+list-skill-assets` (verify)

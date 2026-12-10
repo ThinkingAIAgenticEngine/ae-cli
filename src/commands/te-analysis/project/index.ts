@@ -1,5 +1,6 @@
 import type { Command } from '../../../framework/types.js';
 import accessDetail from './access-detail/index.js';
+import crossMapping from './cross-mapping/index.js';
 import dataPower from './data-power/index.js';
 import entity from './entity/index.js';
 import entityEvent from './entity-event/index.js';
@@ -22,6 +23,7 @@ import userIdItems from './user-id-items/index.js';
 
 const commands: Command[] = [
   ...accessDetail,
+  ...crossMapping,
   ...dataPower,
   ...entity,
   ...entityEvent,

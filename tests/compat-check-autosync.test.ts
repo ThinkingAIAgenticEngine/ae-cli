@@ -395,6 +395,85 @@ test('automatic upgrade does not restore Skills that fresh config explicitly clo
   assert.equal(f.calls.some(call => call.args.includes('add')), false);
 });
 
+test('automatic CLI upgrades still resume with managed Skill synchronization disabled', async t => {
+  const current = '6.0.54';
+  const target = '6.1.24';
+  const f = await fixture(t, current, [target], packageName, { dataops: true });
+  f.setBusinesses({ agent: false, dataops: true });
+  const skillFile = path.join(f.skillsDirectory, 'ae-agent', 'SKILL.md');
+  fs.mkdirSync(path.dirname(skillFile), { recursive: true });
+  const contents = 'Customer-managed Agent Skill\n';
+  fs.writeFileSync(skillFile, contents);
+  fs.writeFileSync(path.join(configDirectory, 'managed-skills-disabled'), '');
+  const args = ['project', 'info', 'list'];
+
+  const result = await f.runStartup(args);
+
+  assert.equal(result.exitCode, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), f.resumeState.body);
+  assert.deepEqual(f.resumeCalls.map(call => call.args.slice(1)), [args]);
+  assert.equal(f.calls.filter(call => call.args[0] === 'install').length, 1);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(f.packageRoot, 'package.json'), 'utf8')).version, target);
+  assert.match(result.stderr, /global Skills were preserved/);
+  assert.equal(fs.readFileSync(skillFile, 'utf8'), contents);
+  assert.equal(fs.existsSync(path.join(f.skillsDirectory, 'ae-dataops')), false);
+  assert.equal(fs.existsSync(path.join(configDirectory, 'business-skills.json')), false);
+  assert.equal(fs.existsSync(path.join(configDirectory, 'business-skill-context.json')), false);
+  assert.equal(f.calls.some(call => call.args[0].endsWith('adapter.mjs')), false);
+});
+
+test('disabled Skill synchronization leaves an existing repair pending without scheduling it', async t => {
+  const current = '6.0.54';
+  const f = await fixture(t, current, [current]);
+  fs.writeFileSync(path.join(configDirectory, 'managed-skills-disabled'), '');
+  const stateFile = path.join(configDirectory, 'version-sync.json');
+  const state = JSON.stringify({ hosts: { [f.host]: { target: current, attemptDay: '2000-01-01',
+    attemptsToday: 0, pendingSkills: true, lastFailureStage: 'skills_clients' } } });
+  fs.writeFileSync(stateFile, state);
+
+  const { result, stderr } = await f.run();
+
+  assert.deepEqual(result, { status: 'continue' });
+  assert.equal(stderr, '');
+  assert.equal(fs.readFileSync(stateFile, 'utf8'), state);
+  assert.equal(f.fetchCalls(), 1);
+  assert.deepEqual(f.calls, []);
+});
+
+test('an environment switch supersedes an in-flight CLI-only automatic update', async t => {
+  const f = await fixture(t);
+  fs.writeFileSync(path.join(configDirectory, 'managed-skills-disabled'), '');
+  const deferred = deferResponse();
+  let requests = 0;
+  f.setConfigResponse(() => { requests += 1; return deferred.respond(); });
+  const refresh = f.run();
+  await deferred.waitForRequest(refresh);
+  const nextHost = 'https://next-ae.example';
+  saveConfig({ activeHost: nextHost, hosts: { [f.host]: { label: 'old' }, [nextHost]: { label: 'new' } } });
+  deferred.complete(Response.json({ data: { versions: { clusterVersion: '6.1', aeCliVersion: '6.1.24' } } }));
+
+  assert.deepEqual((await refresh).result, { status: 'continue' });
+  assert.equal(requests, 1);
+  assert.deepEqual(f.calls, []);
+  assert.equal(fs.existsSync(path.join(configDirectory, 'business-skill-context.json')), false);
+});
+
+test('an unstarted resumed command reports only CLI synchronization when Skills were skipped', async t => {
+  const f = await fixture(t);
+  fs.writeFileSync(path.join(configDirectory, 'managed-skills-disabled'), '');
+  f.resumeState.spawnError = true;
+
+  const result = await f.runStartup();
+
+  assert.equal(result.exitCode, 1);
+  const body = JSON.parse(result.stderr.slice(result.stderr.indexOf('{')));
+  assert.equal(body.error.code, 'AE_CLI_VERSION_SYNCED');
+  assert.equal(body.meta.retryOriginalCommand, true);
+  assert.match(body.error.message, /^CLI synchronization from /);
+  assert.doesNotMatch(body.error.hint, /Skills/);
+  assert.equal(f.resumeCalls.length, 1);
+});
+
 test('external-token version replacement preserves global Skill files and does not create Skill state', async t => {
   const f = await fixture(t, '6.0.54', ['6.1.24']);
   fs.cpSync(path.join(f.packageRoot, 'skills'), f.skillsDirectory, { recursive: true });

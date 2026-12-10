@@ -43,7 +43,7 @@ ae-cli agent +attachment-stats --dry-run
 | `documentCount` | Number of document attachments (type=document) |
 
 ## Next Steps on Failure
-- `500` 获取附件统计失败: an internal aggregation error — retry, then contact the platform maintainer if it persists.
+- HTTP 500 while retrieving attachment statistics: an internal aggregation error — retry, then contact the platform maintainer if it persists.
 
 ## Recommended Chaining
 - `+attachment-stats` (overview) → `+list-attachments` (drill into the list)

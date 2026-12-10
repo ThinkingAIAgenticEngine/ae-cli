@@ -1,13 +1,12 @@
 ---
 name: ae-things
-description: "Workspace Things: use ae-cli things to create, query, update and advance Things in an explicitly identified AgentSpace. Use proactively when the conversation includes assignments (who owns what), deliverables, a delivery cadence, to-dos, next steps, milestones or phased plans; an explicit request to create a Thing is not required."
+version: 1.0.3
+description: "Workspace Things: use ae-cli things to create, query, update and advance Things in an explicitly identified AgentSpace. Use for Thing reminders to collaborators or the assignee, even when the target Thing is missing. Use proactively when the conversation includes assignments (who owns what), deliverables, a delivery cadence, to-dos, next steps, milestones or phased plans; an explicit request to create a Thing is not required."
 ---
 
 # Workspace Things
 
 Use `ae-cli things` to manage Things in the explicitly identified current TE space. Read the [CLI reference](references/cli.md) first. Never guess IDs or automatically select another space. Use the user's language for replies and user-facing Thing content; keep commands, flags and field identifiers unchanged.
-
-<a id="何时创建事项"></a>
 
 ## When to create Things
 
@@ -47,6 +46,12 @@ Act autonomously to create new Things and add the first entry to a Thing you jus
 For Things the user has authorized you to advance or complete, append or update the relevant progress directly and automatically attach the deliverable files involved in this work. Complete publication and readback as described below. The same rule applies to personal and shared spaces; publication still requires `--confirm-share`. Authorization to deliver work for a Thing includes sharing those deliverable files with that Thing's space.
 
 Other changes to existing Things, reassignment, archiving/restoring, unbinding and permanent deletion still require explicit authorization. A historical binding alone does not grant authorization. Do not automatically send messages or create scheduled tasks.
+
+### Remind someone to view a Thing
+
+A request such as “Use ae-cli to send root a Thing reminder” authorizes a Thing reminder. If the user names a Thing (including a number such as #8), resolve that target in the current space. Use this run's primary Thing snapshot only when the user did not specify a target. Pass the resolved Thing ID to `--id`; a display number such as #8 is a lookup key. If no target was specified and there is no binding, ask which Thing the user means. For an explicit target, use the [target lookup](references/cli.md#reminder-target-lookup) before reporting it missing. The default list excludes archived Things: on a miss, also run `things list --status archived`. If the match is archived, name it, explain that it is archived, and stop without sending or restoring it. Report not found in the current accessible space only after a complete lookup; if the lookup failed or the match is ambiguous, explain that instead. A space name, conversation title or an arbitrary search result cannot supply the missing target. Sending a reminder does not require changing the conversation binding.
+
+Select other active collaborators. A sender who is a collaborator can also select the current active assignee. Exclude the sender. Resolve the selected user IDs and use one `things remind` command with repeated `--user-id` flags. Use `--dry-run` to check the whole selection against the current server state. Report a Thing reminder as sent only after the actual send returns an operationLogId. On permission, archive or recipient errors, explain the failure. For an uncertain submission, retry only with the same command ID and recipients. Never substitute a direct notification for a missing target or failed Thing reminder. An explicit request to deliver a standalone message, such as “Tell root: the report is ready”, uses `ae-cli agent notification send` even in a bound conversation.
 
 ### Deliverable attachment workflow
 

@@ -13,7 +13,7 @@ Things is not yet integrated with Gateway. Typed flags, JSON/stdin, body-redacte
 
 ## Common parameters
 
-`--agent-space-id` is required outside a conversation and must match the current conversation's space inside one. `--id` is the Thing ID. Writes use `--command-id <uuid>` for unchanged retries; one is generated when omitted. Editing, archiving and restoring require `--expected-version`. Pagination uses `--limit 1..100 --cursor <opaque>`, defaulting to 50. Global `--format json` produces structured output. `--dry-run` does not call business APIs, read files/stdin or expose body content. Unbinding the primary Thing, unlinking assets and removing collaborators are high-risk-write operations; explicitly authorized scripts use `--yes`.
+`--agent-space-id` is required outside a conversation and must match the current conversation's space inside one. `--id` is the Thing ID. Writes use `--command-id <uuid>` for unchanged retries; one is generated when omitted. Editing, archiving and restoring require `--expected-version`. Pagination uses `--limit 1..100 --cursor <opaque>`, defaulting to 50. Global `--format json` produces structured output. Except for the server-validated `remind` preview, `--dry-run` does not call business APIs, read files/stdin or expose body content. Unbinding the primary Thing, unlinking assets and removing collaborators are high-risk-write operations; explicitly authorized scripts use `--yes`.
 
 ## Fields and entries
 
@@ -27,6 +27,7 @@ Creation/update can read a camelCase field object with `--file fields.json` or `
 | `get` | `--id`; fields, permissions, version, collaborators and latestProgress |
 | `create` | `--title --description` and optional business fields |
 | `update` | `--id --expected-version` and business fields |
+| `remind` | `--id --user-id <id> [--user-id <id> ...] [--command-id <uuid>]`; remind selected recipients in one batch |
 | `archive/restore` | `--id --expected-version` |
 | `delete` | `--id --expected-version --confirm-delete --yes`; irreversible, removes the Thing and all associations while retaining conversations, messages, historical run snapshots and space files; active-run conflicts return THING_RUNNING_CONFLICT |
 | `members/options` | Paginated member/Thing candidates; options supports `--query` |
@@ -40,6 +41,29 @@ Creation/update can read a camelCase field object with `--file fields.json` or `
 ae-cli things create --agent-space-id <space-id> --title 'Acceptance checks' --description 'Verify member operations and permissions' --format json
 ae-cli things entry append --agent-space-id <space-id> --id <thing-id> --type progress --content 'Completed API integration checks' --format json
 ```
+
+## Collaborator reminders
+
+| Conversation request | Target and action |
+| --- | --- |
+| “Send root a Thing reminder” with a primary Thing | Read this run’s bound Thing snapshot, then preview and send the reminder. |
+| “Remind root to view #8” | Resolve #8 in this space, even if the run is bound to another Thing. |
+| “Use ae-cli to send root a Thing reminder” without a Thing or binding | Ask which Thing root should view, in the user’s language, and wait. Nothing is sent. |
+| “Tell root: the report is ready” | Send the specified standalone message with `ae-cli agent notification send`, even if the run is bound to a Thing. |
+
+```bash
+ae-cli things remind --agent-space-id <space-id> --id <thing-id> --user-id <user-a> --user-id <user-b> --dry-run --format json
+ae-cli things remind --agent-space-id <space-id> --id <thing-id> --user-id <user-a> --user-id <user-b> --command-id <uuid> --format json
+```
+
+Contributors in a shared space can remind other active collaborators. A sender who is a collaborator can also select the current assignee if the assignee is an active space member. A creator or administrator needs the same collaborator status to remind the assignee. Exclude the sender from the selection. Select individual recipients even when the Thing includes all space members. The authenticated preview returns the validated `userIds` and `recipientCount`. Sending checks permission, archive state and the entire recipient set again. Duplicate user IDs count once. If a selected person is no longer eligible, the whole batch fails. On success, the server returns `commandId`, `recipientCount`, `operationLogId` and `sentAt`. For unattended runs, generate and save the UUID before sending. If the result is uncertain, retry with the same Thing, UUID and recipients. Changing the recipients requires a new UUID.
+
+### Reminder target lookup
+
+- With a known stable ID, use `things get --id <thing-id>` to read the current status. For a display number, compare the returned `number` field exactly. The `--query` flag searches title and description only; searching for the number as text can miss the Thing.
+- For number or title lookup, search the current space with `things list`. On a miss, repeat with `things list --status archived`. Follow each list's own `nextCursor` with `--cursor`; search by number without a text filter. If multiple titles match or the supplied number and title disagree, ask for clarification.
+- On an archived match, report its number, title and archived status in the user's language. Stop before sending. A failed lookup or a partial page is inconclusive. Only after exhausting both lists without a match, report that the Thing was not found in the current accessible space. Never substitute the bound Thing for an unresolved explicit target.
+- If preview or send returns `THING_READ_ONLY` after a successful lookup, refresh the target by stable ID before attributing the failure to archival.
 
 ## Conversations
 
@@ -84,8 +108,6 @@ ae-cli things asset unlink --agent-space-id <space-id> --id <thing-id> --asset-i
 - Publication uses the existing conversation-artifact publisher. The publication receipt and asset metadata share a transaction; retrying with the original commandId does not copy again. When the response is `linked:false, assetId, code:THING_ASSET_LINK_FAILED`, the file is already shared. Complete only the association with asset link; do not republish or claim delivery is complete.
 - Unlinking neither deletes the file nor makes it private again. Deleting a referenced asset returns `AGENT_SPACE_ASSET_REFERENCED`; unlink it first.
 - `THING_ASSET_UNAVAILABLE` means the file is missing or cannot be verified. `THING_ASSET_PUBLISH_FAILED` means publication did not complete. File references freeze only the ID and reference text, not immutable body content. Context includes at most the first 10 references and explicitly reports overflow; read the full file list when needed.
-
-<a id="执行快照与实时上下文"></a>
 
 ## Execution snapshots and live context
 

@@ -67,10 +67,10 @@ ae-cli agent +update-model --dry-run \
 - Use `--dry-run` first to verify the request shape before executing.
 
 ## Next Steps on Failure
-- `模型不存在` (404): re-run `+list-models` to verify the model ID and scope.
-- `模型名称已存在` (409): re-run with `--auto-rename`, or pick a different `--name`.
+- Model not found (404): re-run `+list-models` to verify the model ID and scope.
+- Duplicate model name (409): re-run with `--auto-rename`, or pick a different `--name`.
 - `--base-url must be a valid URL`: check the URL formatting.
-- `仅支持 LLM 类型模型测试` (from `+test-model`): the provider maps to a non-LLM type and cannot be tested.
+- Unsupported model type (from `+test-model`): the provider maps to a non-LLM type and cannot be tested.
 
 ## Recommended Chaining
 - `+list-models` → confirm `id` → `+test-model` (verify connectivity) → `+update-model --connectivity-verified true` → `+list-models` (verify)

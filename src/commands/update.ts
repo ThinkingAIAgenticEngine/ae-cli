@@ -8,15 +8,18 @@ import {
   friendlyVersionSyncFailure,
   installVersion,
   recordVersionSyncResult,
+  shouldSkipInstallationSkills,
 } from '../core/version-sync.js';
 import { printError, printOutput } from '../framework/output.js';
 import { getLocalCliPackageInfo } from '../core/package-info.js';
 import { exactVersion, installHost } from '../core/install-process.js';
 import { rememberBusinessConfig } from '../core/business-config.js';
+import type { InstallationOptions } from '../core/installation.js';
+import { addSkillManagementOptions, getSkillManagementChoice, type SkillManagementFlags } from './skill-management-options.js';
 
 const HOST_OPTION_DESC = 'Override active AE host URL (e.g., https://ta.thinkingdata.cn)';
 
-type UpdateOptions = {
+type UpdateOptions = SkillManagementFlags & {
   host?: string;
   target?: string;
 };
@@ -29,39 +32,46 @@ type UpdatePlan = {
 };
 
 export function registerUpdate(program: Command): void {
-  program
+  const update = program
     .command('update')
     .description('Install the ae-cli and Skills version required by the current AE host')
     .option('--host <url>', HOST_OPTION_DESC)
-    .option('--target <version>', 'Install a specific ae-cli version instead of reading the active host')
+    .option('--target <version>', 'Install a specific ae-cli version instead of reading the active host');
+  addSkillManagementOptions(update)
     .action(async (opts: UpdateOptions) => {
       try {
         const target = await resolveTargetVersion(program, opts);
         if (!target) return;
 
         const host = resolveUpdateHost(program, opts);
-        const plan = buildUpdatePlan(target, host);
+        const skillManagement = getSkillManagementChoice(opts);
         if (program.opts().dryRun) {
+          const skipSkills = shouldSkipInstallationSkills({ skillManagement });
+          const plan = buildUpdatePlan(target, host, skipSkills ? 'skip' : skillManagement);
           await printOutput({ action: 'update', dryRun: true, ...plan }, program.opts().format || 'json', program.opts().jq);
           return;
         }
 
         const result = installVersion(target, {
           packageName: getLocalCliPackageInfo().name,
+          skillManagement,
           progress: (message) => process.stderr.write(`${message}\n`),
         });
         if (host) {
           recordVersionSyncResult(host, target, result);
         }
         if (!result.ok) {
-          const message =
-            result.skillsPending
+          const preferenceFailed = result.stage === 'skill_preference';
+          const message = preferenceFailed
+            ? `ae-cli ${target} was verified, but the local Skill preference could not be saved.`
+            : result.skillsPending
               ? `ae-cli ${target} was installed, but Skills synchronization failed.`
               : `Could not install ae-cli ${target}.`;
+          const retry = skillManagement || result.skipSkills ? 'Retry the same command.' : 'Retry with ae-cli update.';
           printError(
             'config',
             message,
-            `${result.message} ${friendlyVersionSyncFailure(result)} Retry with ae-cli update.`,
+            preferenceFailed ? result.message : `${result.message} ${friendlyVersionSyncFailure(result)} ${retry}`,
             'AE_CLI_UPDATE_FAILED',
             {
               target,
@@ -78,7 +88,7 @@ export function registerUpdate(program: Command): void {
           {
             action: 'update',
             dryRun: false,
-            ...plan,
+            ...buildUpdatePlan(target, host, result.skipSkills ? 'skip' : skillManagement),
             skillsSource: result.skillsSource,
             installation: result.report,
           },
@@ -145,8 +155,8 @@ function resolveUpdateHost(program: Command, opts: UpdateOptions): string | unde
   return installHost(raw) ?? undefined;
 }
 
-function buildUpdatePlan(target: string, host?: string): UpdatePlan {
-  const installPlan = buildVersionInstallPlan(target, '<npm-root>', getLocalCliPackageInfo().name);
+function buildUpdatePlan(target: string, host: string | undefined, skillManagement?: InstallationOptions['skillManagement']): UpdatePlan {
+  const installPlan = buildVersionInstallPlan(target, '<npm-root>', getLocalCliPackageInfo().name, skillManagement);
   return {
     target: installPlan.target,
     ...(host ? { host } : {}),

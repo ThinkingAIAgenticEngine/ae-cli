@@ -8,7 +8,10 @@ import {
 } from './version-compat.js';
 import { normalizeUrl } from './url-utils.js';
 
-import { runInstallation, installPlan, type InstallationOptions, type InstallationReport } from './installation.js';
+import { runInstallation, installPlan, failInstallation, type InstallationOptions, type InstallationReport } from './installation.js';
+import { acquireBusinessSkillLock } from './business-skill-sync.js';
+import { canManageGlobalSkills } from './local-skill-context.js';
+import { isManagedSkillSyncDisabled, setManagedSkillSyncDisabled } from './managed-skill-preference.js';
 export { resolveNodeTool } from './install-process.js';
 export type { ProcessResult, ProcessRunner } from './install-process.js';
 const AUTO_ATTEMPT_INTERVAL_MS = 60 * 60 * 1000;
@@ -23,6 +26,7 @@ export type VersionSyncStage =
   | 'npm_install'
   | 'package_validation'
   | 'skills_local'
+  | 'skill_preference'
   | 'skills_github'
   | 'skills_clients';
 
@@ -39,12 +43,12 @@ export interface VersionInstallOptions extends InstallationOptions {
   now?: Date;
 }
 
-export type VersionInstallResult =
+export type VersionInstallResult = { skipSkills?: boolean } & (
   | {
       ok: true;
       cliInstalled: boolean;
       report?: InstallationReport;
-      skillsSource: 'local' | 'github';
+      skillsSource: 'local' | 'github' | null;
     }
   | {
       ok: false;
@@ -54,7 +58,7 @@ export type VersionInstallResult =
       skillsPending: boolean;
       cause: VersionSyncFailureCause;
       message: string;
-    };
+    });
 
 interface HostSyncState {
   target: string;
@@ -171,6 +175,8 @@ export function recordVersionSyncResult(
   target: string,
   result: VersionInstallResult,
 ): void {
+  // Leaving Skills to the user does not complete or create a repair attempt.
+  if (result.skipSkills || isManagedSkillSyncDisabled()) return;
   const store = readSyncStore();
   const key = normalizeUrl(host);
   const existing = store.hosts[key] ?? freshAttemptEntry(target, new Date());
@@ -212,13 +218,22 @@ export function isPublicAeCliPackage(packageName: string): boolean {
   return packageName === OPEN_SOURCE_AE_CLI_PACKAGE;
 }
 
-export function buildVersionInstallPlan(targetRaw: string, globalRoot = '<npm-root>', packageName = OPEN_SOURCE_AE_CLI_PACKAGE): {
+export function buildVersionInstallPlan(
+  targetRaw: string,
+  globalRoot = '<npm-root>',
+  packageName = OPEN_SOURCE_AE_CLI_PACKAGE,
+  skillManagement?: InstallationOptions['skillManagement'],
+): {
   target: string;
   commands: string[];
   skillsSources: Array<'installed-package'>;
 } {
   const target = normalizeCliVersion(targetRaw);
-  return { target, commands: installPlan(packageName, target, globalRoot), skillsSources: ['installed-package'] };
+  return {
+    target,
+    commands: installPlan(packageName, target, globalRoot, skillManagement),
+    skillsSources: skillManagement === 'skip' ? [] : ['installed-package'],
+  };
 }
 
 export function friendlyVersionSyncFailure(
@@ -278,24 +293,60 @@ function releaseInstallLock(fd: number): void {
   } catch {}
 }
 
+export function shouldSkipInstallationSkills(options: InstallationOptions): boolean {
+  return options.skipSkills === true || options.skillManagement === 'skip'
+    || (options.skillManagement !== 'manage' && isManagedSkillSyncDisabled(options.skillStateDirectory));
+}
+
+function saveSkillManagementChoice(report: InstallationReport, options: VersionInstallOptions): void {
+  if (!report.ok || report.dry_run || !options.skillManagement) return;
+  const disabled = options.skillManagement === 'skip';
+  try {
+    if (!canManageGlobalSkills()) {
+      report.cli.warnings.push('Use a local session to change the saved Skill preference.');
+      return;
+    }
+    if (!disabled && report.skills.status !== 'success') return;
+    const directory = options.skillStateDirectory ?? getConfigDir();
+    if (disabled === isManagedSkillSyncDisabled(directory)) return;
+    // Publish the preference between managed Skill operations.
+    const unlock = acquireBusinessSkillLock(directory);
+    if (!unlock) {
+      failInstallation(report, 'skill_preference', 'Another ae-cli process is synchronizing Skills. Retry the same command.', 'busy');
+      return;
+    }
+    try {
+      setManagedSkillSyncDisabled(disabled, directory);
+    } finally {
+      unlock();
+    }
+  } catch {
+    failInstallation(report, 'skill_preference', 'Could not save the local Skill preference. Check configuration directory permissions and retry the same command.', 'permission');
+  }
+}
+
 export function installVersion(targetRaw: string, options: VersionInstallOptions = {}): VersionInstallResult {
   const run = (): VersionInstallResult => {
-    const report = runInstallation({ ...options, target: targetRaw });
+    const skipSkills = shouldSkipInstallationSkills(options);
+    const report = runInstallation({ ...options, target: targetRaw, skipSkills });
+    saveSkillManagementChoice(report, options);
     const cliInstalled = report.cli.verified || report.cli.action === 'installed';
-    if (report.ok) return { ok: true, cliInstalled, skillsSource: 'local', report };
+    if (report.ok) return { ok: true, cliInstalled, skipSkills, skillsSource: skipSkills ? null : 'local', report };
     return { ok: false, stage: report.error?.stage as VersionSyncStage ?? 'environment', cliInstalled,
-      skillsPending: cliInstalled, cause: report.error?.cause as VersionSyncFailureCause ?? 'validation',
+      skipSkills, skillsPending: cliInstalled && !skipSkills && report.error?.stage !== 'skill_preference',
+      cause: report.error?.cause as VersionSyncFailureCause ?? 'validation',
       message: report.error?.message ?? 'Installation failed.', report };
   };
   if (options.dryRun) return run();
+  const skipSkills = shouldSkipInstallationSkills(options);
   let lock: number | null;
   try { lock = acquireInstallLock(options.now ?? new Date()); }
   catch {
-    return { ok: false, stage: 'lock', cliInstalled: false, skillsPending: Boolean(options.skipCliInstall),
+    return { ok: false, stage: 'lock', cliInstalled: false, skipSkills, skillsPending: Boolean(options.skipCliInstall && !skipSkills),
       cause: 'permission', message: 'The installation lock directory is not writable.' };
   }
   if (lock === null) return { ok: false, stage: 'lock', cliInstalled: false,
-    skillsPending: Boolean(options.skipCliInstall), cause: 'busy',
+    skipSkills, skillsPending: Boolean(options.skipCliInstall && !skipSkills), cause: 'busy',
     message: 'Another ae-cli process is already synchronizing the global installation.' };
   try { return run(); } finally { releaseInstallLock(lock); }
 }

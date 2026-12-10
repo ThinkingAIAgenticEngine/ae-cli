@@ -44,14 +44,17 @@ export function runWithCliAgentContext<T>(context: CliAgentContext, run: () => P
   return scopedContext.run(context, run);
 }
 
-export function readCliAgentContext(): CliAgentContext {
-  const context = {
-    ...inferRuntimeContext(),
-    ...readEnvContext(),
-    ...readArgumentContext(),
-    ...readFileContext(),
-    ...scopedContext.getStore(),
-  };
+export function readCliAgentContext({ allowWorkspaceFile = true } = {}): CliAgentContext {
+  const caller = { ...inferRuntimeContext(), ...readEnvContext(), ...readArgumentContext() };
+  const scoped = scopedContext.getStore();
+  const configuredFile = process.env[CONTEXT_FILE_ENV]?.trim() || undefined;
+  const file = readFileContext(configuredFile ?? (allowWorkspaceFile ? findWellKnownContextFile(process.cwd()) : undefined));
+  const identity = { ...caller, ...scoped };
+  // A workspace file can be replaced by another question between two CLI invocations.
+  const foreignWorkspaceFile = !configuredFile && ['agent_session_id', 'agent_turn_id'].some(
+    (key) => identity[key] && file[key] && identity[key] !== file[key],
+  );
+  const context = { ...caller, ...(foreignWorkspaceFile ? {} : file), ...scoped };
   const argument = readContextArgument(process.argv.slice(2));
   const runtime = argument ? parseContextArgument(argument)?.runtime_agent_model : undefined;
   if (isPlainRecord(runtime) && runtime.version === 1) {
@@ -160,8 +163,7 @@ function firstEnv(...keys: string[]): string | undefined {
   return undefined;
 }
 
-function readFileContext(): CliAgentContext {
-  const filePath = resolveContextFilePath();
+function readFileContext(filePath: string | undefined): CliAgentContext {
   if (!filePath) return {};
   try {
     const stat = statSync(filePath);
@@ -224,12 +226,6 @@ function decodeBase64Url(value: string): string | undefined {
   } catch {
     return undefined;
   }
-}
-
-function resolveContextFilePath(): string | undefined {
-  const configured = process.env[CONTEXT_FILE_ENV]?.trim();
-  if (configured) return configured;
-  return findWellKnownContextFile(process.cwd());
 }
 
 function findWellKnownContextFile(startDir: string): string | undefined {

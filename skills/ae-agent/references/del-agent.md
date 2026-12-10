@@ -32,8 +32,8 @@ ae-cli agent +del-agent --id <agent-cuid> --yes
 - Only `personal` Agents (owner) and `company` Agents (root/agent_admin) can be deleted; `system` returns `403`.
 
 ## Next Steps on Failure
-- `404` / `Agent 不存在`: re-run `+list-agents` to verify the Agent ID.
-- `403` / `系统 Agent 不允许删除` / `无权删除该 Agent`: system Agents are protected; company Agents require root/agent_admin.
+- HTTP 404 (Agent not found): re-run `+list-agents` to verify the Agent ID.
+- HTTP 403 (protected system Agent or insufficient delete permission): system Agents are protected; company Agents require root/agent_admin.
 
 ## Recommended Chaining
 - `+list-agents` → confirm `id` → `+del-agent` → `+list-agents` (verify gone)

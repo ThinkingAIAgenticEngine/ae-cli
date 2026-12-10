@@ -40,6 +40,8 @@ export async function requestThings<T>(
       );
     if (error instanceof CapabilityGatewayError) {
       const messages: Record<string, string> = {
+        THING_REMINDER_RECIPIENT_CHANGED:
+          "The recipient list changed. Refresh the recipient list and select eligible users again.",
         THING_VERSION_CONFLICT:
           "The thing changed. Read it again and submit the current expected version.",
         THING_TARGET_CONFLICT:

@@ -9,7 +9,7 @@ import {
   notificationMarkRead,
 } from '../src/commands/te-agent/notifications.ts';
 import { setCliTokenManual, clearCliToken } from '../src/core/cli-token.ts';
-import { PermissionError } from '../src/core/errors.ts';
+import { runWithCliAgentContext } from '../src/core/cli-agent-context.ts';
 import type { RuntimeContext } from '../src/framework/types.ts';
 const host = 'https://notification-test.invalid';
 const ctx = (values: Record<string, unknown> = {}): RuntimeContext =>
@@ -77,6 +77,14 @@ try {
       command.risk,
       ['send', 'mark-read'].includes(command.command) ? 'write' : 'read',
     );
+  await runWithCliAgentContext({ agent_client: 'codex' }, () =>
+    notificationMarkRead.execute(ctx({ notificationIds: ['notification-1'] })),
+  );
+  assert.deepEqual(JSON.parse(calls[0].body), {
+    notification_ids: ['notification-1'],
+  });
+  assert.ok(calls[0].headers.has('X-TA-CLI-Agent-Client'));
+  calls = [];
   const preview = await notificationSend.dryRun!(ctx(input));
   assert.equal(calls.length, 0);
   assert.equal(preview.body.title, '[redacted]');

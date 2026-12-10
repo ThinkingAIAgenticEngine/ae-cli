@@ -53,7 +53,8 @@ A revision or access-context change requires revalidation, not silent reuse.
    `+index --sources` with the discovery pick.
    Use `index.md` for navigation, a fit check, and **query wording** — the real
    terms in the index (product names, API identifiers, section titles) become
-   your `+grep` keywords. The root index routes at module level only; when a
+   your `+grep` keywords. Root navigation routes at module level only without
+   flattening detail pages into `index.md` so you can choose the first target; when a
    module is too coarse for your question (it has many detail pages), read that
    module's catalog page (`wiki/modules/<module>/catalog.md`) — it groups
    detail pages by topic with one-line summaries. **Copy** detail-page paths
@@ -107,15 +108,18 @@ A revision or access-context change requires revalidation, not silent reuse.
 3. **Choose the section locator.** Pick one locator for the current target
    page:
 
-   - **Short or unknown-length linked page:** for a focused recall card or
-     asset-definition page, read once with
-     `--offset 1 --limit 200 --expand none`; an outline is not a prerequisite.
+   - **Short or unknown-length linked page:** for a focused recall card,
+     asset-definition page, or unknown-length page without a reliable section
+     range, read once with `--offset 1 --limit 200 --expand none` (accommodating
+     multi-source YAML frontmatter); an outline is not a prerequisite.
      If a response already shows a longer page or a precise relevant section,
-     use the section branches below instead. Check the returned coverage:
-     `startLine: 1`, `endLine: totalLines`, and `truncated: false` prove a
-     complete page. If partial, locate only the missing evidence on the same page
-     with scoped grep or an outline; a bounded prefix is not proof of full
-     coverage. Do not reuse a range from another page.
+     use the section branches below instead. Check the returned coverage
+     metadata (`startLine`, `endLine`, `totalLines`, `truncated`, `partialLine`,
+     and legacy Host responses omitting `partialLine` where `truncated: true`
+     and `content` ends in `"…"`): `startLine: 1`, `endLine: totalLines`, and
+     `truncated: false` prove a complete page; a bounded prefix is not proof of
+     full coverage. If partial, locate only the missing evidence on the same page
+     with scoped grep or an outline. Do not reuse a range from another page.
    - **Section preview of a page group:** read the section range with
      `--offset sectionStartLine` and
      `--limit sectionEndLine - sectionStartLine + 1`. For narrow
@@ -131,7 +135,11 @@ A revision or access-context change requires revalidation, not silent reuse.
      grep misses, or headings are needed to choose the right section, call
      `+read --outline` for that page. It returns only the heading tree
      (`{level, heading, line}`), independent of any offset/limit window, with
-     empty content.
+     empty content (heading navigation only, never answer evidence — always
+     follow it with a content `+read` window). Because `+read --outline` is
+     capped at 100 headings, if the target section is absent or truncated past
+     the 100th heading, fall back to single-page `+grep` (`--paths '["<page>"]'`)
+     and read the returned `sectionStartLine` / `sectionEndLine` range.
 
    A bare `+read` without `--offset` / `--limit` is only acceptable after the
    response proves the whole page was returned (`startLine: 1`,
@@ -148,6 +156,22 @@ A revision or access-context change requires revalidation, not silent reuse.
    more call. A completed direct read in step 3 needs no additional read or
    outline. Independent, already identified pages may be read in parallel;
    follow only links needed for the question, not every related page.
+
+   **Truncation handling (60,000-character per-read cap):** distinguish two
+   truncation types before retrying:
+   - **Multi-line window truncation** (`endLine > startLine`, including legacy
+     Host responses omitting `partialLine` with `truncated: true` and `content`
+     ending in `"…"`): advance or narrow `--offset` / `--limit` to re-read the
+     complete target lines, narrowing at most once per target location.
+   - **Oversized single physical line truncation** (`startLine === endLine`
+     with `partialLine: true`, or legacy Host `startLine === endLine` with
+     `truncated: true` and `content` ending in `"…"`): even `--limit 1` still
+     truncates that single physical line, so never repeat `+read` on the same
+     `(path, offset)`. Instead read another complete section or line on the page
+     or another source page that independently supports the claim; if none
+     exists, stop retrying immediately and report the evidence gap clearly
+     (stating that the target line exceeded the 60,000-character single-line
+     read limit and no other complete supporting evidence is available).
 
    **Done when:** the needed evidence is in context without shell truncation,
    or the page response is complete and untruncated.
@@ -192,6 +216,18 @@ A revision or access-context change requires revalidation, not silent reuse.
    to the analysis handoff. Do not keep navigating to validate already verified
    links or to seek live numbers in a semantic snapshot. Return to KB retrieval
    only for a concrete unresolved semantic question.
+
+   **Conflicts, discrepancies, and legacy degradation:** when read pages record
+   a true conflict, differing metric scopes or definitions, or undetermined
+   comparability, present both sides faithfully with their respective sources,
+   applicable conditions, or missing dimensions — never silently pick one side.
+   For documented supersession, answer with the current effective value while
+   noting the superseded value and its documented effective conditions or dates
+   without inventing unstated dates. Not every knowledge base or page (including
+   legacy knowledge bases and read-only imported snapshots) has standardized
+   conflict prefixes; degrade cleanly to standard navigation, `+grep`,
+   `--outline`, and `+read`, and never treat zero `+grep` hits for a conflict
+   prefix as proof that no conflicts exist.
 
    **Done when:** every answered subquestion is supported by read sections, or
    the remaining knowledge gaps are explicitly reported as missing evidence.

@@ -42,8 +42,8 @@ ae-cli agent +upload-skill-asset --dry-run --id <skill-cuid> --file ./icon.png
 
 ## Next Steps on Failure
 - `File not found`: verify the local file path.
-- `文件过大（上限 1MB）`: the file exceeds the 1MB limit — compress or split it.
-- `禁止上传危险文件类型`: the file type is blocked by server-side security checks.
+- File exceeds the 1 MB limit — compress or split it.
+- Blocked file type: the server rejects uploads of this type.
 
 ## Recommended Chaining
 - `+list-skills` → `+list-skill-assets` → `+upload-skill-asset` → `+list-skill-assets` (verify)

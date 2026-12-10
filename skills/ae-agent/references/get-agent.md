@@ -30,7 +30,7 @@ ae-cli agent +get-agent --dry-run --id <agent-cuid>
 - The returned `item` includes the resolved model, MCP/Skill ID lists, and the current user's enabled preference (for system/company Agents).
 
 ## Next Steps on Failure
-- `404` / `Agent 不存在`: the Agent does not exist, is deleted, or is not visible to you (personal Agent owned by another user). Re-run `+list-agents` to discover visible IDs.
+- HTTP 404 (Agent not found): the Agent does not exist, is deleted, or is not visible to you (personal Agent owned by another user). Re-run `+list-agents` to discover visible IDs.
 - Auth error: run `ae-cli auth login`.
 
 ## Recommended Chaining

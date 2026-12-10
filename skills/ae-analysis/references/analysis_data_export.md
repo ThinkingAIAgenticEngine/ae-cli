@@ -80,3 +80,5 @@ collect full data by repeated `list/run` calls.
 User tag/cluster member and history-tag drilldown exports support both
 `jsonl.gz` and `csv.gz`, defaulting to `jsonl.gz`; format selection does not
 change the native full-download query or introduce paging.
+
+`user-tag-member export --tag-names` submits a multi-tag export and returns one ZIP artifact containing an individual plain JSONL or CSV member file for each selected tag. Use the batch-only `--tag-filters` for per-tag structured filters; both flags accept inline JSON or `@<path>` JSON files. Keep `--artifact-format jsonl|csv` for the member format and use a `.zip` output path. Single-tag `--tag-name` calls retain their gzip artifact and existing lifecycle and reject `--tag-filters`. See [tag-member export](user_tag_member_export.md) for the exact selection, filter, file-size, and backend compatibility rules.

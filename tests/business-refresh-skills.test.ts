@@ -284,6 +284,26 @@ test('the daily feature config refresh also applies a changed business state', a
   f.assertDataops(true);
 });
 
+test('explicit environment and background config refreshes preserve managed Skills after opting out', async t => {
+  const f = await fixture(t, true);
+  const before = f.records();
+  fs.writeFileSync(path.join(f.directory, 'managed-skills-disabled'), '');
+  f.setBusinesses(f.closed);
+
+  const environment = await refreshEnvironmentConfig(f.host);
+  assert.equal(environment.source, 'remote');
+  assert.equal(environment.businesses.dataops, false);
+  assert.equal(environment.skills.status, 'skipped');
+
+  assert.deepEqual(await runFeatureConfigCheck(undefined, argv), { enabled: true, source: 'remote' });
+  f.expireBusiness();
+  assert.equal((await readBusinessConfigForExecution()).dataops, false);
+  assert.equal(readBusinessConfig(f.host, f.token)?.dataops, false);
+  f.assertDataops(true);
+  assert.deepEqual(f.workerActions, []);
+  assert.deepEqual(f.records(), before);
+});
+
 test('a newer unchanged response prevents an older changed response from restoring closed Skills', async t => {
   const f = await fixture(t);
   const deferred = deferResponse();

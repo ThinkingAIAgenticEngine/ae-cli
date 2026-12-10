@@ -61,7 +61,7 @@ ae-cli agent +mcp-stats --dry-run --days 7
 
 ## Next Steps on Failure
 - `--days must be an integer between 1 and 365`: pass an integer in range.
-- `500` 获取 MCP 调用统计失败: an internal aggregation error — retry, then contact the platform maintainer if it persists.
+- HTTP 500 while retrieving MCP call statistics: an internal aggregation error — retry, then contact the platform maintainer if it persists.
 
 ## Recommended Chaining
 - `+mcp-stats` (which servers are active) → `+list-mcps` (resolve server IDs to names)

@@ -220,6 +220,7 @@ function command(
         body?.(ctx),
         {
           apiBaseUrl: resolveApprovalApiBaseUrl(ctx.host()),
+          includeClientContextInBody: false,
           retryOnInvalidTokenForbidden: false,
           retryOnUnauthorized: true,
         },
@@ -246,7 +247,7 @@ export const notificationRecipients = command(
 );
 export const notificationSend = command(
   'send',
-  'Send an in-app user notification to explicit recipients',
+  'Send a standalone message to explicit recipients. To remind someone to view a workspace Thing, use ae-cli things remind.',
   [
     flag(
       'to-user-ids',

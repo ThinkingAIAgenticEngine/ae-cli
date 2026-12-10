@@ -8,6 +8,7 @@ import { rememberBusinessConfig } from './business-config.js';
 import type { BusinessStates } from './businesses.js';
 import { getLocalCliPackageInfo } from './package-info.js';
 import { canManageGlobalSkills } from './local-skill-context.js';
+import { isManagedSkillSyncDisabled } from './managed-skill-preference.js';
 import { normalizeUrl } from './url-utils.js';
 import { isBusinessSkillContextCurrent, reserveBusinessSkillContext, syncBusinessSkills } from './business-skill-sync.js';
 
@@ -31,7 +32,7 @@ export function cliTokenFingerprint(token: string): string {
 
 /** Invalidate workers before persisting a local host or credential transition. */
 export function invalidateBusinessSkillSynchronization(): void {
-  if (canManageGlobalSkills()) reserveBusinessSkillContext({});
+  if (canManageGlobalSkills() && !isManagedSkillSyncDisabled()) reserveBusinessSkillContext({});
 }
 
 /** Refresh discovery after an explicit local login or environment selection. */
@@ -68,7 +69,7 @@ export async function refreshEnvironmentConfig(
         && cliTokenFingerprint(peekCliToken(normalized) ?? '') === fingerprint;
     } catch { return false; }
   };
-  const synchronize = options.synchronizeSkills !== false && localActiveEnvironment();
+  const synchronize = options.synchronizeSkills !== false && !isManagedSkillSyncDisabled() && localActiveEnvironment();
   // Reserve before the network request: a newer environment must supersede slow responses.
   const generation = synchronize
     ? reserveBusinessSkillContext({ host: normalized, tokenFingerprint: fingerprint })
@@ -94,6 +95,10 @@ export async function refreshEnvironmentConfig(
     result.skills = { status: 'skipped', reason: 'This server does not provide business states; existing Skills were preserved.' };
     return finish(result);
   }
+  if (isManagedSkillSyncDisabled()) {
+    result.skills = { status: 'skipped', reason: 'Automatic Skill synchronization is disabled for this user.' };
+    return finish(result);
+  }
   if (!synchronize || !localActiveEnvironment()) return finish(result);
   try {
     const syncOptions = {
@@ -104,7 +109,7 @@ export async function refreshEnvironmentConfig(
       packageVersion: getLocalCliPackageInfo().version,
       onlyIfChanged: options.onlyIfChanged,
       generation,
-      isCurrentContext: localActiveEnvironment,
+      isCurrentContext: () => !isManagedSkillSyncDisabled() && localActiveEnvironment(),
     };
     // Adopt legacy copies once, and only when they exactly match this package.
     if (!fs.existsSync(path.join(getConfigDir(), 'business-skills.json'))) {

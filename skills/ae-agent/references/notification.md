@@ -1,6 +1,8 @@
 # In-app notifications
 
-Use `ae-cli agent notification <action>`. These notifications are separate from conversation messages, approval state, and external delivery.
+Use `ae-cli agent notification <action>`. Choose `send` for an explicit standalone message (for example, “Tell root: the report is ready”). Direct notifications are readable through this inbox; they do not create a Thing operation log or appear as a Thing reminder in the workspace message center. For “Send root a Thing reminder”, follow ae-things: resolve the named Thing or the run's primary Thing, or ask which Thing before sending anything. A direct notification is never a fallback for an ineligible recipient or a failed Thing reminder.
+
+These notifications are separate from conversation messages, approval state, and external delivery.
 
 | Action | Inputs | Result |
 | --- | --- | --- |

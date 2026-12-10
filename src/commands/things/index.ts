@@ -8,6 +8,8 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { Command, Flag, RuntimeContext } from "../../framework/types.js";
 import { requestThings, thingsUrl } from "./client.js";
+import { CapabilityGatewayError } from "../../core/capability-api.js";
+import { CliValidationError } from "../../core/errors.js";
 
 const targetFlags: Flag[] = [
   {
@@ -91,8 +93,10 @@ const thingFlags: Flag[] = [
   },
 ];
 
+const thingsIdPattern = /^[A-Za-z0-9_-]{1,191}$/;
+
 export function validThingsId(value: string) {
-  if (!/^[A-Za-z0-9_-]{1,191}$/.test(value))
+  if (!thingsIdPattern.test(value))
     throw new Error("Invalid resource identifier");
   return value;
 }
@@ -444,7 +448,7 @@ const actions: Action[] = [
         sensitive: true,
         desc: "Search title and description",
       },
-      { name: "status", type: "string", desc: "Filter thing status" },
+      { name: "status", type: "string", desc: "Filter by open, paused, done, or archived. The default list excludes archived Things." },
       { name: "assignee-id", type: "string", desc: "Filter assignee" },
     ],
     params: (ctx) => ({
@@ -694,7 +698,98 @@ function explicitIds(ctx: RuntimeContext) {
     throw new Error("Use explicit IDs or assignee scope");
   return ids;
 }
+
+// The Things API serializes sentAt as UTC. Round-trip the value so calendar
+// overflows normalized by Date.parse (for example February 31) are rejected.
+function isReminderSentAt(value: unknown): boolean {
+  if (typeof value !== "string") return false;
+  const utc = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,3}))?Z$/.exec(value);
+  if (!utc) return false;
+  const timestamp = Date.parse(value);
+  return Number.isFinite(timestamp) &&
+    new Date(timestamp).toISOString() === `${utc[1]}.${(utc[2] ?? "").padEnd(3, "0")}Z`;
+}
+
+async function remind(ctx: RuntimeContext, dryRun: boolean) {
+  const userIds = [...new Set(ctx.list("userId").map((id) => id.trim()))];
+  if (!userIds.length || userIds.some((id) => !thingsIdPattern.test(id)))
+    throw new CliValidationError("Provide a valid recipient identifier for each --user-id.");
+  const id = thingId(ctx);
+  const path = `${await root(ctx)}/things/${id}/remind`;
+  if (dryRun) {
+    const preview = await requestThings<Record<string, unknown> | null>(
+      ctx, "POST", path, { dryRun: true, userIds },
+    );
+    const returnedIds = Array.isArray(preview?.userIds) ? preview.userIds : [];
+    const returnedSet = new Set(returnedIds);
+    if (
+      preview?.dryRun !== true ||
+      preview.recipientCount !== userIds.length ||
+      returnedIds.length !== userIds.length ||
+      !userIds.every((id) => returnedSet.has(id))
+    ) {
+      throw new CapabilityGatewayError("Could not confirm the reminder preview for the selected recipients.");
+    }
+    return preview;
+  }
+
+  const commandId = ctx.str("commandId") || randomUUID();
+  try {
+    const receipt = await requestThings<Record<string, unknown> | null>(
+      ctx, "POST", path, { commandId, userIds },
+    );
+    if (
+      receipt?.commandId !== commandId ||
+      receipt.recipientCount !== userIds.length ||
+      receipt.changed !== true ||
+      typeof receipt.operationLogId !== "string" ||
+      !thingsIdPattern.test(receipt.operationLogId) ||
+      !isReminderSentAt(receipt.sentAt)
+    ) {
+      throw new CapabilityGatewayError("Invalid reminder receipt.");
+    }
+    return receipt;
+  } catch (error) {
+    const gateway = error instanceof CapabilityGatewayError ? error : undefined;
+    const retryable = gateway
+      ? (!gateway.httpStatus && !gateway.code) || gateway.httpStatus === 408 ||
+        gateway.httpStatus === 429 || (gateway.httpStatus ?? 0) >= 500
+      : error instanceof TypeError || error instanceof DOMException;
+    if (!retryable) throw error;
+    throw new CapabilityGatewayError(
+      "Could not confirm the reminder batch result.",
+      gateway?.code,
+      gateway?.httpStatus,
+      `Retry the same recipients with --command-id ${commandId}.`,
+      { commandId },
+    );
+  }
+}
+
 thingsCommands.push(
+  {
+    service: "things",
+    command: "remind",
+    description: "Send a workspace message center reminder to view a specific Thing",
+    helpText:
+      "You can remind other active collaborators. If you are a collaborator, you can also remind the current assignee if they are an active space member. You cannot remind yourself. Use --dry-run to check the selection. Retry an uncertain result with the same --command-id and recipients.",
+    risk: "write",
+    flags: [
+      ...targetFlags,
+      idFlag,
+      {
+        name: "user-id",
+        type: "string",
+        variadic: true,
+        required: true,
+        sensitive: true,
+        desc: "Recipient user ID; repeat once per selected person",
+      },
+      commandFlag,
+    ],
+    dryRun: (ctx) => remind(ctx, true),
+    execute: (ctx) => remind(ctx, false),
+  },
   ...["+detail", "+digest"].map((command): Command => ({
     service: "things",
     command,

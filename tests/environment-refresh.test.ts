@@ -130,16 +130,16 @@ function childEnvironment(home: string): NodeJS.ProcessEnv {
 async function withLoginServer(
   body: (host: string, requests: string[]) => Promise<void>,
   configAvailable = false,
-  businesses: () => Record<string, boolean> = () => ({ dataops: false, engage: false, agent: false, community: false, experiment: false }),
+  businesses: () => Record<string, boolean> = () => ({ dataops: false, engage: false, agent: false, community: false }),
 ): Promise<void> {
   const requests: string[] = [];
   const server = http.createServer((request, response) => {
     const pathname = new URL(request.url!, 'http://localhost').pathname;
     requests.push(pathname);
     response.setHeader('content-type', 'application/json');
-    if (pathname === '/v1/ta/cli/auth/device/authorize') {
-      response.end(JSON.stringify({ device_code: 'uba_fixture_device', user_code: 'FIXTURE', interval: 1, expires_in: 300 }));
-    } else if (pathname === '/v1/ta/cli/auth/device/token') {
+    if (pathname === '/agent/api/auth/device/authorize') {
+      response.end(JSON.stringify({ device_code: 'fixture-device', user_code: 'FIXTURE', interval: 0, expires_in: 300 }));
+    } else if (pathname === '/agent/api/auth/device/token') {
       response.end(JSON.stringify({ access_token: 'fixture-one-time-access', token_type: 'bearer', expires_in: 72000 }));
     } else if (pathname === '/v1/ta/cli/token/generate') {
       response.end(JSON.stringify({ return_code: 0, data: { userSecret: 'cli_login_refresh_fixture' } }));
@@ -169,8 +169,8 @@ test('requesting only a device code neither fetches config nor synchronizes Skil
       const result = await execute(process.execPath, ['--import', 'tsx', 'src/index.ts', 'auth', 'login', '--host', host, '--no-browser', '--no-wait'], {
         cwd: repository, env: childEnvironment(home), timeout: 20_000,
       });
-      assert.equal(JSON.parse(result.stdout).data.device_code, 'uba_fixture_device');
-      assert.deepEqual(requests, ['/v1/ta/cli/auth/device/authorize']);
+      assert.equal(JSON.parse(result.stdout).data.device_code, 'fixture-device');
+      assert.deepEqual(requests, ['/agent/api/auth/device/authorize']);
       assert.equal(fs.existsSync(path.join(home, '.ae-cli', 'business-skill-context.json')), false);
       assert.equal(fs.existsSync(path.join(home, '.agents', 'skills')), false);
     });
@@ -199,6 +199,38 @@ test('successful device login stays successful and retains credentials when conf
       assert.doesNotMatch(result.stdout + result.stderr + status.stdout + status.stderr, /fixture-one-time-access|cli_login_refresh_fixture/);
     });
   } finally { fs.rmSync(home, { recursive: true, force: true }); }
+});
+
+test('device login refreshes business configuration while respecting the local Skill preference', async t => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'ae-login-skill-preference-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const config = path.join(home, '.ae-cli');
+  const skill = path.join(home, '.agents', 'skills', 'ae-analysis', 'SKILL.md');
+  fs.mkdirSync(config);
+  fs.mkdirSync(path.dirname(skill), { recursive: true });
+  fs.writeFileSync(path.join(config, 'managed-skills-disabled'), '');
+  fs.writeFileSync(skill, 'Customer-maintained analysis Skill\n');
+  const env = { ...childEnvironment(home), USERPROFILE: home, XDG_CONFIG_HOME: path.join(home, '.config'),
+    CODEX_HOME: path.join(home, '.codex'), CLAUDE_CONFIG_DIR: path.join(home, '.claude'),
+    VIBE_HOME: path.join(home, '.vibe'), HERMES_HOME: path.join(home, '.hermes'),
+    AUTOHAND_HOME: path.join(home, '.autohand'), APPDATA: path.join(home, 'appdata'),
+    FLATPAK_XDG_CONFIG_HOME: path.join(home, 'flatpak') };
+
+  await withLoginServer(async (host, requests) => {
+    const { stdout } = await execute(process.execPath, ['--import', 'tsx', 'src/index.ts', 'auth', 'login', '--host', host, '--no-browser'], {
+      cwd: repository, env, timeout: 20_000,
+    });
+    const { authenticated, environment } = JSON.parse(stdout).data;
+    assert.equal(authenticated, true);
+    assert.equal(environment.source, 'remote');
+    assert.deepEqual(environment.businesses, { dataops: true, agent: false });
+    assert.equal(environment.skills.status, 'skipped');
+    assert.ok(requests.includes('/v1/ta/cli/config'));
+    assert.equal(fs.existsSync(path.join(config, 'business-skill-context.json')), false);
+    assert.equal(fs.existsSync(path.join(config, 'business-skills.json')), false);
+    assert.deepEqual(fs.readdirSync(path.dirname(path.dirname(skill))), ['ae-analysis']);
+    assert.equal(fs.readFileSync(skill, 'utf8'), 'Customer-maintained analysis Skill\n');
+  }, true, () => ({ dataops: true, agent: false }));
 });
 
 test('config refresh with an explicit host does not synchronize even when that host is active', async () => {
@@ -285,7 +317,7 @@ test('terminal summaries hide Skill paths while explicit JSON and captured outpu
   const agentSkills = fs.readdirSync(path.join(repository, 'skills'))
     .filter(name => businessForSkill(name) === 'agent').sort();
   assert.ok(agentSkills.includes('ae-agent') && agentSkills.includes('ae-page-context') && agentSkills.includes('ae-kb'));
-  const optionalSkills = ['ae-dataops', 'ae-engage', 'ae-community', 'ae-experiment', 'ae-experiment-design', 'ae-experiment-insight', ...agentSkills];
+  const optionalSkills = ['ae-dataops', 'ae-engage', 'ae-community', ...agentSkills];
   const agentDomains = ['agent', 'kb', 'team', 'memory', 'automation', 'things', 'workspace', 'evaluation', 'sync', 'model'];
   const files = (directory: string): [string, string][] => {
     const entries: [string, string][] = [];
@@ -302,7 +334,7 @@ test('terminal summaries hide Skill paths while explicit JSON and captured outpu
     visit('');
     return entries.sort(([a], [b]) => a.localeCompare(b));
   };
-  let states: Record<string, boolean> = { dataops: false, engage: false, agent: false, community: false, experiment: false };
+  let states: Record<string, boolean> = { dataops: false, engage: false, agent: false, community: false };
   try {
     // Seed optional groups in canonical and legacy locations without a ledger.
     for (const root of roots) {
@@ -337,7 +369,7 @@ Object.defineProperty(process.stderr, 'isTTY', { value: true });`;
         assert.equal(fs.existsSync(path.join(root, 'ae-analysis', 'SKILL.md')), installRoots.includes(root));
       }
       const closedHelp = await cli(['--help']);
-      assert.doesNotMatch(closedHelp.stdout, /^  (?:dataops_flow|agent|kb|engage-flow|community|experiment)\s/m);
+      assert.doesNotMatch(closedHelp.stdout, /^  (?:dataops_flow|agent|kb|engage-flow|community)\s/m);
       for (const name of agentDomains) assert.doesNotMatch(closedHelp.stdout, new RegExp(`^  ${name}(?:\\s|\\[)`, 'm'));
       states = { ...states, dataops: true };
       const refreshed = await cli(['config', 'refresh'], true);

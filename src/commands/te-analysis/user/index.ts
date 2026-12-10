@@ -2,6 +2,7 @@ import type { Command, Flag, RiskLevel, RuntimeContext } from '../../../framewor
 import { existsSync, statSync } from 'node:fs';
 import { buildCapabilityGatewayUrl, uploadInputFile } from '../../../core/capability-api.js';
 import { resolveGatewayDomain } from '../../../core/capability-routing.js';
+import { tagMemberExportSelection } from './tag-member-export.js';
 import {
   analysisDataExportRoutingHelp,
   analysisDataRunRoutingHelp,
@@ -432,7 +433,9 @@ function memberInput(ctx: RuntimeContext, kind: 'cluster' | 'tag', inline: boole
   return compactInput({
     project_id: ctx.num('project-id'),
     cluster_name: kind === 'cluster' ? ctx.str('cluster-name') : undefined,
-    tag_name: kind === 'tag' ? ctx.str('tag-name') : undefined,
+    ...(kind === 'tag' && !inline
+      ? tagMemberExportSelection(ctx)
+      : { tag_name: kind === 'tag' ? ctx.str('tag-name') : undefined }),
     snapshot_date: kind === 'tag' ? optionalString(ctx, 'snapshot-date') : undefined,
     property_names: optionalJsonArray(ctx, 'property-names'),
     fields: inline ? optionalJsonArray(ctx, 'fields') : undefined,
@@ -763,11 +766,18 @@ const commands: Command[] = [
     snapshotDateFlag,
     ...memberRunFlags(tagMemberFieldsFlag),
   ], 'read', (ctx) => memberInput(ctx, 'tag', true)),
-  capability('user-tag-member', 'export', 'analysis.user_tag_member.export', `Stream the native full user-tag download as a jsonl.gz or csv.gz artifact. ${analysisDataExportRoutingHelp}`, [
-    tagNameFlag,
+  capability('user-tag-member', 'export', 'analysis.user_tag_member.export', `Export one tag as jsonl.gz or csv.gz, or multiple tags as a ZIP containing one plain JSONL or CSV file per tag. ${analysisDataExportRoutingHelp}`, [
+    { ...tagNameFlag, required: false, desc: 'Exact tag_name for a single-tag export. Pass exactly one of --tag-name or --tag-names.' },
+    { name: 'tag-names', type: 'json', required: false, desc: 'Non-empty JSON array of exact tag_name strings, inline or @<path> to a UTF-8 JSON file (at most 1 MiB). Duplicate names are removed in order. Mutually exclusive with --tag-name. Returns a ZIP artifact.' },
+    { name: 'tag-filters', type: 'json', required: false, sensitive: true, desc: 'Optional batch-only JSON object keyed by selected tag_name values; each value is a non-empty semantic filter leaf or relation/items group. Accepts inline JSON or @<path> to a UTF-8 JSON file (at most 1 MiB). Requires --tag-names and backend support; rejected with --tag-name.' },
     snapshotDateFlag,
-    ...memberExportFlags,
-  ], 'read', (ctx) => memberInput(ctx, 'tag', false), { asyncArtifact: true }),
+    ...memberExportFlags.map((flag) => flag.name === 'artifact-format'
+      ? { ...flag, desc: 'Member file format: jsonl or csv. Default: jsonl. Single-tag exports use gzip; multi-tag exports use a ZIP containing plain member files.' }
+      : flag),
+  ], 'read', (ctx) => memberInput(ctx, 'tag', false), {
+    asyncArtifact: true,
+    validate: (ctx) => { tagMemberExportSelection(ctx); },
+  }),
   capability('user-tag', 'create', 'analysis.user_tag.create', 'Create a user tag directly from an AI-facing definition request.', [
     projectIdFlag,
     newTagNameFlag,

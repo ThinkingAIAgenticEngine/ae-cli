@@ -216,14 +216,66 @@ test('workflow treats catalog pages as navigation, not answer sources', () => {
     '1. **Index the candidate.**',
     '3. **Choose the section locator.**',
   );
-  // 两级导航：根 index 只路由到模块级，模块粒度不够时读 catalog 取明细页路径
+  // Two-tier navigation: root index routes at module level only; read catalog for detail paths when needed.
   assert.match(steps, /routes at module level only/);
   assert.match(steps, /module's catalog page\s+\(`wiki\/modules\/<module>\/catalog\.md`\)/);
   assert.match(steps, /catalog itself is\s+navigation, not an answer source/);
-  // pageKind 消费：grep 撞到 catalog 时提取子页路径，catalog 非读取终点
+  // pageKind consumption: catalog hits yield detail-page paths rather than answer text
   assert.match(steps, /pageKind: "catalog"` marks a module directory page/);
   assert.match(steps, /add the\s+detail-page paths you see there to your read list/);
   assert.match(steps, /instead of reading the\s+catalog as an answer source/);
+});
+
+test('workflow enforces 200-line prefix coverage, 100-heading outline fallback, truncation termination, conflict reporting, and English purity', () => {
+  const cjkOrFullwidth = /[\u3400-\u9fff\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af\u3000-\u303f\uff00-\uffef]/u;
+  assert.doesNotMatch(workflow, cjkOrFullwidth, 'query-workflow.md must stay pure English');
+  assert.doesNotMatch(workflow, /leading-snapshot|leading snapshot|problem-domain entry/i);
+
+  const locator = sectionBetween(
+    workflow,
+    '3. **Choose the section locator.**',
+    '4. **Read the selected window.**',
+  ).replace(/\s+/g, ' ');
+  const readWindow = sectionBetween(
+    workflow,
+    '4. **Read the selected window.**',
+    '5. **Assess coverage, then answer or iterate.**',
+  ).replace(/\s+/g, ' ');
+  const assess = sectionBetween(
+    workflow,
+    '5. **Assess coverage, then answer or iterate.**',
+    '## Anti-pattern: same-page offset crawling',
+  ).replace(/\s+/g, ' ');
+
+  // Bounded 200-line prefix metadata checks + workspace analysis handoff
+  assert.match(locator, /multi-source YAML frontmatter/i);
+  assert.match(locator, /partialLine/);
+  assert.match(locator, /legacy Host responses omitting `partialLine`.*`content` ends in `"…"`/i);
+  assert.match(locator, /a bounded prefix is not proof of full coverage/i);
+  assert.match(assess, /analysis-workflow\.md/);
+
+  // --outline 100-heading cap and single-page +grep fallback
+  assert.match(locator, /heading navigation only, never answer evidence/i);
+  assert.match(locator, /100 headings/i);
+  assert.match(locator, /single-page `\+grep`/i);
+
+  // Distinguish multi-line window truncation (narrow at most once) vs oversized single physical line (> 60,000 chars, zero repeat)
+  assert.match(readWindow, /60,000/);
+  assert.match(readWindow, /`endLine > startLine`/);
+  assert.match(readWindow, /legacy Host responses omitting `partialLine`.*`content` ending in `"…"`/i);
+  assert.match(readWindow, /at most once/i);
+  assert.match(readWindow, /`startLine === endLine`/);
+  assert.match(readWindow, /`partialLine: true`/);
+  assert.match(readWindow, /legacy Host `startLine === endLine`.*`content` ending in `"…"`/i);
+  assert.match(readWindow, /never repeat `\+read` on the same `\(path, offset\)`/i);
+  assert.match(readWindow, /evidence gap/i);
+
+  // Four-way conflicts/discrepancies and legacy / read-only imported snapshot degradation
+  assert.match(assess, /true conflict/i);
+  assert.match(assess, /undetermined comparability/i);
+  assert.match(assess, /documented supersession.*current effective value/i);
+  assert.match(assess, /legacy knowledge bases and read-only imported snapshots/i);
+  assert.match(assess, /zero `\+grep` hits for a conflict prefix/i);
 });
 
 test('source deletion discovers an exact source ID first and keeps legacy compatibility explicit', () => {

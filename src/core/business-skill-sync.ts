@@ -5,7 +5,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { getConfigDir } from './config.js';
 import { businessForSkill, getSkillBusinessState, normalizeBusinesses, OPTIONAL_BUSINESSES, type BusinessStates } from './businesses.js';
 import skillBusinesses from './skill-businesses.json' with { type: 'json' };
-import { readInstallableSkills } from './skills-install.js';
+import { readBundledSkills } from './skills-install.js';
 import { createPinnedSkillsTool, skillCopyHash, skillPathIdentity, skillPathProblem, type SkillsTool, type SkillsToolOperation, type SkillsToolTarget } from './skills-tool.js';
 
 export interface BusinessSkillContext {
@@ -146,7 +146,8 @@ export function isBusinessSkillContextCurrent(
   return currentContext(options, path.join(options.stateDirectory ?? getConfigDir(), CONTEXT_FILE), options.generation);
 }
 
-function takeLock(file: string): (() => void) | null {
+export function acquireBusinessSkillLock(directory: string): (() => void) | null {
+  const file = path.join(directory, LOCK_FILE);
   const owner = randomUUID();
   const ownerName = `owner-${process.pid}-${owner}.json`;
   const candidate = fs.mkdtempSync(`${file}.candidate-`);
@@ -273,7 +274,7 @@ export function syncBusinessSkills(options: BusinessSkillSyncOptions): BusinessS
     fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
     const generation = options.generation ?? reserveBusinessSkillContext(options);
     if (!currentContext(options, contextFile, generation)) { report.status = 'stale'; return report; }
-    unlock = takeLock(path.join(directory, LOCK_FILE));
+    unlock = acquireBusinessSkillLock(directory);
     if (!unlock) { report.status = 'busy'; return report; }
     if (!currentContext(options, contextFile, generation)) { report.status = 'stale'; return report; }
     const ledgerFile = path.join(directory, LEDGER_FILE);
@@ -315,7 +316,7 @@ export function syncBusinessSkills(options: BusinessSkillSyncOptions): BusinessS
         writeJson(ledgerFile, ledger);
       }
     }
-    const bundled = readInstallableSkills(options.skillsDirectory, select);
+    const bundled = readBundledSkills(options.skillsDirectory, select);
     const skills = new Set(bundled.map(skill => skill.name));
     if (options.mode !== 'adopt') {
       for (const name of [...history.names, ...Object.values(ledger.copies).map(copy => copy.skill)]) {

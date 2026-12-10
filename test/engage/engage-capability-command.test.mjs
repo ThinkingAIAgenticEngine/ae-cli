@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import { commonMetricCreate } from '../../src/commands/te-engage/engage-setting/common-metric/create.ts';
 import { commonMetricUpdate } from '../../src/commands/te-engage/engage-setting/common-metric/update.ts';
 import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { channelTouchLimitsList } from '../../src/commands/te-engage/engage-setting/channel-touch-limits/list.ts';
 import { channelList } from '../../src/commands/te-engage/engage-setting/channel/list.ts';
 import { clientChannelTestStart } from '../../src/commands/te-engage/engage-setting/client-channel-test/start.ts';
@@ -30,10 +33,16 @@ import {
   clearCapabilityGatewayRoutesForTest,
   registerCapabilityGatewayRoute,
 } from '../../src/core/capability-routing.ts';
-import { clearCliToken, setCliTokenManual } from '../../src/core/cli-token.ts';
 
 const ROOT = process.cwd();
 const HOST = 'http://localhost';
+const tokenDir = mkdtempSync(join(tmpdir(), 'ae-cli-engage-capability-'));
+process.once('exit', () => rmSync(tokenDir, { recursive: true, force: true }));
+writeFileSync(join(tokenDir, 'cli-token.json'), JSON.stringify({ url: HOST, token: 'cli_test_token' }));
+process.env.TE_AGENT_CLI_CONFIG_DIR = tokenDir;
+delete process.env.AE_CLI_TOKEN;
+delete process.env.AE_CLI_TOKEN_HOST;
+delete process.env.AE_CLI_TOKEN_FILE;
 
 clearCapabilityGatewayRoutesForTest();
 registerCapabilityGatewayRoute('engage-flow', { gatewayDomain: 'engage' });
@@ -89,7 +98,6 @@ function makeCtx(opts) {
 }
 
 async function captureCapabilityDryRun(cmd, opts) {
-  setCliTokenManual('cli-test-token', HOST);
   let capturedUrl = '';
   let capturedBody;
   const prevFetch = globalThis.fetch;
@@ -104,10 +112,11 @@ async function captureCapabilityDryRun(cmd, opts) {
   try {
     const result = await cmd.dryRun(makeCtx(opts));
     assert.equal(JSON.stringify(result), JSON.stringify({ dry_run: true }));
+    // Agent runtime metadata is covered separately; this contract checks capability inputs.
+    delete capturedBody?.client_context;
     return { url: capturedUrl, body: capturedBody };
   } finally {
     globalThis.fetch = prevFetch;
-    clearCliToken(HOST);
   }
 }
 
@@ -147,7 +156,6 @@ for (const [command, action, opts, input] of [
   assert.deepEqual(dryRun.body, { input });
 }
 
-setCliTokenManual('cli-test-token', HOST);
 const previousFetch = globalThis.fetch;
 let clientTestPollCount = 0;
 globalThis.fetch = async (url) => {
@@ -177,7 +185,6 @@ try {
   assert.equal(clientTestPollCount, 2);
 } finally {
   globalThis.fetch = previousFetch;
-  clearCliToken(HOST);
 }
 
 const approverAddDryRun = await captureCapabilityDryRun(approvalApproverAdd, {

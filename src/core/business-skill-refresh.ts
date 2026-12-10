@@ -5,6 +5,7 @@ import { getActiveHost, getConfigDir } from './config.js';
 import { peekCliToken } from './cli-token.js';
 import { normalizeBusinesses } from './businesses.js';
 import { canManageGlobalSkills } from './local-skill-context.js';
+import { isManagedSkillSyncDisabled } from './managed-skill-preference.js';
 import { getLocalCliPackageInfo } from './package-info.js';
 import { normalizeUrl } from './url-utils.js';
 import { isBusinessSkillContextCurrent, reserveBusinessSkillContext, syncBusinessSkills } from './business-skill-sync.js';
@@ -19,7 +20,7 @@ export interface BusinessSkillRefresh {
 /** Reserve before fetching so a slower response cannot undo a newer business snapshot. */
 export function beginBusinessSkillRefresh(host: string, token: string, enabled = true): BusinessSkillRefresh | undefined {
   try {
-    if (!enabled) return undefined;
+    if (!enabled || isManagedSkillSyncDisabled()) return undefined;
     const normalized = normalizeUrl(host);
     const isCurrentContext = (): boolean => {
       try {
@@ -38,12 +39,13 @@ export function isBusinessSkillRefreshCurrent(refresh: BusinessSkillRefresh | un
 
 /** Optional local maintenance cannot change the business request's output or success. */
 export function syncRefreshedBusinessSkills(refresh: BusinessSkillRefresh | undefined, businesses: unknown): void {
-  if (!refresh || !isBusinessSkillRefreshCurrent(refresh)) return;
+  if (!refresh || isManagedSkillSyncDisabled() || !isBusinessSkillRefreshCurrent(refresh)) return;
   const states = normalizeBusinesses(businesses);
   if (!Object.keys(states).length) return;
   try {
     const pkg = getLocalCliPackageInfo();
-    const options = { ...refresh, skillsDirectory: path.join(pkg.root, 'skills'), businesses: states, packageVersion: pkg.version };
+    const options = { ...refresh, skillsDirectory: path.join(pkg.root, 'skills'), businesses: states, packageVersion: pkg.version,
+      isCurrentContext: () => !isManagedSkillSyncDisabled() && refresh.isCurrentContext() };
     if (!fs.existsSync(path.join(getConfigDir(), 'business-skills.json'))) {
       const adoption = syncBusinessSkills({ ...options, mode: 'adopt' });
       if (['failed', 'busy', 'stale'].includes(adoption.status)) {

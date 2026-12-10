@@ -31,6 +31,7 @@ import { externalCliTokenRequestOptions, readExternalCliToken } from './external
 import { normalizeBusinesses, type BusinessStates } from './businesses.js';
 import { rememberBusinessConfig } from './business-config.js';
 import { canManageGlobalSkills } from './local-skill-context.js';
+import { isManagedSkillSyncDisabled } from './managed-skill-preference.js';
 import { isBusinessSkillContextCurrent, reserveBusinessSkillContext } from './business-skill-sync.js';
 import { beginBusinessSkillRefresh, isBusinessSkillRefreshCurrent, syncRefreshedBusinessSkills } from './business-skill-refresh.js';
 
@@ -77,6 +78,7 @@ export type HostCompatCheckResult =
       cluster: string;
       direction: 'upgrade' | 'downgrade' | 'switch' | 'skills';
       entrypoint?: string;
+      skillsSkipped?: true;
     };
 
 function cacheFilePath(): string {
@@ -174,7 +176,6 @@ export interface CliConfigResult {
 export async function fetchCliConfig(
   host: string,
   cliToken: string,
-  signal?: AbortSignal,
 ): Promise<CliConfigResult | null> {
   const url = new URL(CLI_CONFIG_PATH, host.endsWith('/') ? host : `${host}/`);
   const external = readExternalCliToken(host)?.token === cliToken;
@@ -184,9 +185,6 @@ export async function fetchCliConfig(
   const dispatcher = new Agent({ connect: { timeout: FETCH_TIMEOUT_MS } });
   let cleanup: Promise<void> | undefined;
   const destroy = (): Promise<void> => cleanup ??= dispatcher.destroy().catch(() => {});
-  const abort = () => { controller.abort(); void destroy(); };
-  signal?.addEventListener('abort', abort, { once: true });
-  if (signal?.aborted) abort();
   const timer = setTimeout(() => {
     controller.abort();
     void destroy();
@@ -198,7 +196,6 @@ export async function fetchCliConfig(
       signal: controller.signal,
       headers: { Accept: 'application/json', ...(external ? { 'cli-token': cliToken } : {}), ...internalCallSourceHeaders() },
       ...externalCliTokenRequestOptions(url.toString()),
-      ...(signal ? { redirect: 'error' as const } : {}),
     };
     // Use the same Undici implementation for fetch and its dispatcher.
     resp = await undiciFetch(url.toString(), options);
@@ -221,10 +218,8 @@ export async function fetchCliConfig(
         : {}),
     };
   } catch {
-    signal?.throwIfAborted();
     return null;
   } finally {
-    signal?.removeEventListener('abort', abort);
     clearTimeout(timer);
     // Start destroying our own connections before awaiting an unread response body.
     const destroyed = destroy();
@@ -329,15 +324,25 @@ async function refreshAndMaybeNotify(
   const store = readStore();
   const key = hostKey(host);
   const existing = store.hosts[key];
+  const isCurrentLocalIdentity = (): boolean => {
+    try {
+      return canManageGlobalSkills()
+        && normalizeUrl(getActiveHost()) === key
+        && peekCliToken(host) === token;
+    } catch { return false; }
+  };
 
   let expected = existing?.expectedVersion;
   let cluster = existing?.clusterVersion;
   let fetchedAt = existing?.lastFetchedAt;
 
   if (isCompatCacheStale(existing)) {
+    const checkLocalIdentity = isManagedSkillSyncDisabled() && isCurrentLocalIdentity();
     const refresh = beginBusinessSkillRefresh(host, token, synchronizeSkills && allowAutoSync);
     const remote = await fetchCliConfig(host, token);
-    if (!isBusinessSkillRefreshCurrent(refresh)) return { status: 'continue' };
+    if (!isBusinessSkillRefreshCurrent(refresh) || (checkLocalIdentity && !isCurrentLocalIdentity())) {
+      return { status: 'continue' };
+    }
     if (remote) {
       rememberKbAutoDiscoveryFeature(host, token, remote.projectSemanticKbAutoDiscovery ?? false);
       rememberBusinessConfig(host, token, remote.businesses);
@@ -363,7 +368,7 @@ async function refreshAndMaybeNotify(
   if (!expected) return { status: 'continue' };
 
   let verdict: CompatVerdict = evaluateCompat(pkg.version, expected, cluster);
-  let pendingSkills = getPendingSkillsTarget(host) === expected;
+  let pendingSkills = !isManagedSkillSyncDisabled() && getPendingSkillsTarget(host) === expected;
   if (verdict.kind === 'ok' && !pendingSkills) {
     pendingHostCompatNotice = undefined;
     pendingUpdateNotice = undefined;
@@ -389,23 +394,18 @@ async function refreshAndMaybeNotify(
     && isAutoSyncTargetEligible(expected);
 
   if (canAutoSync) {
-    const isCurrentLocalIdentity = (): boolean => {
-      try {
-        return canManageGlobalSkills()
-          && normalizeUrl(getActiveHost()) === key
-          && peekCliToken(host) === token;
-      } catch { return false; }
-    };
-    const context = isCurrentLocalIdentity()
+    const localIdentity = isCurrentLocalIdentity();
+    const context = localIdentity && !isManagedSkillSyncDisabled()
       ? { host, tokenFingerprint: createHash('sha256').update(token).digest('hex') }
       : undefined;
     // A newer refresh or identity change must supersede a slow confirmation.
     const generation = context ? reserveBusinessSkillContext(context) : undefined;
     // Never mutate a global installation from a cached target alone.
     const confirmed = await fetchCliConfig(host, token);
-    if (context && generation && !isBusinessSkillContextCurrent({
-      ...context, generation, isCurrentContext: isCurrentLocalIdentity,
-    })) return { status: 'continue' };
+    const remainsCurrent = context && generation
+      ? isBusinessSkillContextCurrent({ ...context, generation, isCurrentContext: isCurrentLocalIdentity })
+      : !localIdentity || isCurrentLocalIdentity();
+    if (!remainsCurrent) return { status: 'continue' };
     if (confirmed) {
       rememberKbAutoDiscoveryFeature(host, token, confirmed.projectSemanticKbAutoDiscovery ?? false);
       rememberBusinessConfig(host, token, confirmed.businesses);
@@ -417,7 +417,7 @@ async function refreshAndMaybeNotify(
       expected = confirmed.aeCliVersion;
       cluster = confirmed.clusterVersion ?? cluster ?? '';
       verdict = evaluateCompat(pkg.version, expected, cluster);
-      pendingSkills = getPendingSkillsTarget(host) === expected;
+      pendingSkills = !isManagedSkillSyncDisabled() && getPendingSkillsTarget(host) === expected;
       entry = {
         ...entry,
         localVersion: pkg.version,
@@ -449,9 +449,12 @@ async function refreshAndMaybeNotify(
                 : direction === 'skills'
                   ? 'repairing'
                   : 'switching';
+          const skillProgress = isManagedSkillSyncDisabled()
+            ? 'global Skills will be preserved'
+            : 'global Skills will be synchronized when this local context allows it';
           printNotice(
             `[ae-cli] Current version ${pkg.version}; this host requires ${expected}. `
-            + `Automatically ${verb} the CLI installation; global Skills will be synchronized when this local context allows it. Please wait...`,
+            + `Automatically ${verb} the CLI installation; ${skillProgress}. Please wait...`,
           );
           const result = installVersion(expected, {
             skipCliInstall: verdict.kind === 'ok' && pendingSkills,
@@ -459,8 +462,10 @@ async function refreshAndMaybeNotify(
           });
           const globalSkillsSkipped = result.ok && result.report?.skills.status === 'skipped';
           if (globalSkillsSkipped && direction === 'skills') {
-            printNotice('[ae-cli] Global Skills were not changed for this external-token or sandbox context. '
-              + 'This command will continue; refresh Skills from a local signed-in environment.');
+            if (!result.skipSkills) {
+              printNotice('[ae-cli] Global Skills were not changed for this external-token or sandbox context. '
+                + 'This command will continue; refresh Skills from a local signed-in environment.');
+            }
             pendingHostCompatNotice = undefined;
             pendingUpdateNotice = undefined;
             return { status: 'continue' };
@@ -480,6 +485,7 @@ async function refreshAndMaybeNotify(
               cluster: cluster || '',
               direction,
               entrypoint: result.report?.cli.verified ? result.report.cli.entrypoint ?? undefined : undefined,
+              ...(result.skipSkills ? { skillsSkipped: true as const } : {}),
             };
           }
 
@@ -501,6 +507,7 @@ async function refreshAndMaybeNotify(
     }
   }
 
+  if (pendingSkills && isManagedSkillSyncDisabled()) pendingSkills = false;
   const notice =
     verdict.kind === 'ok' && pendingSkills
       ? `[ae-cli] CLI ${expected} is installed, but its Skills are not synchronized.\n`

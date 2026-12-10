@@ -35,7 +35,7 @@ ae-cli agent +del-skill-script --id <skill-cuid> --path helper.sh --yes
 
 ## Next Steps on Failure
 - `404` / not found: re-run `+list-skill-scripts` to verify the file path.
-- `文件不存在`: the file path does not exist in the scripts directory.
+- Missing file: the path does not exist in the scripts directory.
 
 ## Recommended Chaining
 - `+list-skill-scripts` → confirm `path` → `+del-skill-script` → `+list-skill-scripts` (verify)

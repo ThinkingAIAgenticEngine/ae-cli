@@ -53,7 +53,7 @@ ae-cli agent +test-model --dry-run \
 
 ## Next Steps on Failure
 - `--base-url must be a valid URL`: check the URL formatting.
-- `仅支持 LLM 类型模型测试` (400): the provider maps to a non-LLM type (e.g. embedding) and cannot be tested via this endpoint.
+- Unsupported model type (400): the provider maps to a non-LLM type (e.g. embedding) and cannot be tested via this endpoint.
 - `{ "ok": false, "message": "..." }`: the endpoint was unreachable or rejected the credentials. Fix the URL/key/provider and retry.
 - Auth error: run `ae-cli auth login`.
 

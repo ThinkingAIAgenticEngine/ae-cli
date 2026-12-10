@@ -61,9 +61,9 @@ ae-cli agent +create-agent --dry-run --name "daily-report" --description "x"
 - On name conflict, the server returns `409 NAME_EXISTS`; pass `--auto-rename` to auto-resolve.
 
 ## Next Steps on Failure
-- `Agent 名称已存在` (409): re-run with `--auto-rename`, or pick a different `--name`.
-- `模型不存在或已删除`: verify the model ID with `+list-models`.
-- `MCP 数量超过上限` / `Skill 数量超过上限`: reduce the IDs in `--mcp-ids` / `--skill-ids`.
+- Duplicate Agent name (409): re-run with `--auto-rename`, or pick a different `--name`.
+- Missing or deleted model: verify the model ID with `+list-models`.
+- Too many MCPs or Skills: reduce the IDs in `--mcp-ids` / `--skill-ids`.
 - `stdin is empty; cannot read instructions`: ensure stdin has content when using `@-`.
 
 ## Recommended Chaining

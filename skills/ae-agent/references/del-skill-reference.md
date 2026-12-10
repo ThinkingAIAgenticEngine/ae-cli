@@ -35,7 +35,7 @@ ae-cli agent +del-skill-reference --id <skill-cuid> --path guide.md --yes
 
 ## Next Steps on Failure
 - `404` / not found: re-run `+list-skill-references` to verify the file path.
-- `文件不存在`: the file path does not exist in the references directory.
+- Missing file: the path does not exist in the references directory.
 
 ## Recommended Chaining
 - `+list-skill-references` → confirm `path` → `+del-skill-reference` → `+list-skill-references` (verify)
