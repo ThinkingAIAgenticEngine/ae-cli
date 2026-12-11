@@ -5,6 +5,7 @@ import { replayReportDates } from './experiment-report-wait.js';
 import { resolveEventSource, sqlString } from './growth.js';
 import { CHECKOUT_RECOVERY, CHINA_TRIAL_SAAS_PRODUCT_HOST, isUsOnboarding, OVERSEAS_TEST_PRODUCT_HOSTNAME,
   US_SAAS_PRODUCT_HOST, UUID_PATTERN, type DemoCurrency } from './contracts.js';
+import { MissingReplayFieldsError, validReplayAssignments, verifyReplay, type ReplayReceipt } from './experiment-results.js';
 import { onboardingExperimentUrl } from './interaction.js';
 
 const PROGRESS = 'analysis.plg_onboarding.progress';
@@ -90,24 +91,18 @@ function containsExactEvents(expected: Set<string>, found: Set<string>): boolean
 }
 
 async function replayRows(deps: Pick<OnboardingDependencies, 'capability'>, host: string, runId: string,
-  projectId: number, experimentId: string, receipt: ProgressReceipt, includeOrders = false): Promise<unknown[][] | undefined> {
+  projectId: number, experimentId: string, receipt: ProgressReceipt): Promise<unknown[][] | undefined> {
 
   const call = (id: string, input: Record<string, unknown>) =>
     deps.capability(host, id, input, AbortSignal.timeout(10000));
   const source = await resolveEventSource(call, projectId);
-  if (includeOrders && !['demo_run_id', 'currency', 'order_id', 'amount'].every(column => source.eventColumns.has(column))) {
-    return undefined;
-  }
   const experimentColumn = exposureColumn(source.eventColumns, 'experiment_id');
   const groupColumn = exposureColumn(source.eventColumns, 'experiment_group_id');
   const dates = replayReportDates(receipt);
   const shiftDate = (date: string, days: number) =>
     new Date(Date.parse(date) + days * 86_400_000).toISOString().slice(0, 10);
-  const orderFields = includeOrders ? `,
-    CASE WHEN e."$part_event" = 'payment_success' THEN CAST(e.order_id AS varchar) END,
-    CASE WHEN e."$part_event" = 'payment_success' THEN CAST(e.amount AS varchar) END` : '';
   const sql = `SELECT DISTINCT e."$part_event", CAST(${source.account} AS varchar),
-    CASE WHEN e."$part_event" = 'te_experiment_exposure' THEN CAST(${groupColumn} AS varchar) ELSE '' END${orderFields}
+    CASE WHEN e."$part_event" = 'te_experiment_exposure' THEN CAST(${groupColumn} AS varchar) ELSE '' END
     FROM ${source.from}
     WHERE e."$part_date" BETWEEN ${sqlString(shiftDate(dates.start_time, -1))} AND ${sqlString(shiftDate(dates.end_time, 1))}
       AND ((e."$part_event" = 'te_experiment_exposure' AND CAST(${experimentColumn} AS varchar) = ${sqlString(experimentId)})
@@ -145,7 +140,7 @@ export async function verifyAndCompleteProgress(deps: Pick<OnboardingDependencie
 type ReportDependencies = Pick<OnboardingDependencies, 'capability' | 'credentialKey' | 'webConversation' | 'webMarket'>;
 type ExperimentType = 'item-coupon' | typeof CHECKOUT_RECOVERY;
 type AssignedArm = ReplayArm & { assigned_account_ids: string[] };
-interface ReportReceipt extends ProgressReceipt {
+interface ReportReceipt extends ReplayReceipt {
   version: string;
   run_id: string;
   experiment_id: string;
@@ -175,69 +170,8 @@ function sharedReceipt(receipt: ReportReceipt): ProgressReceipt {
     arms: { control: arm(arms.control), treatment: arm(arms.treatment) } };
 }
 
-function validAssignments({ control, treatment }: ReportReceipt['arms']): boolean {
-  const uniqueIds = (ids: unknown): ids is string[] => Array.isArray(ids)
-    && ids.every(id => typeof id === 'string' && id.length > 0) && new Set(ids).size === ids.length;
-  const validArm = (arm: AssignedArm) => typeof arm.group_id === 'string' && arm.group_id.length > 0
-    && uniqueIds(arm.assigned_account_ids) && arm.assigned_account_ids.length > 0
-    && uniqueIds(arm.exposed_account_ids) && arm.exposed_account_ids.every(id => arm.assigned_account_ids.includes(id))
-    && uniqueIds(arm.coupon_claim_account_ids) && arm.coupon_claim_account_ids.every(id => arm.exposed_account_ids.includes(id))
-    && uniqueIds(arm.paid_account_ids) && arm.paid_account_ids.every(id => arm.exposed_account_ids.includes(id));
-  return validArm(control) && validArm(treatment) && control.group_id !== treatment.group_id
-    && control.assigned_account_ids.every(id => !treatment.assigned_account_ids.includes(id));
-}
-
-function aggregateReplay(rows: unknown[][], receipt: ReportReceipt, costPerOrder: number) {
-  const expected = expectedReplayEvents(receipt);
-  const found = new Set<string>();
-  const orders = new Map<string, { account: string; amount: number }>();
-  const orderByAccount = new Map<string, string>();
-  for (const row of rows) {
-    if (!Array.isArray(row)) throw new Error('The Demo event query returned a malformed row.');
-    const [event, account, group, orderId, rawAmount] = row;
-    if (typeof event !== 'string' || typeof account !== 'string' || typeof group !== 'string') {
-      throw new Error('The Demo event query returned a malformed identity.');
-    }
-    const key = eventKey(event, account, group);
-    if (!expected.has(key)) throw new Error('The persisted Demo events do not match the replay checkpoint.');
-    found.add(key);
-    if (event !== 'payment_success') continue;
-    const amount = typeof rawAmount === 'string' && rawAmount.trim() ? Number(rawAmount) : Number.NaN;
-    if (typeof orderId !== 'string' || !orderId.trim() || !Number.isFinite(amount) || amount < 0) {
-      throw new Error('The persisted Demo payment is missing a valid order ID or amount.');
-    }
-    const priorOrder = orders.get(orderId);
-    const priorId = orderByAccount.get(account);
-    if ((priorOrder && (priorOrder.account !== account || priorOrder.amount !== amount)) || (priorId && priorId !== orderId)) {
-      throw new Error('The persisted Demo orders disagree with the replay checkpoint.');
-    }
-    orders.set(orderId, { account, amount });
-    orderByAccount.set(account, orderId);
-  }
-  if (!containsExactEvents(expected, found)) return undefined;
-
-  const money = (amount: number) => Number(amount.toFixed(2));
-  const armResult = (arm: AssignedArm) => {
-    const buyers = new Set(arm.paid_account_ids);
-    const payments = [...orders.values()].filter(order => buyers.has(order.account));
-    const revenue = money(payments.reduce((total, order) => total + order.amount, 0));
-    const orderCost = money(payments.length * costPerOrder);
-    const exposed = arm.exposed_account_ids.length;
-    return {
-      assigned: arm.assigned_account_ids.length, exposed, coupon_claims: arm.coupon_claim_account_ids.length,
-      buyers: buyers.size, payment_rate: exposed ? buyers.size / exposed : null,
-      orders: payments.length, revenue, order_cost: orderCost, profit: money(revenue - orderCost),
-    };
-  };
-  const control = armResult(receipt.arms.control);
-  const treatment = armResult(receipt.arms.treatment);
-  return { currency: receipt.currency, experiment_type: receipt.experiment_type, arms: { control, treatment },
-    difference_pp: control.payment_rate === null || treatment.payment_rate === null
-      ? null : (treatment.payment_rate - control.payment_rate) * 100 };
-}
-
 export async function verifyOnboardingExperimentReport(store: OnboardingStore, deps: ReportDependencies,
-  host: string, sessionId: string, runId: string): Promise<Record<string, unknown>> {
+  host: string, sessionId: string, runId: string, settled = false): Promise<Record<string, unknown>> {
   if (!UUID_PATTERN.test(sessionId) || !/^[0-9a-f]{32}$/.test(runId)) {
     throw new Error('Pass the onboarding session ID and the run ID returned by experiment-plan.');
   }
@@ -254,7 +188,7 @@ export async function verifyOnboardingExperimentReport(store: OnboardingStore, d
     const plan = store.read<ReportPlan>(`experiment-plan-${runId}.json`);
     const receipt = store.read<ReportReceipt>(`experiment-replay-${runId}.json`);
     const launch = store.read<{ experiment_id?: string; experiment_status?: string;
-      replay?: { status?: string } }>(`experiment-launch-${runId}.json`);
+      replay?: { status?: string; accepted_at?: string } }>(`experiment-launch-${runId}.json`);
     const fallback = (reason: string) => ({ run_id: runId, report_status: 'unavailable', reason });
     if (!plan || !receipt || !launch || receipt.version !== 'ae-plg-demo-experiment-replay/v1') {
       return fallback('missing_local_replay');
@@ -277,7 +211,9 @@ export async function verifyOnboardingExperimentReport(store: OnboardingStore, d
     }
     const cost = plan.plan?.cost_per_paid_order;
     if (typeof cost !== 'number' || !Number.isFinite(cost) || cost < 0
-        || !receipt.arms?.control || !receipt.arms.treatment || !validAssignments(receipt.arms)) {
+        || !receipt.arms?.control || !receipt.arms.treatment
+        || !receipt.arms.control.assigned_account_ids?.length || !receipt.arms.treatment.assigned_account_ids?.length
+        || !validReplayAssignments(receipt)) {
       throw new Error('The saved Demo replay has no valid assignments or order cost.');
     }
 
@@ -294,14 +230,34 @@ export async function verifyOnboardingExperimentReport(store: OnboardingStore, d
     }
 
     checkAccount();
-    const rows = await replayRows(deps, host, runId, scope.project_id, receipt.experiment_id, receipt, true);
+    let verification;
+    try {
+      verification = await verifyReplay(store, async (id, input, signal) => {
+        checkAccount();
+        const response = await deps.capability(host, id, input, signal);
+        signal.throwIfAborted();
+        checkAccount();
+        return response;
+      }, { host, projectId: scope.project_id, credential: credential!, receipt, costPerOrder: cost }, 25000, undefined, settled ? { acceptedAt: launch.replay?.accepted_at } : undefined);
+    } catch (error) {
+      if (error instanceof MissingReplayFieldsError) return { ...fallback('event_order_fields_unavailable'), state: progress.state };
+      throw error;
+    }
     checkAccount();
-    if (!rows) return { ...fallback('event_order_fields_unavailable'), state: progress.state };
-    const report = aggregateReplay(rows, receipt, cost);
+    const verified = verification.results;
+    const armReport = (arm: NonNullable<typeof verified>['control']) => ({
+      assigned: arm.assigned, exposed: arm.exposed, coupon_claims: arm.coupon_claims, buyers: arm.buyers,
+      payment_rate: arm.conversion_rate, orders: arm.orders, revenue: arm.revenue, order_cost: arm.costs, profit: arm.profit,
+    });
+    const report = verified && { currency: receipt.currency, experiment_type: receipt.experiment_type,
+      arms: { control: armReport(verified.control), treatment: armReport(verified.treatment) },
+      difference_pp: verified.control.conversion_rate === null || verified.treatment.conversion_rate === null
+        ? null : (verified.treatment.conversion_rate - verified.control.conversion_rate) * 100 };
     const result = { run_id: runId, demo_project_id: scope.project_id, experiment_id: receipt.experiment_id,
-      experiment_url: onboardingExperimentUrl(scope.project_id, receipt.experiment_id, deps.webConversation ? undefined : host) };
+      experiment_url: onboardingExperimentUrl(scope.project_id, receipt.experiment_id, deps.webConversation ? undefined : host),
+      event_verification: verification };
     const timings = (start: number) => Math.round(performance.now() - start);
-    if (!report) return { ...result, state: progress.state, report_status: 'pending', poll_after_ms: 2_000,
+    if (!report) return { ...result, state: progress.state, report_status: 'pending', poll_after_ms: verification.poll_after_ms ?? 2_000,
       elapsed_ms: timings(elapsed) };
     let state = progress.state;
     if (state === 'in_progress') {

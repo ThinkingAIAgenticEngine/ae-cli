@@ -1,6 +1,7 @@
 export const DEMO_CONTEXT = 'project.plg_demo.context';
-export const DEMO_ENSURE = 'project.plg_demo.ensure';
 export const DEMO_STATUS = 'project.plg_demo.status';
+export const DEMO_ENSURE = 'project.plg_demo.ensure';
+export const DEMO_PREPARE_OVERVIEW = 'project.plg_demo.prepare_overview';
 export const RUN_BUDGET_MS = 45_000;
 export const NETWORK_BUDGET_MS = 35_000;
 export const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;

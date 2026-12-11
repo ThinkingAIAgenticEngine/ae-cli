@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { DEMO_PREPARE_OVERVIEW } from '../src/core/onboarding/contracts.js';
 import { isOnboardingInvocation } from '../src/core/onboarding/entrypoint.js';
 import { OnboardingRuntime } from '../src/core/onboarding/runtime.js';
 import { OnboardingStore } from '../src/core/onboarding/session-store.js';
@@ -12,7 +13,7 @@ const host = 'https://plg.example.test';
 const demoExpiresAt = '2026-12-08T10:00:00Z';
 
 test('onboarding overview and report flags keep commands in the dedicated runtime', () => {
-  for (const [command, flag] of [['run', '--with-overview'], ['growth', '--overview'], ['progress', '--include-report']]) {
+  for (const [command, flag] of [['run', '--with-overview'], ['growth', '--overview'], ['progress', '--include-report'], ['experiment-launch', '--include-report']]) {
     for (const args of [[flag], [`${flag}=true`], [flag, 'true'], [flag, 'false']]) {
       assert.equal(isOnboardingInvocation(['analysis', 'onboarding', command, ...args, '--format', 'json']), true);
     }
@@ -58,6 +59,7 @@ test('demo selection and switching stay separate from the confirmed SDK target',
       };
       const starIsland = body.sample_id === 'star-island';
       return { status: 'ready', project_id: starIsland ? 40 : 41, sample_id: body.sample_id,
+        ...(id === DEMO_PREPARE_OVERVIEW ? { overview: {} } : {}),
         ...(starIsland ? { demo_expires_at: demoExpiresAt } : {}),
         item_id: starIsland ? 'starlight-bundle' : 'season-pass-item' };
     },
@@ -73,7 +75,9 @@ test('demo selection and switching stay separate from the confirmed SDK target',
   assert.equal(first.demo_project_id, 40);
   assert.equal((first.demo as { demo_expires_at: string }).demo_expires_at, demoExpiresAt);
   assert.match(String(first.demo_expiry_notice), /available for 7 days from creation.*automatically expire on .*2026.*GMT/);
-  assert.deepEqual(calls.at(-1), { id: 'project.plg_demo.ensure', body: { sample_id: 'star-island' } });
+  assert.deepEqual(calls.at(-1), { id: DEMO_PREPARE_OVERVIEW, body: { sample_id: 'star-island', wait_ms: 0 } });
+  assert.equal(first.growth, undefined);
+  assert.equal(Object.hasOwn(first.demo as object, 'overview'), false);
   const overview = first.demo_overview as { primary_metric: string; featured_topic: string; featured_question: string;
     interaction: { options: { value: string; label: string }[] } };
   assert.equal(overview.primary_metric, 'purchase_rate_by_viewing_days');
@@ -119,12 +123,11 @@ test('demo selection and switching stay separate from the confirmed SDK target',
   assert.equal(finished.project_id, 7);
 });
 
-test('demo advances initialization and checks ingestion in the same run', async t => {
-  for (const lastStatus of ['ready', 'uploaded']) {
-    await t.test(lastStatus, async t => {
+test('unflagged Demo run submits once and returns the backend readiness without growth output', async t => {
+  for (const status of ['ready', 'uploaded']) {
+    await t.test(status, async t => {
       const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ae-plg-demo-prepare-'));
       t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-      const stages = ['initialized', 'uploaded', lastStatus];
       const calls: string[] = [];
       const runtime = new OnboardingRuntime(new OnboardingStore(root), {
         activeHost: () => host,
@@ -134,18 +137,20 @@ test('demo advances initialization and checks ingestion in the same run', async 
         capability: async (_host, id, body) => {
           calls.push(id);
           if (id === 'project.plg_demo.context') return { recommended_sample: 'star-island' };
-          assert.deepEqual(body, { sample_id: 'star-island' });
-          return { status: stages.shift(), project_id: 40, demo_expires_at: demoExpiresAt };
+          assert.deepEqual(body, { sample_id: 'star-island', wait_ms: 0 });
+          return { status, project_id: 40, sample_id: 'star-island', item_id: 'starlight-bundle', demo_expires_at: demoExpiresAt,
+            ...(status === 'ready' ? { overview: {} } : { poll_after_ms: 1234 }) };
         },
       });
 
       const result = await runtime.invoke('run', { choice: 'demo' });
 
-      assert.deepEqual(calls, ['project.plg_demo.context', ...Array(3).fill('project.plg_demo.ensure')]);
+      assert.deepEqual(calls, ['project.plg_demo.context', DEMO_PREPARE_OVERVIEW]);
       assert.equal(result.demo_project_id, 40);
-      assert.equal(result.next_action, lastStatus === 'ready' ? 'offer_growth_questions' : 'poll_demo');
-      assert.equal(result.poll_after_ms, lastStatus === 'ready' ? 0 : 2000);
-      assert.equal(typeof result.demo_expiry_notice, lastStatus === 'ready' ? 'string' : 'undefined');
+      assert.equal(result.next_action, status === 'ready' ? 'offer_growth_questions' : 'poll_demo');
+      assert.equal(result.poll_after_ms, status === 'ready' ? 0 : 1234);
+      assert.equal(typeof result.demo_expiry_notice, status === 'ready' ? 'string' : 'undefined');
+      assert.equal(result.growth, undefined);
     });
   }
 });
@@ -182,9 +187,10 @@ test('Demo preflight reads overlap and creation still follows shared progress st
         calls.push('check_demo');
         return { state: 'ready' };
       }
-      assert.equal(id, 'project.plg_demo.ensure');
-      calls.push('ensure');
-      return { status: 'ready', project_id: 40, sample_id: 'star-island', item_id: 'starlight-bundle' };
+      assert.equal(id, DEMO_PREPARE_OVERVIEW);
+      assert.deepEqual(input, { sample_id: 'star-island', wait_ms: 0 });
+      calls.push('prepare');
+      return { status: 'ready', project_id: 40, sample_id: 'star-island', item_id: 'starlight-bundle', overview: {} };
     },
   });
 
@@ -195,6 +201,6 @@ test('Demo preflight reads overlap and creation still follows shared progress st
   const result = await pending;
 
   assert.deepEqual(inFlight, ['compatibility', 'context', 'status']);
-  assert.deepEqual(calls.slice(3), ['start', 'ensure', 'check_demo']);
+  assert.deepEqual(calls.slice(3), ['start', 'prepare', 'check_demo']);
   assert.equal(result.next_action, 'offer_growth_questions');
 });

@@ -43,6 +43,12 @@ interface GrowthEvidence extends GrowthScope {
 
 type Call = (id: string, input: Record<string, unknown>) => Promise<any>;
 type GrowthDependencies = Pick<OnboardingDependencies, 'capability' | 'credentialKey' | 'now' | 'webConversation'>;
+export interface OverviewSelection {
+  demo: ReadyDemoScope;
+  credentialKey: string;
+  row: Record<string, unknown>;
+  evidence: unknown;
+}
 
 function date(value: unknown): value is string {
   return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)
@@ -203,6 +209,10 @@ function parseGrowth(result: any, scope: GrowthScope, verifiedAt: number): Growt
     throw new Error('AE did not return a complete Demo growth result.');
   }
   const row = Object.fromEntries(result.title.map((name: string, index: number) => [name, result.rows[0][index]]));
+  return parseGrowthRow(row, scope, verifiedAt);
+}
+
+function parseGrowthRow(row: Record<string, unknown>, scope: GrowthScope, verifiedAt: number): GrowthEvidence {
   if (!fields.every(field => Object.hasOwn(row, field))) throw new Error('AE did not return the expected Demo growth fields.');
   const count = (field: typeof fields[number]) => {
     const raw = row[field];
@@ -226,7 +236,7 @@ function parseGrowth(result: any, scope: GrowthScope, verifiedAt: number): Growt
 }
 
 export async function runOnboardingGrowth(store: OnboardingStore, deps: GrowthDependencies,
-  input: OnboardingInput, preview: boolean, overviewRun?: { signal: AbortSignal; demo: ReadyDemoScope; credentialKey: string }): Promise<Record<string, unknown>> {
+  input: OnboardingInput, preview: boolean, overviewRun?: OverviewSelection): Promise<Record<string, unknown>> {
   const scenario = onboardingGrowthScenario(input.scenario);
   const sessionId = input.session_id;
   if (!sessionId || !UUID_PATTERN.test(sessionId)) throw new Error('A valid onboarding --session-id is required.');
@@ -240,7 +250,7 @@ export async function runOnboardingGrowth(store: OnboardingStore, deps: GrowthDe
   }
 
   const started = deps.now();
-  const signal = overviewRun?.signal ?? AbortSignal.timeout(RUN_BUDGET_MS);
+  const signal = AbortSignal.timeout(RUN_BUDGET_MS);
   return store.locked(`session:${sessionId}`, async () => {
     const session = readSession();
     const base = { session_id: sessionId, host: session.host ?? null, sample_id: session.sample_id ?? null, scenario };
@@ -279,23 +289,27 @@ export async function runOnboardingGrowth(store: OnboardingStore, deps: GrowthDe
       : { ...base, phase: 'pending', next_action: 'poll_demo', poll_after_ms: 2000 };
     const retryGrowth = () => ({ ...base, phase: 'pending', next_action: 'retry_growth', poll_after_ms: 2000 });
     try {
-      const demo = await readDemo();
+      if (overviewRun && !Object.entries(overviewRun.demo).every(([key, value]) => session.ready_demo?.[key as keyof ReadyDemoScope] === value)) {
+        return retryGrowth();
+      }
+      const demo = overviewRun
+        ? { ...overviewRun.demo, status: 'ready', evidence: overviewRun.evidence }
+        : await readDemo();
       if (typeof demo?.status !== 'string' || demo.sample_id !== session.sample_id) {
         throw new Error('AE did not confirm the selected Demo sample.');
       }
       if (demo.status !== 'ready') return preparationStatus(demo.status);
       const scope = growthScope(session, demo);
       if (!scope) throw new Error('AE did not confirm the active Demo project and its seven-day sample scope.');
-      if (overviewRun && !Object.entries(overviewRun.demo).every(([key, value]) => demo[key] === value)) {
-        return retryGrowth();
-      }
       const file = evidenceFile(scope, session.credential_key);
-      let evidence = readGrowthEvidence(store, file, scope);
+      let evidence = overviewRun ? undefined : readGrowthEvidence(store, file, scope);
       const cached = evidence !== undefined
         && deps.now() - evidence.verifiedAt >= 0
         && deps.now() - evidence.verifiedAt < CACHE_TTL_MS;
       let queryMs = 0;
-      if (!evidence || !cached) {
+      if (overviewRun) {
+        evidence = parseGrowthRow(overviewRun.row, scope, deps.now());
+      } else if (!evidence || !cached) {
         const source = await resolveEventSource(call, scope.projectId);
         const queryStarted = deps.now();
         const rows = await call('analysis.adhoc.run', { project_id: scope.projectId, model_type: 'sql',
@@ -305,7 +319,7 @@ export async function runOnboardingGrowth(store: OnboardingStore, deps: GrowthDe
       }
       const linkHost = deps.webConversation ? undefined : host;
       let links = onboardingEvidenceLinks(demo.evidence, scope.projectId, linkHost);
-      if (input.overview) {
+      if (input.overview && !overviewRun) {
         // Refresh the picker and any late evidence in this invocation, using the last confirmed scope if the read fails.
         const refreshed = await readDemo().catch(() => undefined);
         if (refreshed) {

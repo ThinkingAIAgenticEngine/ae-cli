@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { execFile } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -16,6 +17,27 @@ export async function runExperimentScript(script: string, args: string[]): Promi
   const { stdout } = await exec(process.execPath,
     [path.join(root, 'skills', 'ae-onboarding', 'scripts', script), ...args], { timeout: 15_000 });
   return stdout;
+}
+
+/** Allow a bounded clock/precision gap before replay, then verify the same running experiment again. */
+export async function waitForReplayStart<T extends { start_time?: string; status?: string; exp_id?: string }>(
+  initial: T, read: (signal: AbortSignal) => Promise<T>, now = Date.now,
+  sleep: (ms: number) => Promise<unknown> = delay, budgetMs = 5000): Promise<T> {
+  const deadline = performance.now() + budgetMs;
+  let item = initial;
+  for (;;) {
+    const start = Date.parse(item.start_time ?? '');
+    if (!Number.isFinite(start)) throw new Error('The running experiment has no valid start time.');
+    const gap = start - now();
+    if (gap <= 0) return item;
+    const remaining = deadline - performance.now();
+    if (gap + 100 >= remaining) throw new Error('The experiment start time is still in the future. Resume the same run.');
+    await sleep(gap + 100);
+    item = await read(AbortSignal.timeout(Math.max(1, Math.ceil(deadline - performance.now()))));
+    if (item?.exp_id !== initial.exp_id || item.status !== 'running') {
+      throw new Error('The running experiment changed while waiting for its start time.');
+    }
+  }
 }
 
 export async function prepareExperimentReplay(options: {

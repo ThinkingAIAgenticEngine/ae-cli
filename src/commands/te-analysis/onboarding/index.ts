@@ -34,7 +34,7 @@ export const onboardingRun: Command = {
     { name: 'website-env', type: 'string', required: false, desc: 'Website signup environment: production (default) or test (overseas).' },
     { name: 'choice', type: 'string', required: false, desc: 'Select demo or business after the user chooses an experience.' },
     { name: 'sample', type: 'string', required: false, desc: 'Select a sample after the user chooses it: star-island or season-pass.' },
-    { name: 'with-overview', type: 'boolean', desc: 'In a local agent, briefly wait for the selected Demo and include its verified baseline analysis when ready.' },
+    { name: 'with-overview', type: 'boolean', desc: 'Briefly wait for the selected Demo and include its verified baseline analysis when ready.' },
     { name: 'confirm-business-project-id', type: 'number', required: false, desc: 'Confirm the eligible business project for a legacy account.' },
     { name: 'sdk-complete', type: 'boolean', required: false, desc: 'Show the business project live-data link after the user confirms SDK setup.' },
     { name: 'browser', type: 'string', required: false, desc: 'Open website login and CLI authorization in the system default browser. Legacy values auto and agent also use the system browser.' },
@@ -83,6 +83,7 @@ export const onboardingExperimentLaunch: Command = {
   flags: [
     { ...sharedFlags[0], required: true },
     { name: 'run-id', type: 'string', required: true, desc: 'Run ID returned by experiment-plan for the confirmed Demo proposal.' },
+    { name: 'include-report', type: 'boolean', desc: 'Start, replay, wait for ingestion, verify events and return the Demo report in one invocation. Resume with the same flag and IDs.' },
     { name: 'wait-report', type: 'boolean', desc: 'Wait up to 25 seconds for the replay sample-size query. Resume the same run on wait_experiment_report.' },
     { name: 'start-only', type: 'boolean', desc: 'Return the link when the experiment is running. Resume with the same run ID to send the replay.' },
   ],

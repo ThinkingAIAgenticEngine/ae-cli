@@ -40,7 +40,18 @@ test('Web onboarding runs and resumes with direct execution credentials', { time
         assert.equal(request.headers['x-task-cli-grant'], undefined);
         if (request.url?.endsWith('/project.plg_demo.context/execute')) {
           response.end(JSON.stringify({ ok: true, data: { business_project: { project_id: 7 }, recommended_sample: 'star-island' } }));
-        } else if (/\/project\.plg_demo\.(ensure|status)\/execute$/.test(request.url ?? '')) {
+        } else if (request.url?.endsWith('/project.plg_demo.prepare_overview/execute')) {
+          const params = JSON.parse(input).input;
+          assert.equal(params.sample_id, 'star-island');
+          assert.ok(Number.isInteger(params.wait_ms) && params.wait_ms <= 8000);
+          response.end(JSON.stringify({ ok: true, data: { status: 'ready', project_id: 42,
+            sample_id: 'star-island', item_id: 'starlight-bundle', start_date: '2026-11-01', end_date: '2026-11-07', zone_offset: 0,
+            evidence: { dashboard_url: '/#/panel/panel/42_3' }, overview: {
+              single_viewers: 1, single_buyers: 1, multi_viewers: 2, multi_buyers: 0, funnel_viewers: 3, funnel_checkout: 1, funnel_buyers: 0,
+              account_ids_json: '["seed-multi-first","seed-multi-second"]', checkout_unpaid: 1, checkout_account_ids_json: '["seed-multi-first"]',
+              unmapped_accounts: 0, daily_viewers_json: '[1,2,1,0,0,0,0]',
+            } } }));
+        } else if (request.url?.endsWith('/project.plg_demo.status/execute')) {
           assert.deepEqual(JSON.parse(input).input, { sample_id: 'star-island' });
           response.end(JSON.stringify({ ok: true, data: { status: 'ready', project_id: 42, evidence: { dashboard_url: '/#/panel/panel/42_3' } } }));
         } else if (request.url?.endsWith('/token/renew')) {
@@ -75,12 +86,18 @@ test('Web onboarding runs and resumes with direct execution credentials', { time
     });
   });
   writeCredential();
-  const first = await run('run', '--choice', 'demo', '--language', 'zh-CN');
+  const first = await run('run', '--choice', 'demo', '--with-overview', '--language', 'zh-CN');
   assert.equal(first.code, 0, JSON.stringify(first.output));
   assert.equal(first.output.ok, true);
   assert.equal(first.output.data.demo_project_id, 42);
   assert.equal(first.output.data.product_resource_market, 'us');
   assert.equal(first.output.data.language, 'en-US');
+  assert.equal(first.output.data.growth.phase, 'ready');
+  assert.equal(first.output.data.growth.host, null);
+  assert.equal(first.output.data.growth.evidence.dashboard_url, '/#/panel/panel/42_3');
+  assert.equal(JSON.stringify(first.output).includes('seed-multi-first'), false);
+  assert.deepEqual(calls.filter(call => /project\.plg_demo\./.test(call)).map(call => call.split('/').at(-2)),
+    ['project.plg_demo.context', 'project.plg_demo.prepare_overview']);
   const sessionId = first.output.data.session_id;
   assert.equal(typeof sessionId, 'string');
   assert.ok(calls.includes('/agent/api/sandbox/onboarding/context'));
@@ -98,6 +115,7 @@ test('Web onboarding runs and resumes with direct execution credentials', { time
       assert.equal(result.output.data.session_id, sessionId);
       assert.equal(result.output.data.product_resource_market, 'us');
       assert.equal(result.output.data.language, 'en-US');
+      assert.equal(result.output.data.growth, undefined);
     }
   }
   const capabilityCount = () => calls.filter(call => call.includes('/capabilities/')).length;

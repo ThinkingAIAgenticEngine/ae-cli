@@ -43,10 +43,10 @@ test('Web continuation uses the verified account across rotated task channels', 
     if (url.pathname.endsWith('/project.plg_demo.context/execute')) return Response.json({ ok: true, data: {
       business_project: { project_id: 7 }, recommended_sample: 'star-island',
     } });
-    if (url.pathname.endsWith('/project.plg_demo.ensure/execute')) {
-      assert.deepEqual(JSON.parse(String(init.body)).input, { sample_id: 'star-island' });
+    if (url.pathname.endsWith('/project.plg_demo.prepare_overview/execute')) {
+      assert.deepEqual(JSON.parse(String(init.body)).input, { sample_id: 'star-island', wait_ms: 0 });
       return Response.json({ ok: true, data: { status: 'ready', project_id: 42,
-        sample_id: 'star-island', item_id: 'starlight-bundle',
+        sample_id: 'star-island', item_id: 'starlight-bundle', overview: {},
         evidence: { dashboard_url: '/#/panel/panel/42_3' } } });
     }
     if (url.pathname.endsWith('/token/renew')) return Response.json({ return_code: 0 });
@@ -105,6 +105,7 @@ test('Web continuation uses the verified account across rotated task channels', 
   assert.deepEqual((second.interaction as { options: { value: string }[] }).options.map(option => option.value),
     ['growth', 'checkout_recovery']);
   assert.equal(second.demo_project_id, 42);
+  assert.equal(second.growth, undefined);
   assert.deepEqual(second.evidence, { dashboard_url: '/#/panel/panel/42_3' });
   assert.equal(second.realtime_data_url, undefined);
   assert.equal(second.workspace_projects, undefined);

@@ -7,7 +7,7 @@ import { test, type TestContext } from 'node:test';
 import { CapabilityGatewayError } from '../src/core/capability-api.js';
 import { safeJsonParse } from '../src/core/json-utils.js';
 import { isOnboardingInvocation } from '../src/core/onboarding/entrypoint.js';
-import { onboardingDemoCurrency } from '../src/core/onboarding/contracts.js';
+import { DEMO_ENSURE, DEMO_PREPARE_OVERVIEW, DEMO_STATUS, onboardingDemoCurrency } from '../src/core/onboarding/contracts.js';
 import { onboardingEvidenceLinks } from '../src/core/onboarding/interaction.js';
 import { replayReportDates, waitForExperimentSampleSize } from '../src/core/onboarding/experiment-report-wait.js';
 import { checkoutShareMarkdown, purchasePathMarkdown } from '../src/core/onboarding/markdown-charts.js';
@@ -84,6 +84,8 @@ function replayRows(uploads: { body: string }[]) {
 }
 const replayColumns = ['#account_id', '#event_time', '$part_date', '$part_event', 'plg_sample_id', 'item_id',
   'plg_seed_event_id', '#experiment_id', '#experiment_group_id', 'demo_run_id', 'order_id', 'amount', 'currency'];
+const growthFields = ['single_viewers', 'single_buyers', 'multi_viewers', 'multi_buyers', 'funnel_viewers', 'funnel_checkout', 'funnel_buyers',
+  'account_ids_json', 'checkout_unpaid', 'checkout_account_ids_json', 'unmapped_accounts', 'daily_viewers_json'];
 
 function fixture(t: TestContext, experiment?: (call: CapabilityCall) => Promise<unknown>, targetHost = host) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'ae-plg-growth-'));
@@ -100,6 +102,23 @@ function fixture(t: TestContext, experiment?: (call: CapabilityCall) => Promise<
     store.save({ schema_version: 1, id: sessionId, host: targetHost, choice: 'demo', sample_id: sample, credential_key: 'k', updated_at: '' });
   };
   select(control.sample);
+  const growthValues = () => {
+    const sample = samples[control.sample];
+    const checkout = checkoutAccounts(control.sample).slice(0, control.checkoutCount);
+    return [...sample.summary, JSON.stringify(expectedAccounts(control.sample)), checkout.length, JSON.stringify(checkout), control.unmapped,
+      control.dailyViewerResult ?? JSON.stringify(sample.dailyViewers)];
+  };
+  const overviewRow = () => Object.fromEntries(growthValues().map((value, index) => [growthFields[index], value]));
+  const demoResponse = () => {
+    const sample = samples[control.sample];
+    return { status: control.status, project_id: sample.project, sample_id: control.sample,
+      item_id: sample.item, start_date: control.start, end_date: control.end, zone_offset: 0,
+      ...(control.sample === 'star-island' ? { evidence: {
+        dashboard_url: `/#/panel/panel/${sample.project}_22`,
+        purchase_rate_report_url: `/#/tga/ide/${sample.project}_3`,
+        funnel_report_url: `/#/tga/funnel/${sample.project}_5`,
+      } } : {}) };
+  };
   const runtime = new OnboardingRuntime(store, {
     authenticated: () => true,
     credentialKey: () => control.credential,
@@ -115,15 +134,13 @@ function fixture(t: TestContext, experiment?: (call: CapabilityCall) => Promise<
       calls.push({ id, input });
       const sample = samples[control.sample];
       if (id === 'project.plg_demo.context') return { recommended_sample: control.sample };
-      if (id === 'project.plg_demo.status' || id === 'project.plg_demo.ensure') {
+      if (id === DEMO_PREPARE_OVERVIEW) {
+        assert.deepEqual(input, { sample_id: control.sample, wait_ms: 0 });
+        return { ...demoResponse(), overview: overviewRow() };
+      }
+      if (id === 'project.plg_demo.status') {
         assert.deepEqual(input, { sample_id: control.sample });
-        return { status: control.status, project_id: sample.project, sample_id: control.sample,
-          item_id: sample.item, start_date: control.start, end_date: control.end, zone_offset: 0,
-          ...(control.sample === 'star-island' ? { evidence: {
-            dashboard_url: `/#/panel/panel/${sample.project}_22`,
-            purchase_rate_report_url: `/#/tga/ide/${sample.project}_3`,
-            funnel_report_url: `/#/tga/funnel/${sample.project}_5`,
-          } } : {}) };
+        return demoResponse();
       }
       assert.equal(input.project_id, sample.project);
       const table = `"hive"."ta"."v_event_${sample.project}"`;
@@ -147,67 +164,195 @@ function fixture(t: TestContext, experiment?: (call: CapabilityCall) => Promise<
         }
         assert.ok(sql.includes(`count_if(contains(view_dates, DATE '${control.start}'))`));
         assert.ok(sql.includes(`count_if(contains(view_dates, DATE '${control.end}'))`));
-        const checkout = checkoutAccounts(control.sample).slice(0, control.checkoutCount);
-        return { has_more: control.truncated, returned_rows: 1,
-          title: ['single_viewers', 'single_buyers', 'multi_viewers', 'multi_buyers', 'funnel_viewers', 'funnel_checkout', 'funnel_buyers',
-            'account_ids_json', 'checkout_unpaid', 'checkout_account_ids_json', 'unmapped_accounts', 'daily_viewers_json'],
-          rows: [[...sample.summary, JSON.stringify(expectedAccounts(control.sample)), checkout.length, JSON.stringify(checkout), control.unmapped,
-            control.dailyViewerResult ?? JSON.stringify(sample.dailyViewers)]] };
+        return { has_more: control.truncated, returned_rows: 1, title: growthFields, rows: [growthValues()] };
       }
       if (id === 'experiment.approver.add') return { result: true };
       if (experiment && id.startsWith('experiment.')) return experiment({ id, input });
       assert.fail(`Unexpected capability ${id}`);
     },
   });
-  return { runtime, directory, sessionId, calls, select, control, uploads };
+  return { runtime, store, directory, sessionId, calls, select, control, uploads, demoResponse, overviewRow };
 }
 
-test('local overview resumes the same selected Demo and returns the existing baseline and picker', async t => {
-  const f = fixture(t);
-  const capability = f.runtime.dependencies.capability;
-  let ensureCalls = 0;
-  t.mock.method(f.runtime.dependencies, 'capability', async (...args: Parameters<typeof capability>) => {
-    const data = await capability(...args);
-    if (args[1] === 'project.plg_demo.ensure' && ++ensureCalls === 1) return { ...data, status: 'uploaded' };
-    return data;
-  });
-  const result = await f.runtime.invoke('run', { session_id: f.sessionId, choice: 'demo', sample: 'star-island', with_overview: true });
-  assert.equal(result.phase, 'ready');
-  assert.equal(result.session_id, f.sessionId);
-  assert.equal(result.demo_project_id, 40);
-  assert.equal(ensureCalls, 2);
-  assert.deepEqual(f.calls.map(call => call.id), [
-    'project.plg_demo.context', 'project.plg_demo.ensure', 'project.plg_demo.context', 'project.plg_demo.ensure',
-    'project.plg_demo.status', 'analysis.sql_table.list', 'analysis.sql_table.columns', 'analysis.adhoc.run',
-  ]);
-  const baseline = await f.runtime.invoke('growth', { session_id: f.sessionId });
-  const growth = result.growth as Record<string, unknown>;
-  assert.equal(growth.phase, 'ready');
-  assert.deepEqual(growth.markdown_charts, baseline.markdown_charts);
-  assert.deepEqual(growth.evidence, baseline.evidence);
-  const plain = await f.runtime.invoke('run', { session_id: f.sessionId });
-  assert.deepEqual(result.demo_overview, plain.demo_overview);
-  assert.equal(plain.growth, undefined);
+test('local and Web Demo startup reuse the prepared overview without a second status or query', async t => {
+  for (const web of [false, true]) {
+    await t.test(web ? 'Web' : 'local', async t => {
+      const f = fixture(t);
+      f.runtime.dependencies.webConversation = web;
+      const capability = f.runtime.dependencies.capability;
+      const requests: Record<string, unknown>[] = [];
+      t.mock.method(f.runtime.dependencies, 'capability', async (...args: Parameters<typeof capability>) => {
+        const [, id, input] = args;
+        if (id === 'analysis.plg_onboarding.progress') return { state: 'disabled' };
+        if (id !== DEMO_PREPARE_OVERVIEW) return capability(...args);
+        requests.push(input);
+        assert.equal(input.sample_id, 'star-island');
+        assert.ok(typeof input.wait_ms === 'number' && Number.isInteger(input.wait_ms) && input.wait_ms >= 0 && input.wait_ms <= 8000);
+        return requests.length === 1
+          ? { ...f.demoResponse(), status: 'uploaded', poll_after_ms: 1 }
+          : { ...f.demoResponse(), overview: f.overviewRow() };
+      });
+
+      const result = await f.runtime.invoke('run', { session_id: f.sessionId, choice: 'demo', with_overview: true });
+      assert.equal(requests.length, 2);
+      assert.deepEqual(f.calls.map(call => call.id), ['project.plg_demo.context']);
+      assert.equal(result.phase, 'ready');
+      assert.equal(result.session_id, f.sessionId);
+      assert.equal(f.store.session(f.sessionId)!.demo_visits?.['star-island'], 1);
+      const growth = result.growth as Record<string, unknown>;
+      assert.equal(growth.phase, 'ready');
+      assert.equal(growth.host, web ? null : host);
+      assert.equal((growth.evidence as Record<string, unknown>).dashboard_url, `${web ? '' : host}/#/panel/panel/40_22`);
+      assert.equal((growth.interaction as Record<string, unknown>).step, web ? 'offer_growth_questions' : 'growth_ready');
+      assert.equal(JSON.stringify(result).includes('account_ids_json'), false);
+      assert.equal(JSON.stringify(result).includes('star-island-user-1'), false);
+      const privateEvidence = JSON.parse(fs.readFileSync(growth.cohort_path as string, 'utf8'));
+      assert.deepEqual(privateEvidence.checkoutAccountIds, checkoutAccounts('star-island'));
+      const legacyGrowth = await f.runtime.invoke('growth', { session_id: f.sessionId });
+      assert.deepEqual(growth.markdown_charts, legacyGrowth.markdown_charts);
+      assert.equal(legacyGrowth.cached, true);
+      assert.equal(f.calls.some(call => call.id === 'analysis.adhoc.run'), false);
+    });
+  }
 });
 
-test('local overview keeps a ready preparation receipt when the baseline cannot be merged', async t => {
-  for (const reason of ['scope changed', 'query failed']) {
-    await t.test(reason, async t => {
+test('prepared Demo persists its ready project but keeps polling while the overview is pending', async t => {
+  const f = fixture(t);
+  const capability = f.runtime.dependencies.capability;
+  let requests = 0;
+  t.mock.method(f.runtime.dependencies, 'capability', async (...args: Parameters<typeof capability>) => {
+    if (args[1] !== DEMO_PREPARE_OVERVIEW) return capability(...args);
+    return ++requests === 1 ? { ...f.demoResponse(), poll_after_ms: 15_000 }
+      : { ...f.demoResponse(), overview: f.overviewRow() };
+  });
+  const start = await f.runtime.invoke('run', { session_id: f.sessionId, choice: 'demo', with_overview: true });
+  assert.equal(start.phase, 'pending');
+  assert.equal(start.next_action, 'poll_demo');
+  assert.equal(start.poll_after_ms, 15_000);
+  assert.equal(start.growth, undefined);
+  const ready = await f.runtime.invoke('run', { session_id: start.session_id as string, with_overview: true });
+  assert.equal(ready.phase, 'ready');
+  assert.equal(ready.session_id, f.sessionId);
+  assert.ok(ready.growth);
+  assert.deepEqual(f.calls.map(call => call.id), ['project.plg_demo.context', 'project.plg_demo.context']);
+});
+
+test('an elapsed preflight budget still submits one non-waiting Demo preparation', async t => {
+  const f = fixture(t);
+  const deadline = new AbortController();
+  t.mock.method(AbortSignal, 'timeout', () => deadline.signal, { times: 1 });
+  const capability = f.runtime.dependencies.capability;
+  let submissions = 0;
+  t.mock.method(f.runtime.dependencies, 'capability', async (...args: Parameters<typeof capability>) => {
+    const [, id, input, signal] = args;
+    if (id === 'project.plg_demo.context') deadline.abort();
+    if (id !== DEMO_PREPARE_OVERVIEW) return capability(...args);
+    submissions++;
+    assert.deepEqual(input, { sample_id: 'star-island', wait_ms: 0 });
+    assert.equal(signal.aborted, false);
+    return { ...f.demoResponse(), overview: f.overviewRow() };
+  });
+  const result = await f.runtime.invoke('run', { session_id: f.sessionId, choice: 'demo', with_overview: true });
+  assert.equal(submissions, 1);
+  assert.equal(result.phase, 'ready');
+  assert.ok(result.growth);
+  assert.deepEqual(f.calls.map(call => call.id), ['project.plg_demo.context']);
+});
+
+test('older clusters can prepare a Demo and load its overview in local and Web onboarding', async t => {
+  for (const web of [false, true]) {
+    await t.test(web ? 'Web' : 'local', async t => {
+      const f = fixture(t);
+      f.runtime.dependencies.webConversation = web;
+      const capability = f.runtime.dependencies.capability;
+      const steps = ['initialized', 'uploaded', 'ready'];
+      const calls: string[] = [];
+      t.mock.method(f.runtime.dependencies, 'capability', async (...args: Parameters<typeof capability>) => {
+        const [targetHost, id, input, signal] = args;
+        if (id === 'analysis.plg_onboarding.progress') return { state: 'disabled' };
+        calls.push(id);
+        if (id === DEMO_PREPARE_OVERVIEW) throw new CapabilityGatewayError('Unknown capability', 'CAPABILITY_NOT_FOUND', 404);
+        if (id === DEMO_ENSURE) {
+          assert.deepEqual(input, { sample_id: 'star-island' });
+          f.control.status = steps.shift()!;
+          return capability(targetHost, DEMO_STATUS, input, signal);
+        }
+        return capability(...args);
+      });
+
+      const result = await f.runtime.invoke('run', { session_id: f.sessionId, choice: 'demo', with_overview: true });
+      assert.deepEqual(calls.slice(0, 6), ['project.plg_demo.context', DEMO_PREPARE_OVERVIEW, DEMO_ENSURE, DEMO_ENSURE, DEMO_ENSURE, DEMO_STATUS]);
+      assert.equal(result.phase, 'ready');
+      assert.equal(result.demo_project_id, 40);
+      const growth = result.growth as Record<string, unknown>;
+      assert.equal(growth.host, web ? null : host);
+      assert.equal((growth.evidence as Record<string, unknown>).dashboard_url, `${web ? '' : host}/#/panel/panel/40_22`);
+      assert.ok(calls.includes('analysis.adhoc.run'));
+    });
+  }
+});
+
+test('other overview failures are reported without calling legacy Demo preparation', async t => {
+  for (const [code, status, web] of [
+    ['AUTHORITY_FORBIDDEN', 403, false],
+    [undefined, 404, true],
+    ['PLG_DEMO_OVERVIEW_LEGACY_REQUIRED', undefined, false],
+    ['BACKEND_OPERATION_FAILED', 503, true],
+  ] as const) {
+    await t.test(`${web ? 'Web' : 'local'} ${code}`, async t => {
+      const f = fixture(t);
+      f.runtime.dependencies.webConversation = web;
+      const capability = f.runtime.dependencies.capability;
+      const failure = new CapabilityGatewayError('Unavailable', code, status);
+      t.mock.method(f.runtime.dependencies, 'capability', async (...args: Parameters<typeof capability>) => {
+        if (args[1] === 'analysis.plg_onboarding.progress') return { state: 'disabled' };
+        if (args[1] === DEMO_PREPARE_OVERVIEW) throw failure;
+        return capability(...args);
+      });
+      await assert.rejects(f.runtime.invoke('run', { session_id: f.sessionId, choice: 'demo', with_overview: true }), failure);
+      assert.deepEqual(f.calls.map(call => call.id), ['project.plg_demo.context']);
+    });
+  }
+});
+
+test('a prepared overview still checks the shared Demo license before rendering', async t => {
+  const f = fixture(t);
+  f.runtime.dependencies.webConversation = true;
+  f.store.save({ ...f.store.session(f.sessionId)!, journey_id: 'current-journey' });
+  const capability = f.runtime.dependencies.capability;
+  const progress: string[] = [];
+  t.mock.method(f.runtime.dependencies, 'capability', async (...args: Parameters<typeof capability>) => {
+    const [, id, input] = args;
+    if (id === DEMO_PREPARE_OVERVIEW) return { ...f.demoResponse(), overview: f.overviewRow() };
+    if (id !== 'analysis.plg_onboarding.progress') return capability(...args);
+    progress.push(input.action as string);
+    if (input.action === 'status') return { state: 'in_progress', journey_id: 'current-journey' };
+    assert.deepEqual(input, { action: 'check_demo', demo_project_id: 40 });
+    throw new CapabilityGatewayError('Demo license required', 'PLG_DEMO_LICENSE_REQUIRED');
+  });
+  const result = await f.runtime.invoke('run', { session_id: f.sessionId, choice: 'demo', with_overview: true });
+  assert.deepEqual(progress, ['status', 'check_demo']);
+  assert.equal(result.phase, 'action_required');
+  assert.equal(result.next_action, 'check_demo_license');
+  assert.equal(result.growth, undefined);
+  assert.equal(JSON.stringify(result).includes('account_ids_json'), false);
+  assert.equal(fs.readdirSync(f.directory).some(name => name.startsWith('growth-')), false);
+});
+
+test('local overview refuses mismatched samples and incomplete rows without a second query', async t => {
+  for (const [sample, overview, error] of [
+    ['season-pass', null, /did not return the selected Demo overview/],
+    ['star-island', {}, /did not return the expected Demo growth fields/],
+  ] as const) {
+    await t.test(String(error), async t => {
       const f = fixture(t);
       const capability = f.runtime.dependencies.capability;
       t.mock.method(f.runtime.dependencies, 'capability', async (...args: Parameters<typeof capability>) => {
-        if (reason === 'query failed' && args[1] === 'analysis.adhoc.run') throw new Error('Query unavailable');
-        const data = await capability(...args);
-        return reason === 'scope changed' && args[1] === 'project.plg_demo.status'
-          ? { ...data, project_id: 999 } : data;
+        if (args[1] === DEMO_PREPARE_OVERVIEW) return { ...f.demoResponse(), sample_id: sample, overview };
+        return capability(...args);
       });
-      const result = await f.runtime.invoke('run', { session_id: f.sessionId, choice: 'demo', with_overview: true });
-      assert.equal(result.next_action, 'offer_growth_questions');
-      assert.equal(result.demo_project_id, 40);
-      assert.ok(result.demo_overview);
-      assert.equal(result.growth, undefined);
-      assert.equal(f.calls.filter(call => call.id === 'project.plg_demo.ensure').length, 1);
-      if (reason === 'scope changed') assert.equal(f.calls.some(call => call.id === 'analysis.sql_table.list'), false);
+      await assert.rejects(f.runtime.invoke('run', { session_id: f.sessionId, choice: 'demo', with_overview: true }), error);
+      assert.deepEqual(f.calls.map(call => call.id), ['project.plg_demo.context']);
     });
   }
 });
@@ -219,27 +364,18 @@ test('local overview returns the resumable preparation receipt when its wait bud
   t.mock.method(AbortSignal, 'timeout', () => deadline.signal, { times: 1 });
   const timer = setTimeout(() => deadline.abort(), 25);
   t.after(() => clearTimeout(timer));
+  const capability = f.runtime.dependencies.capability;
+  t.mock.method(f.runtime.dependencies, 'capability', async (...args: Parameters<typeof capability>) => {
+    if (args[1] === DEMO_PREPARE_OVERVIEW) return { ...f.demoResponse(), poll_after_ms: 2000 };
+    return capability(...args);
+  });
 
   const result = await f.runtime.invoke('run', { session_id: f.sessionId, choice: 'demo', with_overview: true });
   assert.equal(result.session_id, f.sessionId);
   assert.equal(result.next_action, 'poll_demo');
   assert.equal(result.poll_after_ms, 2000);
   assert.equal(result.growth, undefined);
-  assert.deepEqual(f.calls.map(call => call.id), ['project.plg_demo.context', 'project.plg_demo.ensure']);
-});
-
-test('Web run keeps its existing preparation behavior when passed the local overview flag', async t => {
-  const f = fixture(t);
-  f.runtime.dependencies.webConversation = true;
-  const capability = f.runtime.dependencies.capability;
-  t.mock.method(f.runtime.dependencies, 'capability', async (...args: Parameters<typeof capability>) => {
-    if (args[1] === 'analysis.plg_onboarding.progress') return { state: 'disabled' };
-    return capability(...args);
-  });
-  const result = await f.runtime.invoke('run', { session_id: f.sessionId, choice: 'demo', with_overview: true });
-  assert.equal(result.phase, 'ready');
-  assert.equal(result.growth, undefined);
-  assert.deepEqual(f.calls.map(call => call.id), ['project.plg_demo.context', 'project.plg_demo.ensure']);
+  assert.deepEqual(f.calls.map(call => call.id), ['project.plg_demo.context']);
 });
 
 test('Web overview returns matching growth metrics, current links and opening choices in one invocation', async t => {
@@ -1066,3 +1202,68 @@ test('report dates follow replay timezone across midnight and resume dates', () 
   }), { start_time: '2026-11-17', end_time: '2026-11-17' });
   assert.throws(() => replayReportDates({ start: 'invalid', end: 'invalid', timezone: '+08:00' }));
 });
+
+
+for (const sample of ['star-island', 'season-pass'] as const) {
+  for (const scenario of ['item-coupon', 'checkout-recovery']) {
+    for (const currency of ['CNY', 'USD']) {
+      test(`integrated launch returns a verified report for ${sample}/${scenario}/${currency}`, async t => {
+        let draft: any;
+        let running = false;
+        let start = '';
+        const targetHost = currency === 'USD' ? 'https://ae-web-global.thinkingai.io' : host;
+        const f = fixture(t, async ({ id, input }) => {
+          switch (id) {
+            case 'experiment.experiment.list': return { items: [] };
+            case 'experiment.metric.save':
+            case 'experiment.feature.save': return { result: true };
+            case 'experiment.experiment.save': draft = input.req; return { result: 'integrated' };
+            case 'experiment.experiment.ready-check': return { readiness: { valid: true } };
+            case 'experiment.approval.submit': return { result: 'integrated' };
+            case 'experiment.approval.get': return { item: { approval_id: 1, state: 'approved', configuration: {
+              exp_id: 'integrated', exp_name: draft.expName, feature_key_list: draft.featureKeyList } } };
+            case 'experiment.experiment.manage': running = true; start = new Date(Date.now() - 10).toISOString(); return { result: true };
+            case 'experiment.experiment.get': return { item: { exp_id: 'integrated', status: running ? 'running' : 'pending',
+              start_time: start, groups: [{ is_control: 1, exp_group_id: 'a' }, { is_control: 0, exp_group_id: 'b' }] } };
+            default: assert.fail(`Unexpected capability ${id}`);
+          }
+        }, targetHost);
+        f.select(sample);
+        const capability = f.runtime.dependencies.capability;
+        t.mock.method(f.runtime.dependencies, 'capability', async (...args: Parameters<typeof capability>) => {
+          if (args[1] === 'analysis.plg_onboarding.progress') return { state: 'completed', run_id: 'earlier-round' };
+          return capability(...args);
+        });
+        if (scenario === 'checkout-recovery') await f.runtime.invoke('growth', { session_id: f.sessionId, scenario });
+        const plan = await f.runtime.invoke('experiment-plan', { session_id: f.sessionId, scenario, draft_only: true });
+        const input = { session_id: f.sessionId, run_id: String(plan.run_id), include_report: true };
+        const preview = await f.runtime.invoke('experiment-launch-preview', input);
+        assert.ok((preview.steps as string[]).includes('build_report'));
+        assert.equal(f.uploads.length, 0);
+        const result = await f.runtime.invoke('experiment-launch', input);
+        assert.equal(result.phase, 'complete', JSON.stringify(result));
+        assert.equal(result.report_status, 'ready');
+        assert.equal(result.persistence_verified, true);
+        const verification = result.event_verification as { query_attempts: number; cache_hit: boolean; wait_ms: number };
+        assert.equal(verification.query_attempts, 1);
+        assert.equal(verification.cache_hit, false);
+        assert.ok(verification.wait_ms > 2000 && verification.wait_ms <= 3500);
+        assert.equal((result.report as { currency: string }).currency, currency);
+        assert.equal(f.uploads.length, 1);
+        assert.ok(f.store.read<{ replay: { accepted_at: string } }>(`experiment-launch-${input.run_id}.json`)!.replay.accepted_at);
+        const queries = f.calls.filter(c => c.id === 'analysis.adhoc.run').length;
+        const repeated = await f.runtime.invoke('experiment-launch', input);
+        assert.equal((repeated.event_verification as { cache_hit: boolean }).cache_hit, true);
+        assert.equal((repeated.event_verification as { wait_ms: number }).wait_ms, 0);
+        assert.equal(f.calls.filter(c => c.id === 'analysis.adhoc.run').length, queries);
+        assert.equal(f.calls.filter(c => c.id === 'experiment.experiment.save').length, 1);
+        assert.equal(f.uploads.length, 1);
+        for (const flag of ['start_only', 'wait_report']) {
+          const calls = f.calls.length;
+          await assert.rejects(f.runtime.invoke('experiment-launch', { ...input, [flag]: true }), /separately/);
+          assert.equal(f.calls.length, calls);
+        }
+      });
+    }
+  }
+}

@@ -9,8 +9,8 @@ import { SecureStoreAuthError } from '../secure-store.js';
 import { trustedProductHost } from './bootstrap-client.js';
 import { CHECKOUT_RECOVERY, DEMO_STATUS, NETWORK_BUDGET_MS, UUID_PATTERN, type LocalSession, type OnboardingInput } from './contracts.js';
 import { prepareDemoApprover, readyDemoScope, validateSavedDemoPlanCurrency } from './experiment-plan.js';
-import { prepareExperimentReplay, runExperimentScript } from './experiment-replay.js';
-import { waitForReplayEvents, type ReplayReceipt } from './experiment-results.js';
+import { prepareExperimentReplay, runExperimentScript, waitForReplayStart } from './experiment-replay.js';
+import { verifyReplay, type ReplayReceipt } from './experiment-results.js';
 import { replayReportDates, waitForExperimentSampleSize } from './experiment-report-wait.js';
 import { onboardingExperimentUrl } from './interaction.js';
 import type { OnboardingDependencies } from './runtime.js';
@@ -49,7 +49,7 @@ interface LaunchProgress {
   experiment_status?: 'running';
   submission_attempted?: boolean;
   approval_id?: number;
-  replay?: { status: string; record_count: number };
+  replay?: { status: string; record_count: number; accepted_at?: string };
   timings_ms: Record<string, number>;
 }
 
@@ -79,6 +79,9 @@ export async function runOnboardingExperimentLaunch(store: OnboardingStore, deps
   const { session_id: sessionId, run_id: runId } = input;
   if (!sessionId || !UUID_PATTERN.test(sessionId) || !runId || !/^[0-9a-f]{32}$/.test(runId)) {
     throw new Error('Pass the onboarding session ID and the run ID returned by experiment-plan.');
+  }
+  if (input.include_report && (input.start_only || input.wait_report)) {
+    throw new Error('Use --include-report separately from --start-only and --wait-report.');
   }
   const hostOverride = input.host ? trustedProductHost(input.host) : undefined;
   const readSession = () => store.session(sessionId, hostOverride)!;
@@ -112,7 +115,8 @@ export async function runOnboardingExperimentLaunch(store: OnboardingStore, deps
       ...(plan.approver?.status === 'deferred' ? ['prepare_signed_in_approver'] : []),
       'save_metrics_and_feature', 'save_draft', 'check_readiness',
       'submit_approval', ...(plan.approver ? [] : ['add_signed_in_approver_if_needed']), 'approve', 'start',
-      ...(input.start_only ? [] : ['upload_one_replay_batch', ...(input.wait_report ? ['verify_persisted_events', 'wait_for_sample_size_report_in_parallel'] : [])])] };
+      ...(input.start_only ? [] : [...(input.include_report ? ['wait_for_replay_start'] : []), 'upload_one_replay_batch', ...(input.include_report ? ['wait_for_ingestion', 'verify_persisted_events', 'build_report', 'record_shared_completion_if_owned']
+        : input.wait_report ? ['verify_persisted_events', 'wait_for_sample_size_report_in_parallel'] : [])])] };
 
     const key = session.credential_key;
     const checkAccount = () => {
@@ -175,17 +179,12 @@ export async function runOnboardingExperimentLaunch(store: OnboardingStore, deps
           25_000, 5_000, stopReport.signal)).then(
             value => ({ value, error: undefined }),
             error => ({ value: undefined, error }));
-        const verificationFile = `experiment-verification-${runId}.json`;
-        const fingerprint = createHash('sha256').update(JSON.stringify([host, scope.project_id, key, receipt,
-          plan.plan?.cost_per_paid_order ?? 50])).digest('hex');
-        const cached = store.read<{ fingerprint: string; verification: import('./experiment-results.js').EventVerification }>(verificationFile);
         let verification;
         try {
-          verification = cached?.fingerprint === fingerprint && cached.verification.state === 'verified'
-            ? cached.verification : await waitForReplayEvents(
-            (id, params, signal) => request(id, params, signal), scope.project_id,
-            { ...receipt, currency }, plan.plan?.cost_per_paid_order ?? 50);
-          if (verification.state === 'verified') store.write(verificationFile, { fingerprint, verification });
+          verification = await verifyReplay(store, (id, params, signal) => request(id, params, signal), {
+            host, projectId: scope.project_id, credential: key!, receipt: { ...receipt, currency },
+            costPerOrder: plan.plan?.cost_per_paid_order ?? 50,
+          });
         } finally {
           stopReport.abort();
         }
@@ -410,7 +409,7 @@ export async function runOnboardingExperimentLaunch(store: OnboardingStore, deps
         }
       });
 
-      const effective = await timed('start_experiment', async () => {
+      let effective = await timed('start_experiment', async () => {
         const detail = async () => (await call('experiment.experiment.get', exp)).item;
         let item = await detail();
         if (item?.exp_id !== exp.exp_id) throw new Error('The active experiment does not match the saved draft.');
@@ -437,6 +436,11 @@ export async function runOnboardingExperimentLaunch(store: OnboardingStore, deps
       });
 
       if (!projectInfo) return started();
+      if (input.include_report) {
+        stage = 'wait_for_replay_start';
+        effective = await measure(stage, () => waitForReplayStart(effective,
+          signal => request('experiment.experiment.get', { ...project, ...exp }, signal).then(response => response.item), deps.now));
+      }
       await timed('upload_replay', async () => {
         const [lookup] = await projectInfo;
         if (lookup.status === 'rejected') throw lookup.reason;
@@ -476,6 +480,7 @@ export async function runOnboardingExperimentLaunch(store: OnboardingStore, deps
           throw error;
         }
         progress.replay.status = 'receiver_accepted';
+        progress.replay.accepted_at = new Date(deps.now()).toISOString();
       });
       return finishReplay();
     } catch (error) {

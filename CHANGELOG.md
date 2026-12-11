@@ -1,3 +1,11 @@
+### 6.1.51
+**Date:** 2026-12-11
+
+**Changes:**
+
+* Prepare a Demo and return its initial analysis from one backend capability on supported AE hosts. On older hosts, onboarding can still prepare the Demo and load the overview through the existing capabilities.
+* Improve how onboarding resumes an experiment and verifies its results against the replay.
+
 ### 6.1.50
 **Date:** 2026-12-10
 

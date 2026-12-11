@@ -1,13 +1,13 @@
 # analysis onboarding growth
 
-Use this command for a growth opportunity or purchase funnel in the active PLG Demo. Reuse the `session_id` from `analysis onboarding run`.
+For a question selected from the Web overview, first apply the [selected growth result](../SKILL.md#selected-growth-result) rules to the ready `data.growth` already in the conversation. When the selected result needs fetching, use the `session_id` from the active Demo's `analysis onboarding run` result.
 
 ```bash
 ae-cli analysis onboarding growth --session-id <session-id> --format json
 ae-cli analysis onboarding growth --session-id <session-id> --scenario checkout-recovery --format json
 ```
 
-Use the first command for **Find a growth opportunity** or a request for the purchase funnel alone. Use the second command when the user selects checkout recovery or asks about players who started checkout and did not pay. Keep the returned `scenario` for [experiment planning](onboarding_experiment_plan.md). Both scenarios share one query and cache.
+When fetching, use the first command for **Find a growth opportunity** or a request for the purchase funnel alone. Use the second for checkout recovery or players who started checkout and did not pay. Keep the returned `scenario` for [experiment planning](onboarding_experiment_plan.md). Both scenarios share one query and cache.
 
 The CLI scopes the query to the session's Demo project, item and sample dates. It uses only seed events in that seven-day window to keep later experiment replay out of the baseline. On `phase=ready`, `single_day` and `multi_day` provide distinct viewers and buyers. `purchase_rates` gives ratios from 0 to 1, or `null` for an empty group. `difference_pp` is in percentage points. `funnel` gives the ordered viewer, checkout and buyer counts.
 
@@ -21,19 +21,19 @@ Use the [Markdown chart guide](presentation.md#choose-and-render-a-chart) to sel
 
 The account IDs are stored in the private `cohort_path` receipt for the same session and sample. The checkout experiment reads this cohort automatically. Show only aggregate counts in chat.
 
-For `poll_demo`, resume `analysis onboarding run` to advance sample preparation. For `retry_growth`, repeat the same growth command after `poll_after_ms`. For `action_required`, report the returned blocker. Use `analysis onboarding run` to select another sample before calling `growth` for it.
+For `poll_demo`, resume `analysis onboarding run --session-id <session-id> --with-overview` to advance sample preparation. For `retry_growth`, repeat the same growth command after `poll_after_ms`. For `action_required`, report the returned blocker. Use `analysis onboarding run --with-overview` to select another sample before calling `growth` for it.
 
 Use `--dry-run` only to preview the CLI workflow without querying AE. `cached`, `query_ms`, and `elapsed_ms` report cache use and command timings.
 
 ## Demo overview
 
-For the local V5 picker, follow [Project overview](demo-journey.md#project-overview). The following steps describe the baseline read and the existing Web picker.
+For the local V5 picker, follow [Project overview](demo-journey.md#project-overview). For a Web host advertising `web_demo_overview_card`, follow the ready-card instructions in [Web onboarding](../SKILL.md#web-onboarding). The following presentation is for the Web text fallback.
 
 Start the overview with the localized Demo name and the [sample's opening question](presentation.md#differentiate-the-samples). Use the item, sample dates and time zone from the ready `run` response.
 
-In Web, call `ae-cli analysis onboarding growth --session-id <session-id> --overview --format json`. It returns the baseline and refreshes links and the opening `interaction` in the same call. Reuse a matching ready overview response when available. If the CLI rejects `--overview`, call `growth --session-id <session-id> --format json` followed by one `status --session-id <session-id> --format json` to refresh the opening choices. If the `status` read fails, use the last confirmed ready interaction.
+In Web, use the `growth` object from `run --with-overview` when the response is ready. It carries the baseline, available links and opening `interaction` for the selected sample. On `poll_demo`, resume that same command with the latest session ID after `poll_after_ms`.
 
-Use a ready baseline for the same project, sample, item and date range. Show one finding and one [sample-specific chart](presentation.md#choose-and-render-a-chart). For older CLI versions, build the chart from `purchase_rates` or subtract `checkout_recovery.unpaid_count` from `funnel.checkout` to obtain the remainder of the checkout group. Save the audience recommendation for after the user picks a question. If preparation needs to resume, follow the returned action. If the baseline read remains pending or fails for a confirmed ready sample, show its scope, available links and last confirmed opening choices.
+Use a ready baseline for the same project, sample, item and date range. Show one finding and one [sample-specific chart](presentation.md#choose-and-render-a-chart). Save the audience recommendation for after the user picks a question. If preparation fails, report the returned blocker and retry action.
 
 Link the available Demo dashboard and funnel using `evidence` from the matching overview or ready `run` response. In Web, keep the two routes by value. Use **找出回访未购玩家** and **找出结账未付玩家** for Star Island, and **看看谁在回看通行证** and **找出可召回的通行证玩家** for Season Pass. End with the opening `interaction` in the `options` block.
 

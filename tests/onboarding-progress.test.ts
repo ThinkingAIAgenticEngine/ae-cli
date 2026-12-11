@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { safeJsonParse } from '../src/core/json-utils.js';
-import { onboardingDemoCurrency } from '../src/core/onboarding/contracts.js';
+import { DEMO_PREPARE_OVERVIEW, onboardingDemoCurrency } from '../src/core/onboarding/contracts.js';
 import { isOnboardingProgressHost, verifyAndCompleteProgress, type OnboardingProgress } from '../src/core/onboarding/progress.js';
 import { OnboardingRuntime } from '../src/core/onboarding/runtime.js';
 import { OnboardingStore } from '../src/core/onboarding/session-store.js';
@@ -44,8 +44,9 @@ test('an existing overseas test account can check and start versioned onboarding
           return { state: 'not_started', version: 2 };
         case 'project.plg_demo.context':
           return { business_project: { project_id: 7 }, recommended_sample: 'star-island' };
-        case 'project.plg_demo.ensure':
-          return { status: 'ready', project_id: 40, sample_id: 'star-island', item_id: 'starlight-bundle' };
+        case DEMO_PREPARE_OVERVIEW:
+          assert.deepEqual(input, { sample_id: 'star-island', wait_ms: 0 });
+          return { status: 'ready', project_id: 40, sample_id: 'star-island', item_id: 'starlight-bundle', overview: {} };
         default:
           throw new Error(id);
       }
@@ -185,7 +186,7 @@ function reportFixture(t: TestContext, mode: 'shared' | 'repeat' | 'legacy') {
     ['te_experiment_exposure', 'carl', 'b', null, null], ['demo_coupon_claim', 'bob', '', null, null],
     ['payment_success', 'alice', '', 'order-1', '100'], ['payment_success', 'bob', '', 'order-2', '87.50'],
     ['payment_success', 'bob', '', 'order-2', '87.50'],
-  ], has_more: false };
+  ], has_more: false, afterQuery: undefined as undefined | (() => void) };
   const calls: string[] = [];
   const runtime = new OnboardingRuntime(store, {
     activeHost: () => 'https://other-account.invalid', authenticated: requested => requested === host,
@@ -213,10 +214,12 @@ function reportFixture(t: TestContext, mode: 'shared' | 'repeat' | 'legacy') {
           assert.match(sql, /e\."\$part_date" BETWEEN '2026-11-22' AND '2026-11-25'/);
           assert.ok(sql.includes(`CAST(e.experiment_id AS varchar) = 'exp-example'`));
           assert.ok(sql.includes(`e.demo_run_id = '${runId}'`));
-          assert.ok(sql.includes(`e.currency = '${currency}'`));
+          assert.ok(sql.includes('e.currency FROM'));
           assert.ok(sql.includes('CAST(e.order_id AS varchar)'));
           assert.ok(sql.includes('CAST(e.amount AS varchar)'));
-          return metrics;
+          const rows = metrics.rows.map(row => [...row, currency]);
+          metrics.afterQuery?.();
+          return { rows, has_more: metrics.has_more };
         }
         default:
           throw new Error(id);
@@ -231,14 +234,9 @@ function reportFixture(t: TestContext, mode: 'shared' | 'repeat' | 'legacy') {
 test('one persisted-event query verifies and sums both arms before saving shared Demo completion', async t => {
   const { calls, metrics, verify } = reportFixture(t, 'shared');
   const payment = metrics.rows.splice(5);
-  const pending = await verify();
-  assert.equal(pending.report_status, 'pending');
-  assert.equal(pending.state, 'in_progress');
-  assert.equal(pending.report, undefined);
-  assert.deepEqual(calls, ['status', 'analysis.sql_table.list', 'analysis.sql_table.columns', 'analysis.adhoc.run']);
-
-  metrics.rows.push(...payment);
+  metrics.afterQuery = () => { metrics.rows.push(...payment); metrics.afterQuery = undefined; };
   const summary = await verify();
+  assert.equal((summary.event_verification as { query_attempts: number }).query_attempts, 2);
   assert.equal(summary.report_status, 'ready');
   assert.equal(summary.state, 'completed');
   assert.equal(summary.experiment_url, '/#/atlas/experiment/detail?expId=exp-example&currentProjectId=9');
@@ -248,9 +246,11 @@ test('one persisted-event query verifies and sums both arms before saving shared
     treatment: { assigned: 2, exposed: 2, coupon_claims: 1, buyers: 1, payment_rate: 0.5,
       orders: 1, revenue: 87.5, order_cost: 50, profit: 37.5 },
   } });
-  assert.deepEqual(calls.slice(4), ['status', 'analysis.sql_table.list', 'analysis.sql_table.columns', 'analysis.adhoc.run', 'complete']);
+  assert.deepEqual(calls, ['status', 'analysis.sql_table.list', 'analysis.sql_table.columns', 'analysis.adhoc.run', 'analysis.adhoc.run', 'complete']);
+  const beforeCachedRead = calls.length;
   assert.deepEqual((await verify()).report, summary.report);
   assert.equal(calls.filter(call => call === 'complete').length, 1);
+  assert.deepEqual(calls.slice(beforeCachedRead), ['status']);
 });
 
 test('a truncated or conflicting event query cannot record shared completion', async t => {
@@ -259,7 +259,7 @@ test('a truncated or conflicting event query cannot record shared completion', a
   await assert.rejects(verify(), /did not return a complete result/);
   metrics.has_more = false;
   metrics.rows.push(['payment_success', 'bob', '', 'order-1', '100']);
-  await assert.rejects(verify(), /orders disagree/);
+  await assert.rejects(verify(), /conflicting|more than one order/);
   assert.equal(calls.includes('complete'), false);
 
   progress.experiment_id = 'other-experiment';

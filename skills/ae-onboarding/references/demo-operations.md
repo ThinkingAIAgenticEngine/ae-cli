@@ -67,13 +67,17 @@ For an explicit draft-only request, build the payloads with [experiment-requests
 
 ## Report verified results
 
-After the Receiver accepts the replay, use the same session and run to verify the persisted events and save shared progress:
+Prefer `experiment-launch --include-report` for a confirmed Demo proposal. Its `report_status=ready` response already contains the verified report and records shared completion when owned. Show that response directly without a separate progress or platform report call. Pending integrated runs resume with the same command, flag and IDs after `poll_after_ms`; their saved delay and wait budget are reused.
+
+For an existing launch without the integrated flag, after the Receiver accepts the replay, use the same session and run to verify the persisted events and save shared progress:
 
 ```bash
 ae-cli analysis onboarding progress --session-id <session-id> --run-id <run-id> --include-report --format json
 ```
 
-On `report_status=pending`, wait `poll_after_ms` and retry the same command in the current turn with bounded backoff. On `report_status=ready`, use `report.arms.control`, `report.arms.treatment`, `report.difference_pp`, and `experiment_url`. The report uses the saved assignment counts and verified event results. The command records completion when the run owns the shared round. Use `payment_rate` as a ratio, `buyers` as distinct paying accounts, `orders` as distinct orders, and `order_cost` as the total cost for the arm. A `null` rate means there were no verified exposed users for that arm.
+The command waits internally for up to 25 seconds for persisted events. It queries immediately, then waits one, two, and at most four seconds between queries; it resolves metadata only once during that invocation. If a replay field is present in authorized metadata but temporarily absent from the warehouse query, it retries within the same budget. Permission failures, unrelated query errors, and inconsistent events remain errors. It shares strict event/order/currency validation and a scoped result cache with `experiment-launch --wait-report`. It does not query the platform report unless that optional launch path or an explicit cross-check is requested.
+
+On `report_status=pending`, wait `poll_after_ms` and retry the same command in the current turn with bounded backoff. On `report_status=ready`, use `report.arms.control`, `report.arms.treatment`, `report.difference_pp`, and `experiment_url`. The report uses the saved assignment counts and verified event results. `event_verification.cache_hit` indicates a cache hit, with zero current-invocation event queries and elapsed verification time. Pending results are not cached. The command records completion when the run owns the shared round. Use `payment_rate` as a ratio, `buyers` as distinct paying accounts, `orders` as distinct orders, and `order_cost` as the total cost for the arm. A `null` rate means there were no verified exposed users for that arm.
 
 If the launch already returned `persistence_verified=true` and `event_verification.state=verified` from an explicit `--wait-report` call, reuse its `results` and `experiment_url`. Use `platform_report.state` to disclose report readiness. For a versioned round, record [shared completion](onboarding_run.md#shared-progress) if it still needs to be saved. If that explicit launch reports `event_verification.state=pending`, resume it with the same IDs and flags after `poll_after_ms`. Investigate an event verification error before showing the completion choices.
 
@@ -130,4 +134,4 @@ Open the host's single-choice control with **Continue the demo**, **Connect my d
 
 ### Choose another sample
 
-List both available samples. Put the current sample last, label it **Just tried**, and keep it selectable. Use the same session and run `ae-cli analysis onboarding run --session-id <session-id> --choice demo --sample <sample-id> --format json` after selection. Present the new overview as a new round and retain the prior report in the conversation.
+List both available samples. Put the current sample last, label it **Just tried**, and keep it selectable. Use the same session and run `ae-cli analysis onboarding run --session-id <session-id> --choice demo --sample <sample-id> --with-overview --format json` after selection. Present the new overview as a new round and retain the prior report in the conversation.

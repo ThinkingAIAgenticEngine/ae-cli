@@ -8,7 +8,7 @@ import { localDataUpload } from '../local-data-upload-client.js';
 import { getActiveHost } from '../config.js';
 import { peekCliToken, getCliToken, validateCliTokenOnServer } from '../cli-token.js';
 import { assertCredentialsReadable, loadCliToken, getActiveCredential } from '../secure-store.js';
-import { executeCapability } from '../capability-api.js';
+import { executeCapability, CapabilityGatewayError } from '../capability-api.js';
 import { pollDeviceToken, openBrowser, buildVerificationUrl, type PollResult, type DeviceAuthorizeResponse } from '../device-auth.js';
 import { authorizeLoginDevice, resolveDeviceSessionRoute } from '../login-device-flow.js';
 import { fetchCliConfig } from '../compat-check.js';
@@ -20,17 +20,37 @@ import { cliEntrySource, isProductionWebsiteOrigin, OVERSEAS_TEST_MARKETS, OVERS
 import { createBootstrap, readBootstrap, claimBootstrapDevice, bootstrapOrigin, trustedProductHost, type BootstrapState } from './bootstrap-client.js';
 import { verifyWebsiteLoginIdentity } from './website-login-identity.js';
 import { OnboardingStore } from './session-store.js';
-import { runOnboardingGrowth } from './growth.js';
+import { runOnboardingGrowth, type OverviewSelection } from './growth.js';
 import { runOnboardingExperimentLaunch } from './experiment-launch.js';
 import { readOnboardingExperimentPlan, readyDemoScope, runOnboardingExperimentPlan } from './experiment-plan.js';
 import { identifyWorkspaceProjects } from './workspace-projects.js';
 import { onboardingDemoOverview, onboardingEvidenceLinks, onboardingInteraction } from './interaction.js';
 import { onboardingBrowserPolicy, readBrowserMode, type OnboardingBrowserReceipt, type OnboardingBrowserTarget } from './browser-policy.js';
-import { DEMO_CONTEXT, DEMO_ENSURE, DEMO_STATUS, DEMO_SAMPLE_IDS, RUN_BUDGET_MS, NETWORK_BUDGET_MS,
+import { DEMO_CONTEXT, DEMO_STATUS, DEMO_ENSURE, DEMO_PREPARE_OVERVIEW, DEMO_SAMPLE_IDS, RUN_BUDGET_MS, NETWORK_BUDGET_MS,
   OVERSEAS_TEST_PRODUCT_HOSTNAME, US_ONBOARDING_LANGUAGE, UUID_PATTERN, isUsOnboarding, onboardingDemoCurrency,
-  type OnboardingAction, type OnboardingInput, type LocalSession, type ReadyDemoScope } from './contracts.js';
+  type OnboardingAction, type OnboardingInput, type LocalSession } from './contracts.js';
 
 const DEMO_OVERVIEW_BUDGET_MS = 12_000;
+const DEMO_OVERVIEW_MAX_WAIT_MS = 8_000;
+const DEMO_POLL_MS = 2000;
+
+interface OverviewAttempt {
+  signal: AbortSignal;
+  remainingMs(): number;
+  selection?: OverviewSelection;
+  legacy?: boolean;
+}
+
+function isOverviewRow(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function overviewPollDelay(demo: { status?: string; overview?: unknown; poll_after_ms?: number }): number {
+  if (demo.status === 'action_required' || (demo.status === 'ready' && isOverviewRow(demo.overview))) return 0;
+  const delay = demo.poll_after_ms;
+  if (typeof delay === 'number' && Number.isSafeInteger(delay) && delay > 0) return delay;
+  return DEMO_POLL_MS;
+}
 
 /** Reuse auth login navigation; reverse proxies may put an internal origin in Agent URL metadata. */
 export function agentVerificationUrl(base: string, authorization: DeviceAuthorizeResponse, language?: AeRegistrationLanguage): string {
@@ -150,46 +170,33 @@ export class OnboardingRuntime {
   }
 
   async invoke(action: OnboardingAction, input: OnboardingInput): Promise<Record<string, unknown>> {
-    if (action === 'run' && input.with_overview && !this.dependencies.webConversation) {
-      return this.runWithOverview(input);
-    }
-    return this.invokeStep(action, input);
+    return action === 'run' ? this.run(input) : this.invokeStep(action, input);
   }
 
-  private async runWithOverview(input: OnboardingInput): Promise<Record<string, unknown>> {
+  private async run(input: OnboardingInput): Promise<Record<string, unknown>> {
     const deadline = AbortSignal.timeout(DEMO_OVERVIEW_BUDGET_MS);
-    let selection: { demo: ReadyDemoScope; credentialKey: string } | undefined;
-    const captureSelection = (demo: ReadyDemoScope, credentialKey: string) => { selection = { demo, credentialKey }; };
-    let result = await this.invokeStep('run', input, undefined, captureSelection);
-    while (!deadline.aborted && result.next_action === 'poll_demo' && typeof result.session_id === 'string'
-        && typeof result.poll_after_ms === 'number' && result.poll_after_ms > 0) {
-      try {
-        await wait(result.poll_after_ms, undefined, { signal: deadline });
-      } catch (error) {
-        if (deadline.aborted) return result;
-        throw error;
-      }
-      const next = await this.invokeStep('run', { ...input, session_id: result.session_id, choice: undefined, sample: undefined },
-        deadline, captureSelection);
-      if (deadline.aborted && next.next_action === 'retry_onboarding') return result;
-      result = next;
+    const endsAt = performance.now() + DEMO_OVERVIEW_BUDGET_MS;
+    const overview: OverviewAttempt = {
+      signal: deadline,
+      remainingMs: () => Math.max(0, Math.floor(endsAt - performance.now())),
+    };
+    const web = this.dependencies.webConversation;
+    const result = await this.invokeStep('run', input, overview);
+    if (!input.with_overview || result.phase !== 'ready' || result.next_action !== 'offer_growth_questions') return result;
+    const selection = overview.selection;
+    if ((!selection && !overview.legacy) || typeof result.session_id !== 'string' || typeof result.host !== 'string') {
+      throw new Error('AE did not return a complete Demo overview.');
     }
-    if (deadline.aborted || !selection || result.phase !== 'ready' || typeof result.session_id !== 'string'
-        || typeof result.host !== 'string') return result;
 
     // The preparation step has released the session lock. Growth revalidates the selected scope under its own lock.
-    try {
-      const growth = await runOnboardingGrowth(this.store, this.dependencies, { session_id: result.session_id, host: result.host },
-        false, { signal: deadline, ...selection });
-      if (growth.phase === 'ready') return { ...result, growth };
-    } catch {
-      // Keep the ready preparation receipt so the caller can recover with a standalone growth read.
-    }
-    return result;
+    const growth = await runOnboardingGrowth(this.store, this.dependencies, { session_id: result.session_id, host: result.host, overview: web },
+      false, selection);
+    if (growth.phase === 'ready') return { ...result, growth: web ? { ...growth, host: null } : growth };
+    return { ...result, phase: growth.phase, next_action: growth.phase === 'pending' ? 'poll_demo' : growth.next_action,
+      poll_after_ms: growth.poll_after_ms, message: growth.message };
   }
 
-  private async invokeStep(action: OnboardingAction, input: OnboardingInput, deadline?: AbortSignal,
-    captureSelection?: (demo: ReadyDemoScope, credentialKey: string) => void): Promise<Record<string, unknown>> {
+  private async invokeStep(action: OnboardingAction, input: OnboardingInput, overview?: OverviewAttempt): Promise<Record<string, unknown>> {
     if (action === 'progress' || action === 'progress-preview') {
       if (input.include_report) {
         const { session_id: sessionId, run_id: runId } = input;
@@ -231,7 +238,21 @@ export class OnboardingRuntime {
       return runOnboardingExperimentPlan(this.store, this.dependencies, input, action === 'experiment-plan-preview');
     }
     if (action === 'experiment-launch' || action === 'experiment-launch-preview') {
-      return runOnboardingExperimentLaunch(this.store, this.dependencies, input, action === 'experiment-launch-preview');
+      const launch = await runOnboardingExperimentLaunch(this.store, this.dependencies, input, action === 'experiment-launch-preview');
+      if (!input.include_report || action === 'experiment-launch-preview' || launch.phase !== 'complete'
+          || (launch.replay as { status?: string } | undefined)?.status !== 'receiver_accepted') return launch;
+      try {
+        const report = await verifyOnboardingExperimentReport(this.store, this.dependencies, String(launch.host),
+          input.session_id!, input.run_id!, true);
+        const ready = report.report_status === 'ready';
+        return { ...launch, ...report, phase: ready ? 'complete' : report.report_status === 'pending' ? 'pending' : 'action_required',
+          persistence_verified: ready, next_action: ready ? 'show_experiment_report'
+            : report.report_status === 'pending' ? 'resume_experiment_launch' : 'inspect_experiment_results' };
+      } catch (error) {
+        return { ...launch, phase: 'action_required', failed_stage: 'verify_experiment_results', next_action: 'inspect_experiment_results',
+          error: { message: error instanceof Error ? error.message : 'The Demo report could not be verified.',
+            ...(error instanceof CapabilityGatewayError ? { code: error.code, meta: error.meta } : {}) } };
+      }
     }
     const browserMode = readBrowserMode(input.browser);
     const webConversation = this.dependencies.webConversation;
@@ -289,7 +310,7 @@ export class OnboardingRuntime {
       actions: webConversation ? ['read_project_state', 'choose_demo', 'prepare_demo']
         : ['resolve_trusted_host', 'resolve_account_host', 'authorize_cli', 'read_project_state', 'choose_demo_or_business', 'prepare_demo_or_connect_sdk'],
       browser_mode: browserMode,
-      capabilities: [DEMO_CONTEXT, DEMO_ENSURE, DEMO_STATUS], requires_node: '>=20' };
+      capabilities: [DEMO_CONTEXT, DEMO_PREPARE_OVERVIEW, DEMO_ENSURE, DEMO_STATUS], requires_node: '>=20' };
     if (!session && action === 'status' && (!host || !this.dependencies.authenticated(host))) return { host: host ?? null, project_id: null, phase: 'not_started', next_action: 'run_onboarding', poll_after_ms: 0 };
     const newSession = (market?: string): LocalSession => ({ schema_version: 1, id: crypto.randomUUID(), host,
       browser: browserMode,
@@ -316,7 +337,7 @@ export class OnboardingRuntime {
     let current = session;
     const startedAt = this.dependencies.now();
     const controller = new AbortController();
-    const signal = deadline ? AbortSignal.any([deadline, controller.signal]) : controller.signal;
+    const signal = controller.signal;
     const timer = setTimeout(() => controller.abort(), RUN_BUDGET_MS);
     timer.unref();
     const network = async <T>(operation: (signal: AbortSignal) => Promise<T>): Promise<T> => {
@@ -405,11 +426,11 @@ export class OnboardingRuntime {
         const contextRead = enteringDemo ? readDemoContext().then(value => ({ value }), error => ({ error })) : undefined;
         const [compatibility, initialProgress] = await Promise.all([
           action === 'run' ? network(signal => this.dependencies.compatibility(accountHost, signal)) : undefined,
-          versioned && action === 'run' ? readProgress(this.dependencies, accountHost, deadline) : undefined,
+          versioned && action === 'run' ? readProgress(this.dependencies, accountHost) : undefined,
         ]);
         let progress = initialProgress;
         if (progress?.state === 'not_started' && input.choice === 'demo' && !loginChangedCredential) {
-          progress = await writeProgress(this.dependencies, current.host!, 'start', { version: progress.version }, deadline);
+          progress = await writeProgress(this.dependencies, current.host!, 'start', { version: progress.version });
         }
         if (progress?.state === 'in_progress' && progress.journey_id !== current.journey_id) {
           current = { ...current, id: crypto.randomUUID(), journey_id: progress.journey_id,
@@ -452,17 +473,50 @@ export class OnboardingRuntime {
           } } : {}),
         };
         if (current.choice === 'demo' && current.sample_id) {
-          const prepareDemo = () => network(signal => this.dependencies.capability(current.host!, action === 'run' ? DEMO_ENSURE : DEMO_STATUS,
-            { sample_id: current.sample_id }, signal));
-          let demo = await prepareDemo();
-          if (action === 'run' && demo?.status === 'initialized') {
-            // Initialization does not send events. Advance it and check ingestion before returning a poll delay.
+          const sampleId = current.sample_id;
+          let response;
+          if (overview) {
             try {
-              demo = await prepareDemo();
-              if (demo?.status === 'uploaded') demo = await prepareDemo();
-            } catch (error: any) {
-              if (!signal.aborted && error?.name !== 'AbortError' && error?.name !== 'TimeoutError') throw error;
+              do {
+                // Preflight may use the overview budget. Submit once without waiting so preparation can still start.
+                const waitMs = !input.with_overview || overview.signal.aborted ? 0
+                  : Math.min(DEMO_OVERVIEW_MAX_WAIT_MS, Math.max(0, overview.remainingMs() - 500));
+                if (response && !waitMs) break;
+                const next = await network(requestSignal => this.dependencies.capability(accountHost, DEMO_PREPARE_OVERVIEW,
+                  { sample_id: sampleId, wait_ms: waitMs }, waitMs ? AbortSignal.any([requestSignal, overview.signal]) : requestSignal));
+                if (next?.sample_id !== sampleId) throw new Error('AE did not return the selected Demo overview.');
+                response = next;
+                const delay = overviewPollDelay(response);
+                if (!waitMs || !delay || delay >= overview.remainingMs()) break;
+                await wait(delay, undefined, { signal: overview.signal });
+              } while (!overview.signal.aborted && overview.remainingMs() > 0);
+            } catch (error) {
+              if (!response && error instanceof CapabilityGatewayError && error.code === 'CAPABILITY_NOT_FOUND') {
+                overview.legacy = true;
+                const ensure = () => network(requestSignal => this.dependencies.capability(accountHost, DEMO_ENSURE,
+                  { sample_id: sampleId }, requestSignal));
+                response = await ensure();
+                if (response?.status === 'initialized') {
+                  try {
+                    response = await ensure();
+                    if (response?.status === 'uploaded') response = await ensure();
+                  } catch (retryError) {
+                    if (!(retryError instanceof Error && ['AbortError', 'TimeoutError'].includes(retryError.name))) throw retryError;
+                  }
+                }
+                if (response?.sample_id !== sampleId) throw new Error('AE did not confirm the selected Demo sample.');
+              } else if (!overview.signal.aborted || !(error instanceof Error && ['AbortError', 'TimeoutError'].includes(error.name))) {
+                throw error;
+              }
             }
+          } else {
+            response = await network(signal => this.dependencies.capability(accountHost, DEMO_STATUS, { sample_id: sampleId }, signal));
+          }
+          const { overview: rawOverview, ...publicDemo } = response ?? {};
+          const demo = response ? publicDemo : undefined;
+          const overviewDelay = overview && !overview.legacy && response ? overviewPollDelay(response) : 0;
+          if (response && overview && this.dependencies.credentialKey(accountHost) !== current.credential_key) {
+            throw new Error('The active CLI account changed during Demo preparation.');
           }
           if (action === 'run') {
             const scope = readyDemoScope(demo, current);
@@ -477,11 +531,11 @@ export class OnboardingRuntime {
             else delete current.ready_demo;
             this.store.save(current);
           }
-          if (action === 'run' && progress?.state === 'in_progress' && current.ready_demo) {
+          if (action === 'run' && progress?.state === 'in_progress' && current.ready_demo && !overviewDelay) {
             try {
               await writeProgress(this.dependencies, current.host!, 'check_demo', {
                 demo_project_id: current.ready_demo.project_id,
-              }, deadline);
+              }, input.with_overview && overview && !overview.signal.aborted ? overview.signal : undefined);
             } catch (error: any) {
               if (error?.code !== 'PLG_DEMO_LICENSE_REQUIRED') throw error;
               return summary({ ...account, demo, demo_project_id: current.ready_demo.project_id,
@@ -489,16 +543,20 @@ export class OnboardingRuntime {
                 message: error.message, poll_after_ms: 0 });
             }
           }
+          if (overview && input.with_overview && current.ready_demo && current.credential_key && isOverviewRow(rawOverview)) {
+            overview.selection = { demo: current.ready_demo, credentialKey: current.credential_key, row: rawOverview, evidence: demo?.evidence };
+          }
           const sample = DEMO_SAMPLE_IDS.find(id => id === current.sample_id);
-          if (current.ready_demo && current.credential_key) captureSelection?.(current.ready_demo, current.credential_key);
-          const expiryNotice = !webConversation && demo?.status === 'ready' ? demoExpiryNotice(demo.demo_expires_at) : undefined;
+          const ready = demo?.status === 'ready' && !overviewDelay;
+          const needsAttention = demo?.status === 'action_required';
+          const expiryNotice = !webConversation && ready ? demoExpiryNotice(demo.demo_expires_at) : undefined;
           return summary({ ...account, demo, samples: context.samples, demo_project_id: demo?.project_id ?? null,
             ...(expiryNotice ? { demo_expiry_notice: expiryNotice } : {}),
-            ...(demo?.status === 'ready' && sample ? { demo_overview: onboardingDemoOverview(sample, current.demo_visits?.[sample] ?? 1) } : {}),
+            ...(ready && sample ? { demo_overview: onboardingDemoOverview(sample, current.demo_visits?.[sample] ?? 1) } : {}),
             evidence: onboardingEvidenceLinks(demo?.evidence, demo?.project_id, webConversation ? undefined : current.host),
-            phase: demo?.status === 'ready' ? 'ready' : demo?.status === 'action_required' ? 'action_required' : 'pending',
-            next_action: demo?.status === 'ready' ? 'offer_growth_questions' : demo?.status === 'action_required' ? 'inspect_demo_preparation' : 'poll_demo',
-            poll_after_ms: demo?.status === 'ready' || demo?.status === 'action_required' ? 0 : 2000 });
+            phase: ready ? 'ready' : needsAttention ? 'action_required' : 'pending',
+            next_action: ready ? 'offer_growth_questions' : needsAttention ? 'inspect_demo_preparation' : 'poll_demo',
+            poll_after_ms: ready || needsAttention ? 0 : overviewDelay || DEMO_POLL_MS });
         }
         if (!webConversation && current.choice === 'business') {
           if (!boundProject) return summary({ ...account, phase: 'waiting_user',

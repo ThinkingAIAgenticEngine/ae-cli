@@ -46,7 +46,7 @@ For a confirmed existing US account, use the website command above with `--regio
 
 ## Shared progress
 
-In a local Agent, use `onboarding_progress` from the current sign-in or resume `run` for the same confirmed account, host and session when it reports `not_started`, `in_progress`, `completed` or `disabled`. If that result is missing or `unavailable`, run `ae-cli analysis onboarding progress --format json` with `--host <AE_HOST>` when the host is known. In Web, use `ae-cli analysis onboarding progress --format json` to read the signed-in account's current version. When the user enters the Demo, `run --choice demo` starts or resumes the shared round. Retain the latest `session_id` returned by `run`.
+In a local Agent, use `onboarding_progress` from the current sign-in or resume `run` for the same confirmed account, host and session when it reports `not_started`, `in_progress`, `completed` or `disabled`. If that result is missing or `unavailable`, run `ae-cli analysis onboarding progress --format json` with `--host <AE_HOST>` when the host is known. In Web, use `ae-cli analysis onboarding progress --format json` to read the signed-in account's current version. When the user enters the Demo, `run --choice demo --with-overview` starts or resumes the shared round. Retain the latest `session_id` returned by `run`.
 
 - `not_started` offers the current Demo. `in_progress` resumes it. `completed` routes returning users to their ordinary AE task.
 - If the response has a bound `run_id`, reuse it. If a different conversation owns that run, use the existing run's report and wait for its replay checkpoint. Continue experiment launch from its original session if the checkpoint is still missing.
