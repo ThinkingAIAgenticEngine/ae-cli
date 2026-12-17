@@ -70,26 +70,6 @@ const errors: Readonly<Record<string, Explanation>> = {
     "You do not have permission to manage this automation.",
     "Ask the task creator or a workspace administrator to perform this action.",
   ],
-  AUTOMATION_THING_BINDING_CONFLICT: [
-    "The automation's linked Thing changed before the update was saved.",
-    "Run ae-cli automation get to review the current binding before trying again.",
-  ],
-  AUTOMATION_TASK_THING_EDIT_FORBIDDEN: [
-    "You do not have permission to change the task's linked Thing.",
-    "Use an editable workspace and ask the automation creator to make this change.",
-  ],
-  AUTOMATION_TASK_THING_FORBIDDEN: [
-    "You do not have permission to link the Thing or run this task with it.",
-    "Only the task creator can change the binding. Check whether the acting user is a Thing assignee or collaborator.",
-  ],
-  AUTOMATION_TASK_THING_UNAVAILABLE: [
-    "The selected or linked Thing is unavailable.",
-    "Check that the Thing is accessible in the automation's workspace.",
-  ],
-  AUTOMATION_TASK_THING_ARCHIVED: [
-    "The selected or linked Thing is archived.",
-    "Choose an active Thing in the automation's workspace.",
-  ],
   AUTOMATION_RUN_FORBIDDEN: [
     "You do not have permission to run this automation.",
     "Ask a workspace administrator to check your run permission.",

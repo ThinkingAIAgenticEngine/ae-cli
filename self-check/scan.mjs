@@ -42,7 +42,6 @@ const DOMAIN_TO_SKILL = {
   'te-audience': 'ae-analysis',
   'te-common': 'ae-analysis',
   'te-engage': 'ae-engage',
-  'te-experiment': 'ae-experiment',
   'te-dataops': 'ae-dataops',
   'te-community': 'ae-community',
   'te-kb': 'ae-kb',
@@ -70,7 +69,6 @@ const GROUPED_DOC_SKILLS = new Set([
 const INLINE_DOC_DOMAINS = new Set(['memory', 'workspace', 'things']);
 const COMMAND_SKILL_OVERRIDES = [
   { pathPrefix: 'src/commands/te-analysis/global/', skill: 'ae-analysis-global' },
-  { pathPrefix: 'src/commands/te-analysis/member-invitation/', skill: 'ae-onboarding' },
 ];
 
 // ---------- Result collection ----------

@@ -22,7 +22,7 @@ Memory uses the already implemented `/api/cli/memory/v2` contract. Automation us
 - Authentication: the existing dedicated AE CLI token only. Do not reuse browser session cookies or add another credential.
 - Success envelope: `{ "ok": true, "data": ... }`.
 - Error envelope: `{ "ok": false, "error": { "type": "auth|permission|validation|not_found|api", "code": "...", "message": "...", "details": ... } }` with optional `details` and an appropriate non-2xx HTTP status.
-- CLI error messages are English. For shared space creation, task lookup and readiness checks, the CLI translates localized service errors by stable code and error type. Business data retains its original language.
+- CLI error messages are English. The server translates domain errors by stable code at the Workspace CLI boundary; shared Web/domain messages and business data retain their original language.
 - Local input failures use `validation`. The CLI preserves recognized server error types, codes, hints, and optional details. HTTP 401/403 take precedence as `auth`/`permission`; without a recognized type, 400/413/422 map to `validation`, 404 to `not_found`, and other statuses to `api`.
 - For JSON API responses, an HTTP 200 `ok:false` envelope is still a failure. Malformed error envelopes fail with `WORKSPACE_INVALID_RESPONSE` without echoing their contents. Raw asset downloads retain their file bytes.
 - Every response containing user or workspace data must use private no-store cache semantics.
@@ -59,11 +59,9 @@ The resolved response contains at least:
 | `workspace get` | `GET /agent-spaces/:id` |
 | `workspace current` | `GET /target` |
 | `workspace create` | `POST /agent-spaces` |
-| `workspace provision show --task-id <id>` | `GET /provision/tasks/:id` |
-| `workspace ready --workspace-id <id>` | `GET /agent-spaces/:id/ready` |
 | `workspace migration copy` | `GET /migration/source-inventory`, `GET /migration/targets`, `POST /migration/preflight`, `POST /migration/tasks` |
 | `workspace migration show` / `retry` | `GET /migration/tasks/:id`, `POST /migration/tasks/:id/retry` |
-| `workspace provision retry --task-id <id>` | `POST /provision/tasks/:id/retry` |
+| `workspace provision show` / `retry` | `GET /provision/tasks/:id`, `POST /provision/tasks/:id/retry` |
 | `workspace update` | `PATCH /agent-spaces/:id` |
 | `workspace delete` | `DELETE /agent-spaces/:id` |
 | `workspace recover` | `POST /agent-spaces/:id/recover` |
@@ -89,11 +87,7 @@ All paths in the table are relative to `/api/cli/workspace/v1`.
 
 ## Write Semantics
 
-Shared creation requires `root` or `agent_admin` and sufficient company and cluster capacity. HTTP 409 `SHARED_SANDBOX_BUDGET_EXCEEDED` reports an insufficient sandbox budget.
-
-- `workspace create` defaults to personal creation. For `--type shared`, a company administrator supplies `--owner-id` (active Agent user in the same company) and `--idempotency-key` (UUID). The request sends `ownerId`, `idempotencyKey`, `type: "shared"`, `name`, optional `description` and `operationSource: "ae_cli"`. Retain the same key when replaying that request. The response identifies `space.id`, `task.id` and `reused`.
-- Idempotency keys are scoped to a company. Replaying a creation request returns the same space and task without reserving more capacity if the shared space still exists, deletion has not started, the owner remains active and the current owner ID, name and description match the request. If the space was renamed or any of these fields changed, replaying the original request returns HTTP 409 `SHARED_AGENT_SPACE_OPERATION_CONFLICT`.
-- Provisioning reads require an explicit ID and skip active-member target resolution. Task lookup requires a same-company administrator. A space member or same-company administrator may check a shared space by ID. Each read returns server-calculated `ready`, `space`, `sandboxStatus` and `task` (nullable by space ID). Check the boolean before using the provisioned space. Older services may reject shared creation or return 404 for the read routes.
+- `workspace create` defaults to the original personal-space request. Company administrators can explicitly request `--type shared` with a same-company owner and a stable UUID idempotency key. Provisioning returns a durable task and the allocated space ID.
 - `workspace migration copy` discovers or previews by default in scripts. Submission requires the exact reviewed plan ID, source, target, explicit categories and confirmation. Stale plans require another review. Use the task ID returned by the service. Migration task IDs are UUIDs and provisioning task IDs are opaque identifiers.
 - `workspace recover` retries the unavailable runtime for an active AgentSpace. It does not undo archival or deletion.
 - Capability updates require the non-negative `revision` returned by `workspace capability list`; stale revisions must return a conflict.

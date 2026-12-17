@@ -1,6 +1,6 @@
 import type { Command, Flag, RuntimeContext } from '../../framework/types.js';
 import { CliValidationError } from '../../core/errors.js';
-import { buildWorkspaceCliUrl, requestWorkspaceProvision, requestWorkspaceTaskApi, WORKSPACE_CLI_BASE_PATH } from './client.js';
+import { buildWorkspaceCliUrl, requestWorkspaceTaskApi, WORKSPACE_CLI_BASE_PATH } from './client.js';
 import { queryPath, WORKSPACE_SERVICE } from './shared.js';
 
 export const uuidPattern = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$';
@@ -31,7 +31,7 @@ function taskCommand(resource: 'migration' | 'provision', action: 'show' | 'retr
   return {
     service: WORKSPACE_SERVICE, resource, command: action,
     description: retry ? (copy ? 'Retry eligible failures in the same copy task' : 'Resume the failed creation of the same shared AgentSpace') :
-      (copy ? 'Show copy counts, reasons and batch history' : 'Read shared AgentSpace creation status, readiness and failure reason as a company administrator'),
+      (copy ? 'Show copy counts, reasons and batch history' : 'Show shared AgentSpace initialization status and failure reason'),
     risk: retry ? 'write' : 'read', flags,
     validate(ctx) {
       if (paginated && ['afterBatch', 'limit'].some(key => ctx.optionalNum(key) !== undefined && !Number.isSafeInteger(ctx.optionalNum(key))))
@@ -43,7 +43,7 @@ function taskCommand(resource: 'migration' | 'provision', action: 'show' | 'retr
     },
     execute(ctx) {
       const { method, path, body } = request(ctx);
-      return copy ? requestWorkspaceTaskApi(ctx, method, path, body) : requestWorkspaceProvision(ctx, method, path, body);
+      return requestWorkspaceTaskApi(ctx, method, path, body);
     },
   };
 }

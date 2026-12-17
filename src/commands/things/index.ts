@@ -1,3 +1,4 @@
+import { thingRunBinding } from "./run-binding.js";
 import { parityActions } from "./parity-actions.js";
 import {
   collectThingDetail,
@@ -10,6 +11,8 @@ import type { Command, Flag, RuntimeContext } from "../../framework/types.js";
 import { requestThings, thingsUrl } from "./client.js";
 import { CapabilityGatewayError } from "../../core/capability-api.js";
 import { CliValidationError } from "../../core/errors.js";
+
+export { thingRunBinding };
 
 const targetFlags: Flag[] = [
   {
@@ -767,6 +770,7 @@ async function remind(ctx: RuntimeContext, dryRun: boolean) {
 }
 
 thingsCommands.push(
+  thingRunBinding,
   {
     service: "things",
     command: "remind",

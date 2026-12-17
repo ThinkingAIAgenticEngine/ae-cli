@@ -128,7 +128,6 @@ const configFlags = [
     "Agent reasoning depth: adaptive (default on create), low, medium, high, max. Adaptive clears the override; Team ignores this flag.",
   ),
   flag("reuse-conversation", "Agent: true | false", "json"),
-  flag("thing-id", "Thing ID in the same workspace to link to a single-Agent automation"),
   {
     ...flag("scope", "Team data scope JSON; null clears it", "json"),
     sensitive: true,
@@ -181,20 +180,6 @@ export function configuration(
   if (ctx.bool("clearMessage")) {
     if (ctx.str("message")) throw new Error("Use --message or --clear-message");
     result.message = "";
-  }
-  const thingId = ctx.str("thingId");
-  const hasThingId = ctx.has?.("thingId") ?? Boolean(thingId);
-  const clearThing = ctx.bool("clearThing");
-  if (hasThingId || clearThing) {
-    if (targetType !== "agent")
-      throw new CliValidationError("Thing linking requires a single-Agent automation.");
-    if (create && clearThing)
-      throw new CliValidationError("--clear-thing is only available on update.");
-    if (hasThingId && clearThing)
-      throw new CliValidationError("Use --thing-id or --clear-thing, not both.");
-    if (hasThingId && !/^[A-Za-z0-9_-]{1,191}$/.test(thingId))
-      throw new CliValidationError("--thing-id must be a valid Thing ID.");
-    result.primaryThingId = clearThing ? null : thingId;
   }
   if (create && ctx.str(targetType === "agent" ? "teamId" : "agentId"))
     throw new Error("Specify only the selected target ID");
@@ -515,27 +500,6 @@ function withDryRun(path: string) {
   return `${path}${path.includes("?") ? "&" : "?"}dryRun=true`;
 }
 
-async function withExpectedThingBinding(
-  ctx: RuntimeContext,
-  path: string,
-  body: Record<string, unknown>,
-) {
-  const task = await request(ctx, "GET", path);
-  if (!task.thingBinding)
-    throw new CliApiError("This server does not expose automation Thing bindings.", {
-      code: "AUTOMATION_THING_BINDING_UNSUPPORTED",
-      hint: "Select a host that supports automation Thing binding.",
-    });
-  const token = task.thingBinding.editToken;
-  if (typeof token !== "string" || !token)
-    throw new PermissionError(
-      "You do not have permission to change the task's linked Thing.",
-      "AUTOMATION_TASK_THING_EDIT_FORBIDDEN",
-      "Use an editable workspace and ask the automation creator to make this change.",
-    );
-  return { ...body, expectedThingBinding: token };
-}
-
 function redactedPreview(method: string, path: string, body?: unknown) {
   return {
     method,
@@ -675,11 +639,7 @@ const actions: Action[] = [
     command: "update",
     method: "PATCH",
     suffix: (c) => `/${key(c, "id")}`,
-    flags: [
-      idFlag,
-      ...configFlags,
-      flag("clear-thing", "Remove the linked Thing from a single-Agent automation", "boolean"),
-    ],
+    flags: [idFlag, ...configFlags],
     body: (c) => configuration(c, false),
     typed: true,
   },
@@ -892,7 +852,7 @@ export const automationCommands: Command[] = actions.map((a) => ({
       throw new CliValidationError(
         "--form-link requires --trigger-type signal and --dry-run.",
       );
-    const requestBody: Record<string, unknown> | undefined = body && {
+    const requestBody = body && {
       ...body,
       ...(signalCreate
         ? ctx.str("idempotencyKey")
@@ -923,9 +883,7 @@ export const automationCommands: Command[] = actions.map((a) => ({
           ctx,
           a.method,
           withDryRun(path) + (formLink ? "&formLink=true" : ""),
-          a.command === "update" && requestBody?.primaryThingId !== undefined
-            ? await withExpectedThingBinding(ctx, path, requestBody)
-            : requestBody,
+          requestBody,
         )),
         ...ignoredEffortReceipt(ctx),
       },
@@ -967,13 +925,11 @@ export const automationCommands: Command[] = actions.map((a) => ({
         ctx,
         a.method,
         path,
-        a.command === "update" && body?.primaryThingId !== undefined
-          ? await withExpectedThingBinding(ctx, path, body)
-          : body && {
-              ...body,
-              ...(creationKey ? { idempotencyKey: creationKey } : {}),
-              ...(commandId ? { commandId } : {}),
-            },
+        body && {
+          ...body,
+          ...(creationKey ? { idempotencyKey: creationKey } : {}),
+          ...(commandId ? { commandId } : {}),
+        },
       );
     } catch (error) {
       if (creationKey && error instanceof TeAgentApiError)

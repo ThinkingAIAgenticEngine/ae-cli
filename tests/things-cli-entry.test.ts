@@ -29,6 +29,12 @@ assert.equal(result.ok, true);
 assert.equal(result.data.method, "POST");
 assert.equal(result.data.body.payload, "[REDACTED]");
 assert.ok(!output.includes("PRIVATE_DRY_RUN_BODY"));
+const current = JSON.parse(execFileSync(process.execPath, [
+  "--import", "tsx", "src/index.ts", "--no-update-check", "--host", "http://127.0.0.1:1",
+  "--format", "json", "--dry-run", "things", "run", "binding",
+], { encoding: "utf8", timeout: 60000 }));
+assert.equal(current.data.method, "GET");
+assert.match(current.data.url, /\/things\/v1\/current-run$/);
 const contextOutput = execFileSync(
   process.execPath,
   [

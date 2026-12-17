@@ -27,7 +27,6 @@ import { taskList } from './task/list.js';
 import { taskManage } from './task/manage.js';
 import { taskSave } from './task/save.js';
 import { taskStats } from './task/stats.js';
-import { taskTestSend } from './task/test-send.js';
 import { taskUserDetailExport } from './user-detail/export.js';
 
 const commands: Command[] = [
@@ -36,7 +35,6 @@ const commands: Command[] = [
   taskStats,
   taskBuildSaveGuide,
   taskSave,
-  taskTestSend,
   taskManage,
   taskEffectQuery,
   dataDetailQuery,
@@ -91,7 +89,6 @@ export { taskList } from './task/list.js';
 export { taskManage } from './task/manage.js';
 export { taskSave } from './task/save.js';
 export { taskStats } from './task/stats.js';
-export { taskTestSend } from './task/test-send.js';
 export { taskUserDetailExport } from './user-detail/export.js';
 
 export default commands;

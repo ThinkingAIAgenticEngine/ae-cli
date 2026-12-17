@@ -8,7 +8,7 @@ export const updateWorkspaceMember: Command = {
   resource: 'member',
   command: 'update',
   description: 'Change a shared AgentSpace member role',
-  flags: [...workspaceTargetFlags, { name: 'user-id', type: 'string', required: true, desc: 'Member user ID' }, { name: 'role', type: 'string', required: true, desc: 'ADMIN | MEMBER | VIEWER' }],
+  flags: [...workspaceTargetFlags, { name: 'user-id', type: 'string', required: true, desc: 'Member user ID' }, { name: 'role', type: 'string', required: true, desc: 'ADMIN | MEMBER' }],
   risk: 'high-risk-write',
   preflight: memberBody,
   validate: memberBody,

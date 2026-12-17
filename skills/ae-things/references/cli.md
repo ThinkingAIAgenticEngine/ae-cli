@@ -4,16 +4,16 @@ This reference describes implemented commands without duplicating permission and
 
 Transition status: transitional
 Owning module: te-claude / src/lib/agent-space-things
-Current transport: TE REST /api/cli/things/v1; cli-token
+Current transport: TE REST /api/cli/things/v1 with cli-token and signed task proof for sandbox Run checks
 Gateway target: Capability Gateway things domain (TBD)
-Review after: 2026-10-14
-Exit condition: Migrate the transport when Gateway provides equivalent space validation, idempotency, permissions, pagination and conversation associations.
+Review after: 2027-01-17
+Exit condition: Migrate the transport when Gateway provides equivalent space validation, idempotency, permissions, pagination, conversation associations and signed Run snapshot isolation.
 
 Things is not yet integrated with Gateway. Typed flags, JSON/stdin, body-redacted dry-run, defaults and target-consistency checks provide the necessary Transitional entry point.
 
 ## Common parameters
 
-`--agent-space-id` is required outside a conversation and must match the current conversation's space inside one. `--id` is the Thing ID. Writes use `--command-id <uuid>` for unchanged retries; one is generated when omitted. Editing, archiving and restoring require `--expected-version`. Pagination uses `--limit 1..100 --cursor <opaque>`, defaulting to 50. Global `--format json` produces structured output. Except for the server-validated `remind` preview, `--dry-run` does not call business APIs, read files/stdin or expose body content. Unbinding the primary Thing, unlinking assets and removing collaborators are high-risk-write operations; explicitly authorized scripts use `--yes`.
+The signed `things run binding` lookup takes no target flags. For other commands, `--agent-space-id` is required outside a conversation and must match the current conversation's space inside one. `--id` is the Thing ID. Writes use `--command-id <uuid>` for unchanged retries; one is generated when omitted. Editing, archiving and restoring require `--expected-version`. Pagination uses `--limit 1..100 --cursor <opaque>`, defaulting to 50. Global `--format json` produces structured output. Except for the server-validated `remind` preview, `--dry-run` does not call business APIs, read files/stdin or expose body content. Unbinding the primary Thing, unlinking assets and removing collaborators are high-risk-write operations; explicitly authorized scripts use `--yes`.
 
 ## Fields and entries
 
@@ -112,16 +112,22 @@ ae-cli things asset unlink --agent-space-id <space-id> --id <thing-id> --asset-i
 ## Execution snapshots and live context
 
 ```bash
+# Verify the signed Web or automation Run, without supplying identifiers
+ae-cli things run binding --format json
 # Frozen facts used by this run; take parameters from this run's binding declaration
 ae-cli things context --agent-space-id <space-id> --id <thing-id> --run-id <run-id> --format json
 # Explicitly read current facts; existing behavior without run-id is unchanged
 ae-cli things context --agent-space-id <space-id> --id <thing-id> --format json
 ```
 
+`things run binding` requires a valid sandbox task proof and returns only frozen binding metadata. Check `runId` and `agentSpaceId`. A bound response includes `thingId`, `version` and `readCommand`. Only an explicit `thingId: null` confirms no binding. A failed check leaves the binding unknown. Conversation primary reports the saved association for future Runs.
+
+In Web and automation sandboxes the CLI forwards the task proof for snapshot reads. A Run ID from another turn returns `THING_TARGET_CONFLICT`. Repeat `ae-cli things run binding --format json` once. Only use the verified `readCommand` for this Run when bound. Never retry a stale command. Outside the sandbox, authorized users can still read their historical snapshots.
+
 With `--run-id`, the existing GET context request includes the `runId` parameter and returns the saved snapshot with `source: {kind: "run_snapshot", runId}`, `currentFiles` and `fileReferencePolicy`. `thing.version`/`capturedAt` are the version/time at acceptance; `currentFiles` contains currently available paths. File body versions are not guaranteed to be frozen; read them before use. Existing `notices` remain. Without this parameter, the original live context is returned. A run is not selected automatically from environment variables, and `+detail`/`+digest` continue collecting live data.
 
 The run, conversation, space and original Thing in the snapshot must match, and the caller must still have access; a run ID is not authorization. The conversation's current primary Thing may have changed or been unbound; waits/resumes/retries in this run still read the original snapshot. `THING_TARGET_CONFLICT` means the snapshot and requested target differ; reconfirm the target. `THING_CONTEXT_UNAVAILABLE` means the snapshot is missing or corrupt; start a new execution instead of automatically falling back to live reads. `THING_NOT_FOUND` does not distinguish nonexistent from invisible resources. Archived Things and unavailable files continue using `THING_READ_ONLY` / `THING_ASSET_UNAVAILABLE`.
 
-Switching or unbinding retains history and the provider session. It changes only the conversation association and the next new Run's default target; it does not erase memory or revoke access. Ordinary chat does not need a Thing lookup; specific Thing work reads the snapshot first. Current state and pre-write versions require an additional explicit live read. Disclose missing information when tools fail. **Changes to existing Things** require explicit user authorization or confirmation; a historical association does not authorize writeback. Creating new Things is not subject to that restriction: decide proactively using the [Skill's creation signals](../SKILL.md#when-to-create-things).
+Switching or unbinding preserves visible history. A new Run in an automation conversation can start a fresh provider session. It changes only the conversation association and the next new Run's default target; it does not erase memory or revoke access. Ordinary chat does not need a Thing lookup; work on the default Thing starts with the signed binding lookup and then uses its returned readCommand. Current state and pre-write versions require an additional explicit live read. Disclose missing information when tools fail. **Changes to existing Things** require explicit user authorization or confirmation; a historical association does not authorize writeback. Creating new Things is not subject to that restriction: decide proactively using the [Skill's creation signals](../SKILL.md#when-to-create-things).
 
 The owning module continues using the Things Transitional transport. The added parameter does not create a synonymous command or a separate Gateway entry point; the migration exit condition remains the admission record in this reference. The cross-repository implementation contract is te-claude `docs/specs/2026-09-17-workspace-issues-convergence/spec.md`; deliver the application and CLI/Skill together.

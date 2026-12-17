@@ -125,164 +125,23 @@ test("Agent effort is optional on create and update; adaptive clears the overrid
   }
 });
 
-test("Thing configuration distinguishes omission, binding and unbinding", () => {
-  const agent = { targetType: "agent", agentId: "agent-1", name: "Test", triggerType: "manual" };
-  assert.equal(configuration(context({ ...agent, thingId: "thing-a" }), true).primaryThingId, "thing-a");
-  assert.deepEqual(
-    configuration(context({ targetType: "agent", thingId: "thing-b" }), false),
-    { primaryThingId: "thing-b" },
-  );
-  assert.deepEqual(
-    configuration(context({ targetType: "agent", clearThing: true }), false),
-    { primaryThingId: null },
-  );
-  assert.deepEqual(configuration(context({ targetType: "agent", name: "New name" }), false), {
-    name: "New name",
-  });
-  for (const thingId of ["", "thing/a", " "]) {
-    assert.throws(() => configuration(context({ ...agent, thingId }), true), /valid Thing ID/);
-  }
-  assert.throws(
-    () => configuration(context({ ...agent, thingId: "thing-a", clearThing: true }), false),
-    /not both/,
-  );
-  for (const input of [{ thingId: "thing-a" }, { clearThing: true }]) {
-    assert.throws(
-      () => configuration(context({ targetType: "team", ...input }), false),
-      /single-Agent/,
+test("retired task Thing flags are rejected before any request", () => {
+  for (const [action, flag, ...values] of [
+    ["create", "--thing-id", "thing-a"],
+    ["update", "--thing-id", "thing-b"],
+    ["update", "--clear-thing"],
+  ]) {
+    const result = spawnSync(
+      process.execPath,
+      ["--import", "tsx", "src/index.ts", "--no-update-check", "automation", action, flag, ...values],
+      {
+        encoding: "utf8",
+        timeout: 15000,
+        env: { ...process.env, TE_AGENT_CLI_CONFIG_DIR: "", TE_CLAUDE_BASE_URL: "http://127.0.0.1:9" },
+      },
     );
-  }
-});
-
-test("Thing binding uses the current edit token and does not retry conflicts", async () => {
-  const original = globalThis.fetch;
-  const calls: { method: string; url: URL; body?: Record<string, unknown> }[] = [];
-  const version = "binding-version-from-server";
-  let replyStatus = 200;
-  let editable = true;
-  let bindingSupported = true;
-  setCliTokenManual("cli_test_automation", "https://automation-test.example");
-  globalThis.fetch = async (input, init) => {
-    const url = new URL(String(input));
-    const method = init?.method ?? "GET";
-    if (!url.pathname.endsWith("/api/cli/automation/v1/task")) return Response.json({});
-    calls.push({ method, url, body: init?.body ? JSON.parse(String(init.body)) : undefined });
-    if (method === "GET")
-      return Response.json({
-        id: "task",
-        ...(bindingSupported
-          ? { thingBinding: { state: "unavailable", ...(editable ? { editToken: version } : {}) } }
-          : {}),
-      });
-    if (replyStatus === 409)
-      return Response.json({ code: "AUTOMATION_THING_BINDING_CONFLICT" }, { status: replyStatus });
-    if (replyStatus === 400)
-      return Response.json(
-        { code: "BAD_REQUEST", error: 'Unrecognized key: "primaryThingId"' },
-        { status: replyStatus },
-      );
-    return Response.json({ id: "task", valid: true });
-  };
-  try {
-    const base = { id: "task", targetType: "agent", agentSpaceId: "space-a" };
-    await command("update").execute!(context({ ...base, thingId: "thing-b" }));
-    assert.deepEqual(calls.map((call) => call.method), ["GET", "PATCH"]);
-    assert.ok(calls.every((call) => call.url.searchParams.get("agentSpaceId") === "space-a"));
-    assert.deepEqual(calls[1].body, { primaryThingId: "thing-b", expectedThingBinding: version });
-
-    calls.length = 0;
-    const preview = await command("update").dryRun!(context({ ...base, clearThing: true }));
-    assert.deepEqual(calls.map((call) => call.method), ["GET", "PATCH"]);
-    assert.equal(calls[0].url.searchParams.has("dryRun"), false);
-    assert.equal(calls[1].url.searchParams.get("dryRun"), "true");
-    assert.deepEqual(calls[1].body, { primaryThingId: null, expectedThingBinding: version });
-    assert.ok(!JSON.stringify(preview).includes(version));
-
-    calls.length = 0;
-    replyStatus = 409;
-    await assert.rejects(command("update").execute!(context({ ...base, clearThing: true })), {
-      code: "AUTOMATION_THING_BINDING_CONFLICT",
-    });
-    assert.deepEqual(calls.map((call) => call.method), ["GET", "PATCH"]);
-
-    calls.length = 0;
-    editable = false;
-    await assert.rejects(command("update").execute!(context({ ...base, clearThing: true })), {
-      code: "AUTOMATION_TASK_THING_EDIT_FORBIDDEN",
-    });
-    assert.deepEqual(calls.map((call) => call.method), ["GET"]);
-
-    calls.length = 0;
-    editable = true;
-    bindingSupported = true;
-    replyStatus = 400;
-    await assert.rejects(command("update").execute!(context({ ...base, clearThing: true })), {
-      code: "BAD_REQUEST",
-    });
-    assert.deepEqual(calls.map((call) => call.method), ["GET", "PATCH"]);
-    assert.equal(calls[1].body?.primaryThingId, null);
-
-    calls.length = 0;
-    bindingSupported = false;
-    await assert.rejects(command("update").execute!(context({ ...base, clearThing: true })), {
-      code: "AUTOMATION_THING_BINDING_UNSUPPORTED",
-    });
-    assert.deepEqual(calls.map((call) => call.method), ["GET"]);
-
-    calls.length = 0;
-    replyStatus = 200;
-    await command("update").execute!(context({ ...base, name: "New name" }));
-    assert.deepEqual(calls.map((call) => call.method), ["PATCH"]);
-    assert.deepEqual(calls[0].body, { name: "New name" });
-  } finally {
-    globalThis.fetch = original;
-  }
-});
-
-test("binding on create is sent with the same request as task configuration", async () => {
-  const original = globalThis.fetch;
-  const requests: Record<string, unknown>[] = [];
-  let serverSupportsBinding = true;
-  setCliTokenManual("cli_test_automation", "https://automation-test.example");
-  globalThis.fetch = async (input, init) => {
-    const url = new URL(String(input));
-    assert.equal(init?.method, "POST");
-    requests.push(JSON.parse(String(init?.body)));
-    if (!serverSupportsBinding)
-      return Response.json(
-        { code: "BAD_REQUEST", error: 'Unrecognized key: "primaryThingId"' },
-        { status: 400 },
-      );
-    return Response.json(
-      url.searchParams.has("dryRun")
-        ? { dryRun: true, valid: true }
-        : { automation: { id: "task" } },
-    );
-  };
-  try {
-    const input = {
-      targetType: "agent",
-      agentId: "agent-a",
-      name: "Test",
-      message: "Process events",
-      triggerType: "signal",
-      thingId: "thing-a",
-      idempotencyKey: "00000000-0000-4000-8000-000000000001",
-    };
-    await command("create").dryRun!(context(input));
-    await command("create").execute!(context(input));
-    assert.equal(requests.length, 2);
-    assert.deepEqual(requests[0], requests[1]);
-    assert.equal(requests[0].primaryThingId, "thing-a");
-    assert.equal(requests[0].idempotencyKey, input.idempotencyKey);
-    assert.ok(!Object.hasOwn(requests[0], "expectedThingBinding"));
-
-    serverSupportsBinding = false;
-    await assert.rejects(command("create").execute!(context(input)), { code: "BAD_REQUEST" });
-    assert.equal(requests.length, 3);
-    assert.equal(requests[2].primaryThingId, "thing-a");
-  } finally {
-    globalThis.fetch = original;
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, new RegExp("unknown option '" + flag + "'"));
   }
 });
 
@@ -1886,18 +1745,6 @@ test("real CLI reports English webhook errors and preserves receipts and busines
       status: 403,
       body: { code: "AUTOMATION_FORBIDDEN", type: "permission", error: "无权操作该自动化" },
     },
-    "GET /linked": {
-      status: 200,
-      body: { id: "linked", thingBinding: { editToken: "a".repeat(64) } },
-    },
-    "PATCH /linked": {
-      status: 409,
-      body: { code: "AUTOMATION_THING_BINDING_CONFLICT", error: "事项关联已变化" },
-    },
-    "GET /read-only": {
-      status: 200,
-      body: { id: "read-only", thingBinding: { state: "unavailable" } },
-    },
     "PATCH /legacy": {
       status: 400,
       body: {
@@ -1983,19 +1830,6 @@ test("real CLI reports English webhook errors and preserves receipts and busines
     assert.doesNotMatch(`${error.message} ${error.hint}`, /[\u3400-\u9fff]/u);
     return error;
   }
-  await t.test("Thing flags preserve conflict and permission errors at the CLI entry point", async () => {
-    const args = ["update", "--target-type", "agent"];
-    await failure([...args, "--id", "linked", "--thing-id", "thing-b"],
-      "AUTOMATION_THING_BINDING_CONFLICT", "api", /review/i);
-    assert.deepEqual(JSON.parse(calls.get("PATCH /linked")!), {
-      primaryThingId: "thing-b",
-      expectedThingBinding: "a".repeat(64),
-    });
-    await failure([...args, "--id", "read-only", "--clear-thing", "--dry-run"],
-      "AUTOMATION_TASK_THING_EDIT_FORBIDDEN", "permission", /creator/i);
-    assert.ok(calls.has("GET /read-only"));
-    assert.ok(!calls.has("PATCH /read-only"));
-  });
   await t.test("ordinary member credential denial retains permission classification", async () => {
     const error = await failure(
       ["webhook", "credential", "--id", "member"],

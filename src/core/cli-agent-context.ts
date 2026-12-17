@@ -1,6 +1,5 @@
-import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
-import { basename, dirname, join, parse, resolve } from 'node:path';
+import { readFileSync, statSync } from 'node:fs';
+import { dirname, join, parse, resolve } from 'node:path';
 import { AsyncLocalStorage } from 'node:async_hooks';
 
 type ContextField = {
@@ -65,21 +64,6 @@ export function readCliAgentContext({ allowWorkspaceFile = true } = {}): CliAgen
     if (typeof runtime.model === 'string' && model) context.agent_model = model;
   }
   return withCaptureStatus(context);
-}
-
-/** Local page candidates must never be keyed by a shared working-directory file alone. */
-export function readPageAgentIdentity(): CliAgentContext {
-  const native = [inferCodexContext(), inferClaudeCodeContext(), inferWorkBuddyContext()]
-    .filter((c): c is CliAgentContext => Boolean(c?.agent_session_id));
-  if (native.length > 1) return {};
-  const supplied = [scopedContext.getStore(), readArgumentContext(), readEnvContext()]
-    .filter((c): c is CliAgentContext => Boolean(c));
-  const identity = native[0] ?? supplied.find((c) => c.agent_session_id);
-  if (!identity?.agent_session_id) return {};
-  const matches = (ctx: CliAgentContext) => ctx.agent_session_id === identity.agent_session_id &&
-    (!ctx.agent_client || !identity.agent_client || ctx.agent_client === identity.agent_client);
-  const turn = [...supplied, readFileContext(resolveContextFilePath())].find((ctx) => matches(ctx) && ctx.agent_turn_id)?.agent_turn_id;
-  return { agent_session_id: identity.agent_session_id, ...(identity.agent_client && {agent_client: identity.agent_client}), ...(turn && {agent_turn_id: turn}) };
 }
 
 export function cliAgentContextHeaders(context: CliAgentContext = readCliAgentContext()): Record<string, string> {
@@ -244,62 +228,22 @@ function decodeBase64Url(value: string): string | undefined {
   }
 }
 
-function resolveContextFilePath(): string | undefined {
-  const configured = process.env[CONTEXT_FILE_ENV]?.trim();
-  if (configured) return configured;
-  return findWellKnownContextFile(process.cwd());
-}
-
-function safeRealpath(target: string): string {
-  try {
-    return realpathSync(target);
-  } catch {
-    return resolve(target);
-  }
-}
-
-function isWorkspaceBoundaryDir(dir: string, stopAtDirs: ReadonlySet<string>): boolean {
-  if (stopAtDirs.has(dir)) return true;
-  if (existsSync(join(dir, '.git'))) return true;
-  // AgentSpace sandbox directory layout: <runtimeRoot>/spaces/actived/<spaceId>
-  if (basename(dirname(dir)) === 'actived' && basename(dirname(dirname(dir))) === 'spaces') {
-    return true;
-  }
-  return false;
-}
-
-export function findWellKnownContextFile(startDir: string): string | undefined {
+function findWellKnownContextFile(startDir: string): string | undefined {
   let current = resolve(startDir);
   const root = parse(current).root;
-  const stopBeforeDirs = new Set<string>([root, resolve(tmpdir()), safeRealpath(tmpdir())]);
-  const stopAtDirs = new Set<string>();
-  const rawHome = process.env.HOME?.trim() || homedir();
-  if (rawHome) {
-    stopAtDirs.add(resolve(rawHome));
-    stopAtDirs.add(safeRealpath(rawHome));
-  }
-  const runtimeRoot = process.env.SANDBOX_RUNTIME_ROOT?.trim();
-  if (runtimeRoot) {
-    stopAtDirs.add(resolve(runtimeRoot));
-    stopAtDirs.add(safeRealpath(runtimeRoot));
-  }
-
-  while (!stopBeforeDirs.has(current)) {
+  while (true) {
     for (const fileName of WELL_KNOWN_CONTEXT_FILES) {
       const candidate = join(current, fileName);
       try {
         const stat = statSync(candidate);
         if (stat.isFile() && stat.size <= MAX_CONTEXT_FILE_BYTES) return candidate;
       } catch {
-        // Keep walking within bounded workspace ancestors.
+        // Keep walking ancestors.
       }
     }
-    if (isWorkspaceBoundaryDir(current, stopAtDirs)) return undefined;
-    const parent = dirname(current);
-    if (parent === current) return undefined;
-    current = parent;
+    if (current === root) return undefined;
+    current = dirname(current);
   }
-  return undefined;
 }
 
 function normalizeContextFileRecord(value: unknown): Record<string, unknown> | undefined {

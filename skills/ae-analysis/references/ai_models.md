@@ -6,15 +6,15 @@ Open the selected model file directly from the registry and construct `definitio
 
 ## Capability coverage
 
-- `analysis adhoc run/export`: supports the 13 analysis models only.
-- `analysis report create/update`: supports the same 13 analysis models plus `tag` for saved tag report data.
+- `analysis adhoc run/export`: supports the 12 analysis models only.
+- `analysis report create/update`: supports the same 12 analysis models plus `tag` for saved tag report data.
 - `analysis report-data run/export`, `analysis dashboard-report-data run/export`, and `analysis bi-panel-page-data run/export`: execute existing saved assets. They do not accept `model_type`; use their own command references.
 
 Do not pass raw QP, `events`, `eventView`, `visualView`, frontend DTOs, schema-generated payloads, `scenario`, `history_tag`, or `cluster` as AI-facing `definition` or `model_type`.
 
 ## Model type registry
 
-Common analysis models (10):
+Common analysis models (9):
 
 - [`event`](ai_models/event.md): event analysis
 - [`retention`](ai_models/retention.md): retention analysis
@@ -25,7 +25,6 @@ Common analysis models (10):
 - [`path`](ai_models/path.md): path analysis
 - [`prop_analysis`](ai_models/prop_analysis.md): property analysis
 - [`sql`](ai_models/sql.md): SQL analysis
-- [`session`](ai_models/session.md): session analysis
 
 Scenario analysis models (3):
 
@@ -50,7 +49,7 @@ Time range:
 - For `custom`, pass `start_time` and `end_time`.
 - For `start_to_today` and `start_to_yesterday`, pass `start_time`; omit `end_time` because the mode determines it.
 
-Examples after resolving the business interval and whether it includes today
+Chinese natural-language time mapping (mandatory; do not infer a different mode):
 
 | User wording | `time_range` input | Builder QP | Includes today |
 |---|---|---|---|
@@ -59,7 +58,7 @@ Examples after resolving the business interval and whether it includes today
 | 今天 | `{"mode":"recent","unit":"day","value":1}` | `recentDay=0-1` | 是 |
 | 昨天 | `{"mode":"previous","unit":"day","value":1}` | `recentDay=1-1` | 否 |
 
-Use explicit day boundaries first, then the verified project definition. Do not let an example override the task. Relative dates are resolved at query time using the effective project/user timezone; do not invent absolute dates.
+If the user explicitly says whether today is included, that explicit requirement overrides the phrase mapping. Relative dates are resolved at query time using the effective project/user timezone; do not invent absolute dates.
 
 Calendar settings belong at the definition root, alongside `time_range` or the model-specific object:
 

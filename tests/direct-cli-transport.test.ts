@@ -5,6 +5,8 @@ import http from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { thingsCommands } from '../src/commands/things/index.ts';
+import { requestThings } from '../src/commands/things/client.ts';
 import { kbApi } from '../src/core/mcp-access.ts';
 import type { RuntimeContext } from '../src/framework/types.ts';
 import { readExternalCliToken } from '../src/core/external-cli-token.ts';
@@ -91,6 +93,21 @@ test('direct HTTP preserves source, identity, context, original transports and s
       await scheduled.text();
       assert.equal(requests.at(-1)!.headers['x-task-cli-grant'], undefined);
       const kbContext = { host: () => host, str: () => undefined } as unknown as RuntimeContext;
+      const snapshotPath = '/agent-spaces/space_1/things/thing-1/context';
+      await requestThings(kbContext, 'GET', snapshotPath + '?runId=run-1');
+      const proof = requests.at(-1)!.headers;
+      assert.equal(proof['x-task-cli-grant'], sandbox ? taskContext.grant : undefined);
+      assert.equal(proof['x-task-cli-execution'], sandbox ? taskContext.executionId : undefined);
+      assert.equal(proof['x-task-cli-company'], sandbox ? taskContext.companyId : undefined);
+      assert.equal(proof['x-task-cli-sandbox'], sandbox ? taskContext.sandboxId : undefined);
+      const binding = thingsCommands.find(c => c.resource === 'run' && c.command === 'binding')!;
+      await binding.execute(kbContext);
+      assert.match(requests.at(-1)!.url!, /\/api\/cli\/things\/v1\/current-run$/);
+      assert.equal(requests.at(-1)!.headers['x-task-cli-grant'], sandbox ? taskContext.grant : undefined);
+      for (const endpoint of [snapshotPath, '/target', '/current-run?runId=other', '/current-run/extra']) {
+        await requestThings(kbContext, 'GET', endpoint);
+        assert.equal(requests.at(-1)!.headers['x-task-cli-grant'], undefined);
+      }
       for (const operation of ['read', 'grep', 'index', 'list', 'ask']) {
         await kbApi(kbContext, 'POST', `/agent/api/external/knowledge-bases/${operation}`);
         const headers = requests.at(-1)!.headers;

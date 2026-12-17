@@ -1,17 +1,5 @@
 import { createEngageTaskCapabilityCommand } from '../../shared.js';
 import type { RuntimeContext } from '../../../../framework/types.js';
-import { clientExperimentEntity, isClientChannel } from './experiment-entity.js';
-
-function prepareApprovalRequest(request: Record<string, any>) {
-  if (!isClientChannel(request.channelType ?? request.channel_type)
-    || request.taskId != null || request.task_id != null) return request;
-  const key = request.expConfig != null ? 'expConfig' : 'exp_config';
-  const exp = request[key];
-  if ((exp?.enableExp ?? exp?.enable_exp) !== true) return request;
-  const field = 'expEntityId' in exp || (!('exp_entity_id' in exp) && key === 'expConfig')
-    ? 'expEntityId' : 'exp_entity_id';
-  return { ...request, [key]: { ...exp, [field]: clientExperimentEntity(exp[field]) } };
-}
 
 /** Builds the mutually exclusive existing-task or legacy approval input. */
 function buildSubmitApprovalInput(ctx: RuntimeContext): Record<string, unknown> {
@@ -26,7 +14,7 @@ function buildSubmitApprovalInput(ctx: RuntimeContext): Record<string, unknown> 
   return {
     project_id: ctx.num('project-id'),
     ...(taskId !== '' && { task_id: taskId }),
-    ...(request !== undefined && { request: prepareApprovalRequest(request) }),
+    ...(request !== undefined && { request }),
   };
 }
 

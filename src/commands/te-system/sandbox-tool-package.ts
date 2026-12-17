@@ -14,6 +14,8 @@ import {
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
+import archiver from 'archiver';
+
 import { CliValidationError } from '../../core/errors.js';
 
 export const TOOL_UPLOAD_LIMITS = {
@@ -563,7 +565,6 @@ async function writeArchive(
   manifest: ToolManifest,
   entries: Awaited<ReturnType<typeof collectArchiveEntries>>,
 ): Promise<void> {
-  const { default: archiver } = await import('archiver');
   await new Promise<void>((resolvePromise, rejectPromise) => {
     const output = createWriteStream(archivePath, { mode: 0o600 });
     const zip = archiver('zip', { zlib: { level: 9 } });

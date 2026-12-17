@@ -7,7 +7,6 @@ export const topicUpdate = createEngageActivityCapabilityCommand({
   command: 'update',
   capabilityId: 'engage-activity.topic.update',
   description: 'Update a topic and its task relations from a TopicModifyReq payload.',
-  helpText: 'SMS tasks inherit channelType 8 and channelId from the topic. Serialize an SMS object per language.',
   flags: [
     { name: 'project-id', type: 'number', required: true, alias: 'p', desc: 'Numeric project ID.' },
     {

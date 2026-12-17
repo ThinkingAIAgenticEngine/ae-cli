@@ -99,15 +99,6 @@ export function readExternalCliToken(hostOverride?: string): ExternalCliToken | 
   return entry;
 }
 
-export function signedTaskHeaders(task: NonNullable<ExternalCliToken['taskContext']>): Record<string, string> {
-  return {
-    'X-Task-CLI-Grant': task.grant,
-    'X-Task-CLI-Execution': task.executionId,
-    'X-Task-CLI-Company': task.companyId,
-    'X-Task-CLI-Sandbox': task.sandboxId,
-  };
-}
-
 /** Keep explicit host-bound credentials on that origin, including through redirects. */
 export function externalCliTokenRequestOptions(destination: string): Pick<RequestInit, 'redirect'> {
   const external = readExternalCliToken();
