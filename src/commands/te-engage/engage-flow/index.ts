@@ -9,6 +9,7 @@ import { flowSave } from './flow/save.js';
 import { flowMetricUpdate } from './metric/update.js';
 import { nodeConfigSchema } from './node-config/schema.js';
 import { nodeConfigValidate } from './node-config/validate.js';
+import { nodeTestSend } from './node/test-send.js';
 import { metricUserExport } from './metric-user/export.js';
 import { metricUserRun } from './metric-user/run.js';
 import { nodeMetricUserExport } from './node-metric-user/export.js';
@@ -28,6 +29,7 @@ const commands: Command[] = [
   flowSave,
   nodeConfigSchema,
   nodeConfigValidate,
+  nodeTestSend,
   flowMetricUpdate,
   flowModifyBaseInfo,
   flowManage,
@@ -56,6 +58,7 @@ export { flowSave } from './flow/save.js';
 export { flowMetricUpdate } from './metric/update.js';
 export { nodeConfigSchema } from './node-config/schema.js';
 export { nodeConfigValidate } from './node-config/validate.js';
+export { nodeTestSend } from './node/test-send.js';
 export { metricUserExport } from './metric-user/export.js';
 export { metricUserRun } from './metric-user/run.js';
 export { nodeMetricUserExport } from './node-metric-user/export.js';

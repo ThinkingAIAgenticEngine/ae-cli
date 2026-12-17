@@ -1,5 +1,3 @@
-import Table from 'cli-table3';
-import { JqError, json as jqJson } from 'jq-wasm';
 import type { OutputFormat, OutputEnvelope } from './types.js';
 import { logger } from '../core/logger.js';
 import { getPendingHostCompatNotice, getPendingUpdateNotice } from '../core/compat-check.js';
@@ -66,7 +64,8 @@ function findArrayField(data: any): ArrayField | null {
   return null;
 }
 
-function formatTable(data: any): string {
+async function formatTable(data: any): Promise<string> {
+  const { default: Table } = await import('cli-table3');
   if (Array.isArray(data?.title) && data.title.length > 0 && Array.isArray(data?.rows)) {
     const headers: string[] = data.title.map((value: unknown) => String(value));
     const table = new Table({ head: headers, wordWrap: true });
@@ -127,6 +126,7 @@ export async function applyJq(data: any, expr: string): Promise<any> {
   const trimmed = expr.trim();
   if (!trimmed) return data;
 
+  const { JqError, json: jqJson } = await import('jq-wasm');
   let results: unknown[];
   try {
     // Commands with no content (HTTP 204) yield undefined; jq treats that as null input.
@@ -155,7 +155,7 @@ export async function formatOutput(data: any, format: OutputFormat, jqExpr?: str
     processed = await applyJq(outputData, jqExpr);
   }
   if (format === 'table') {
-    return redactExternalCliToken(formatTable(processed));
+    return redactExternalCliToken(await formatTable(processed));
   }
   const hostCompat = getPendingHostCompatNotice();
   const updateNotice = getPendingUpdateNotice();
@@ -221,13 +221,15 @@ export async function printOutput(data: any, format: OutputFormat, jqExpr?: stri
     process.stdout.write(await formatOutput(data, format, jqExpr) + '\n');
   } catch (error: any) {
     if (error?.code === 'OUTPUT_PROJECTION_FAILED') {
+      const recoveryData = options.redactErrors ? sensitiveRecoveryData(unwrapOutputData(data)) : unwrapOutputData(data);
       if (options.redactErrors) {
         error.message = 'Invalid --jq expression: output projection failed; source content is omitted from diagnostics.';
-        error.hint = 'The read completed. Fix --jq and explicitly run read-text again without --out, or inspect the file at data.out if present. This error result excludes source content.';
+        error.hint = recoveryData?.contentFormat === 'text' || recoveryData?.contentFormat === 'markdown'
+          ? 'The read completed. Fix --jq and explicitly run read-text again without --out, or inspect the file at data.out if present. This error result excludes source content.'
+          : 'Fix --jq and explicitly repeat the same command to see the requested output. Source content is omitted from this error.';
       }
       const recovery = JSON.parse(formatError('validation', error.message, error.hint, error.code,
         options.redactErrors ? undefined : readOutputMetadata(data)));
-      const recoveryData = options.redactErrors ? sensitiveRecoveryData(unwrapOutputData(data)) : unwrapOutputData(data);
       await new Promise<void>((resolve, reject) => {
         process.stdout.write(redactExternalCliToken(JSON.stringify({ ...recovery, data: recoveryData }, null, 2)) + '\n',
           (error) => error ? reject(error) : resolve());

@@ -564,7 +564,7 @@ try {
   assert.deepEqual(skipConverted.manifest.output.skipped_fields, { INVALID_IP: 1, INVALID_UUID: 1 });
   assert.equal(skipConverted.manifest.output.lan_ip_records, 1);
 
-  // zone_offset: option 1 is a fixed integer (or an IANA name resolved to its offset) and
+  // zone_offset: option 1 is a fixed number (or an IANA name resolved to its offset) and
   // option 2 reads the offset per row from a source column; both emit #zone_offset under properties.
   const zoneFixed: LocalDataMapping = { ...baseMapping, zone_offset_value: 8 };
   const zoneFixedRow = convertRow({ user: 'u-1', event: 'open', t: '2026-08-10 10:00:00' }, 6, zoneFixed, now);
@@ -585,18 +585,35 @@ try {
   const zoneFieldRow = convertRow({ user: 'u-1', event: 'open', t: '2026-08-10 10:00:00', offset: '9' }, 9, zoneField, now);
   assert(zoneFieldRow.ok);
   assert.equal(zoneFieldRow.record.properties['#zone_offset'], 9);
+  for (const [value, expected] of [[5.5, 5.5], ['Asia/Kolkata', 5.5], ['America/New_York', -5]] as const) {
+    const mapping = { ...baseMapping, zone_offset_value: value };
+    validateMapping(mapping);
+    const result = convertRow({ user: 'u-1', event: 'open', t: '2026-01-15 10:00:00' }, 1, mapping, now);
+    assert(result.ok);
+    assert.equal(result.record.properties['#zone_offset'], expected);
+  }
+  for (const offset of ['-3.5', '0', '5.5', '', '14.5', '-12.5']) {
+    const result = convertRow({ user: 'u-1', event: 'open', t: '2026-08-10 10:00:00', offset }, 1, zoneField, now);
+    if (offset && Number(offset) >= -12 && Number(offset) <= 14) {
+      assert(result.ok);
+      assert.equal(result.record.properties['#zone_offset'], Number(offset));
+    } else {
+      assert(!result.ok);
+      assert(result.errors.some((error) => error.code === 'INVALID_ZONE_OFFSET'));
+    }
+  }
   const zoneFieldMissing = convertRow({ user: 'u-1', event: 'open', t: '2026-08-10 10:00:00' }, 10, zoneField, now);
   assert.equal(zoneFieldMissing.ok, false, 'a missing offset quarantines the row');
   if (!zoneFieldMissing.ok) assert(zoneFieldMissing.errors.some((error) => error.code === 'INVALID_ZONE_OFFSET'));
   const zoneFieldBad = convertRow({ user: 'u-1', event: 'open', t: '2026-08-10 10:00:00', offset: 'abc' }, 11, zoneField, now);
-  assert.equal(zoneFieldBad.ok, false, 'a non-integer offset quarantines the row');
+  assert.equal(zoneFieldBad.ok, false, 'a non-numeric offset quarantines the row');
   if (!zoneFieldBad.ok) assert(zoneFieldBad.errors.some((error) => error.code === 'INVALID_ZONE_OFFSET'));
 
-  // Validation: the two options are mutually exclusive; numbers must be integers in [-12,14];
+  // Validation: the two options are mutually exclusive; numbers must be in [-12,14];
   // strings must be IANA names; the field must be a non-empty column name.
   assert.throws(() => validateMapping({ ...baseMapping, zone_offset_value: 8, zone_offset_field: 'offset' }), CliValidationError);
   assert.throws(() => validateMapping({ ...baseMapping, zone_offset_value: 15 }), CliValidationError);
-  assert.throws(() => validateMapping({ ...baseMapping, zone_offset_value: 7.5 }), CliValidationError);
+  assert.throws(() => validateMapping({ ...baseMapping, zone_offset_value: 14.5 }), CliValidationError);
   assert.throws(() => validateMapping({ ...baseMapping, zone_offset_value: 'Not/AZone' }), CliValidationError);
   assert.throws(() => validateMapping({ ...baseMapping, zone_offset_field: ' ' }), CliValidationError);
   assert.doesNotThrow(() => validateMapping({ ...baseMapping, zone_offset_value: -12 }));

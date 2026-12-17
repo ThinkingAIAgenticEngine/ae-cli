@@ -41,7 +41,7 @@ For each saved path report queried through this command on deployments with comp
 Timezone contract:
 
 - Omit `--zone-offset` to match the report UI for the current user. The backend uses that user's selected timezone when it is available for the project, otherwise the project default.
-- Pass an integer from `-12` through `14` for a fixed UTC offset that is enabled in the project.
+- Pass a fixed UTC offset enabled in the project, from `-12` through `14` hours. For example, `--zone-offset 5.5` means UTC+05:30.
 - Pass `--zone-offset 99` for local-time mode: event timestamps retain their reported local time instead of being converted to one fixed UTC offset. `99` is a mode identifier, not `UTC+99`.
 - The option changes only this execution. It does not update the saved report or the user's UI preference.
 

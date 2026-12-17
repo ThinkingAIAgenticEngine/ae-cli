@@ -1,5 +1,6 @@
 ---
 name: ae-data-integration
+version: 1.0.0
 description: "Import local or offline CSV, TSV, TXT, JSON, JSONL (NDJSON), XLS, XLSX, or Parquet files, or online Feishu Sheets and Bitable data, into AE. Identify the source's business meaning, generate and confirm a tracking plan, transform rows into UE records, and upload. Also use for privacy-preserving local analysis or handing a small file to an AE Agent."
 ---
 

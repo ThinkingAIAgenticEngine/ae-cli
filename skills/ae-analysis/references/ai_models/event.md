@@ -12,7 +12,7 @@ Ad-hoc event definitions can specify root `analysis_entity` for drilldown. For s
 
 ## Unknown business metric
 
-When the requested metric's event, aggregation or property is unknown, resolve it with [`../metadata_resolution.md`](../metadata_resolution.md), confirm the business mapping once, then submit the complete definition:
+When the requested metric's event, aggregation or property is unknown, resolve it with [`../metadata_resolution.md`](../metadata_resolution.md), clarify only material ambiguity and submit the complete definition. For example,
 
 ```json
 {

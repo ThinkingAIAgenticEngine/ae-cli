@@ -38,7 +38,7 @@ export async function captureThingsAgentContext(mode: ContextMode): Promise<Capt
     process.env.TA_CLI_CONTEXT_FILE = join(root, 'context.json');
     process.env.TE_CLAUDE_BASE_PATH = '/agent';
     delete process.env.AE_API_PREFIX;
-    process.env.TE_AGENT_CONVERSATION_ID = 'conversation-fixture';
+    // Standalone clients carry their own session IDs, without a hosted run.
     if (mode === 'claude') process.env.CLAUDE_CODE_SESSION_ID = 'claude-fixture-session';
     if (mode === 'codex') process.env.CODEX_THREAD_ID = 'codex-fixture-session';
     clearCliTokenCache(host);

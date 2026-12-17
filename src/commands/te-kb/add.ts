@@ -1,6 +1,5 @@
 import { promises as fs } from 'fs';
 import * as path from 'path';
-import TurndownService from 'turndown';
 import type { Command, RuntimeContext } from '../../framework/types.js';
 import { kbUpload } from '../../core/mcp-access.js';
 import { getExternalKnowledgeBaseTargetScope } from './target-scope.js';
@@ -152,6 +151,7 @@ async function fetchAsMarkdown(rawUrl: string): Promise<SourceFile> {
     throw new Error(`Failed to fetch ${rawUrl}: HTTP ${resp.status}`);
   }
   const html = await resp.text();
+  const { default: TurndownService } = await import('turndown');
   const turndown = new TurndownService({ headingStyle: 'atx', codeBlockStyle: 'fenced' });
   const markdown = turndown.turndown(html);
   return {
