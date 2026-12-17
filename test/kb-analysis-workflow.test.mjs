@@ -131,7 +131,8 @@ const confirmationContract = confirmationSection[1].replace(/\s+/g, ' ');
 assert.match(confirmationContract, /canonical fields, types, or filter values.*already explicit or confirmed business meaning.*evidence completion/i);
 assert.match(confirmationContract, /not automatically a new business mapping/i);
 assert.match(confirmationContract, /ambiguous entity, scope, or definition.*still needs confirmation/i);
-assert.match(confirmationContract, /Confirm a selected business mapping once.*even if only one candidate is suitable/);
+assert.match(confirmationContract, /Ask once only if.*change the result/i);
+assert.doesNotMatch(confirmationContract, /Confirm a selected business mapping once.*only one/i);
 const metadataEntry = analysisSkill.match(/### Metadata discovery([\s\S]*?)### Saved business asset or ad-hoc/);
 assert.ok(metadataEntry, 'The analysis entry must expose the same metadata discovery boundary.');
 assert.match(

@@ -1,0 +1,16 @@
+{
+  "mapping": {
+    "key": "warehouseDate",
+    "kind": "warehouse-sql",
+    "datasetId": "warehouseDate",
+    "projectId": 1,
+    "sql": "SELECT CAST(current_date AS varchar) AS checked_on"
+  },
+  "dataset": {
+    "id": "warehouseDate",
+    "columns": [
+      { "key": "checked_on", "label": "Warehouse date", "type": "date", "nullable": false }
+    ]
+  },
+  "fresh": true
+}

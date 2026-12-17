@@ -16,6 +16,15 @@ export const dataTableCsvWrite = createCapabilityCommand({
     { name: 'columns', type: 'json', required: false, desc: 'Column definitions JSON array. Use column_name/select_type/column_desc, or name/type/display_name aliases.' },
   ],
   risk: 'write',
+  postProcess: (result) => {
+    if (!result || typeof result !== 'object' || Array.isArray(result) || !('succeed_row_count' in result) ||
+        typeof result.succeed_row_count !== 'number' || result.succeed_row_count <= 0) return result;
+    return {
+      ...result,
+      read_visibility: 'unverified',
+      next_check: 'Keep the invocation ID. Check the submitted business key in the same table with a bounded read using --use-cache false. If absent, retry only the read until the deadline and report visibility as unknown. Do not repeat the write.',
+    };
+  },
   buildInput: (ctx) => ({
     project_id: ctx.num('project-id'),
     operation: ctx.str('operation'),

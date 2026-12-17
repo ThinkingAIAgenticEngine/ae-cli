@@ -33,7 +33,8 @@ Important current rules:
 - `event_split_flow` branch segment: use `delayTime`, `delayTimeSymbol`, `targetClusterType`; omit `triggerDefinition` on default branches.
 - `event_trigger targetUserType=2` is invalid.
 - Push `OBJ_ARRAY.value` must be a JSON array, not a stringified array.
-- Push `contentList[].content` should be a JSON array, but a JSON-stringified array is accepted for compatibility.
+- For [sms_push](save-flow.md#sms_push) use a serialized SMS object per language.
+- For other push nodes `contentList[].content` should be a JSON array, but a JSON-stringified array is accepted for compatibility.
 - Compatible inputs are normalized before validation: apostrophe-prefixed field aliases, case-insensitive property aliases, `enableChannelTouchLimits` booleans, string `"0"`/`"1"` QP relations inside `targetClusterQp`, and `clusterPredictCount: null`.
 - Missing defaults such as `clusterPredictCount`, `clusterPredictTime`, `processType`, and `zoneoffset` may be filled in `normalizedConfigObject`.
 

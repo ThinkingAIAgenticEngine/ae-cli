@@ -44,13 +44,17 @@ export function registerCommands(program: CommanderCommand, commands: Command[])
           sub.option(flagStr, description, collectVariadic, []);
         } else if (flag.type === 'boolean') {
           const option = sub.createOption(flagStr, description);
+          if (flag.strictBoolean) {
+            // Route a missing value through the runner's structured validation.
+            option.preset('');
+          }
           // Declarative flags keep their literal names, including "no-wait".
           // Commander otherwise turns it into "wait: false", which RuntimeContext cannot read.
           if (flag.name.startsWith('no-')) {
             option.negate = false;
             option.attributeName = () => flag.name.replace(/-([a-z])/g, (_, letter: string) => letter.toUpperCase());
           }
-          option.argParser((value: string | undefined) => parseBooleanValue(value, flag.name));
+          option.argParser((value: string | undefined) => parseBooleanValue(value, flag.strictBoolean));
           sub.addOption(option);
         } else if (flag.default !== undefined) {
           sub.option(flagStr, description, String(flag.default));
@@ -98,7 +102,11 @@ function collectVariadic(value: string, previous: string[] | undefined): string[
   return (previous ?? []).concat([value]);
 }
 
-function parseBooleanValue(value: string | undefined, flagName: string): boolean | string {
+function parseBooleanValue(value: string | undefined, strictBoolean = false): boolean | string {
+  if (strictBoolean) {
+    if (value === 'true' || value === 'false') return value === 'true';
+    return value ?? '';
+  }
   if (value === undefined) {
     return true;
   }

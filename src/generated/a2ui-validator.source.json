@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "modules": {
+    "limits.js": "985adb4213546f2aec00db1d440849bafd392f29468868603bafa56f1a5953ce",
+    "reading.js": "ea7442c8d4e168a214dc6957fb9bab0b0d4d22072246acc18de22769362dd397",
+    "group-value.js": "e822312c4a7de8ba57a879ecbee53f227a1c20a436ad181dac8404a0ce4e9647",
+    "date-query.js": "4d67b83e40326f013dea78f444efe2be14deee727717e8b3ec3ad660076c890f",
+    "date-presets.js": "a37b1f3d88a4b0d268354052577de11dfd951e3b70f150db7164cdca679b1493",
+    "workflow.js": "26958a81f8e64458d399c9a2c6bdc068a5ae763b87c523ccaadaf7b9b9e09434",
+    "advanced-analysis.js": "cf53368a5a58557facbdc6a47ec2bf8b2de726a864b29aa6c6474181b83bea03",
+    "schema.js": "defcaf208005abc32c8d24eb69ec7e3fd71a41f1d4a1477abf9014ffd27f2071",
+    "stream-nodes.js": "a136cd63347006b21196485f46313b6e4d987a33fdaa38f2795bd6a1c6bb5d0d",
+    "pdf-evidence.js": "779a21869f7fdca561ca94e418e61b95fb645ce4589b67c514f2e3e72cde5e9e",
+    "constants.js": "6b18217473998252629c7eaa044a801702331e7d9a69098bfa6c5e8343a9e32c"
+  },
+  "zodVersion": "4.6.7",
+  "sourceRepository": "te-ai/te-claude",
+  "sources": {
+    "src/lib/assistant-ui/interactive-ui/limits.ts": "6b124e1634685af9890c1eab898c8dc3aa255bbb29b1f1f5f09e3cbed6dc95a1",
+    "src/lib/assistant-ui/interactive-ui/reading.ts": "1738fc149a76152bab278c59deb562f407e2c6abde6f80f892696ab3e2a8bd05",
+    "src/lib/assistant-ui/interactive-ui/group-value.ts": "8451d71ff1d480a186d6cb3ef2eb7514c03f11f31578cf641765d22f9b6081d9",
+    "src/lib/assistant-ui/interactive-ui/date-query.ts": "f9c54b801b94a913232aa6769fd64f887b4cc427daec2395d74b856f5c03c1c0",
+    "src/lib/assistant-ui/interactive-ui/date-presets.ts": "b6ab713abc481ac43424f50bfa61e98659b3549858d3e627d708128470263632",
+    "src/lib/assistant-ui/interactive-ui/workflow.ts": "20316c27b96dc8473ba25bff73e599d609575fae78742a818b09e856d69fa913",
+    "src/lib/assistant-ui/interactive-ui/advanced-analysis.ts": "90e9180c4e4de48ab04df1dab4b5d129d08c438c285a6d432b69dbc6fef1a4f4",
+    "src/lib/assistant-ui/interactive-ui/schema.ts": "c4db1d69b84d6a802d873c57667e19bbc88a245dfd9c478984e4bb59f46eb4a5",
+    "src/lib/assistant-ui/interactive-ui/stream-nodes.ts": "3c1ecaf7f086487a904276e31369d94a1acc6d8fcc3515bb6f0e24d3cb7958d0",
+    "src/lib/file-preview/pdf-evidence.ts": "779a21869f7fdca561ca94e418e61b95fb645ce4589b67c514f2e3e72cde5e9e",
+    "src/lib/constants.ts": "228583062de947db5e12925d53d0ca4140ec218184de739417dc53d53913ab32"
+  },
+  "sha256": "4fb281b5279d754fd1dc94c02a22e69ce90088048df0049882a70312737765b8"
+}

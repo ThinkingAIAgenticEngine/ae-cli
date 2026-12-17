@@ -14,7 +14,7 @@ export const sqlTableList = createAnalysisCapabilityCommand({
   resource: 'sql-table',
   command: 'list',
   capabilityId: 'analysis.sql_table.list',
-  description: 'List server-authoritative SQL table references queryable by the current user in a project, including authorized space tables. Use sql_reference when copying a table into SQL.',
+  description: 'Find authorized SQL table references in a project warehouse. Filter by --queries, confirm the exact table, then copy sql_reference. For AgentSpace logical tables use workspace meta get.',
   flags: [projectIdFlag, queriesFlag, directoryLimitFlag, directoryOffsetFlag, sqlTableUsageFlag],
   risk: 'read',
   validate: validateQueriesFlag,

@@ -36,8 +36,10 @@ export const uploadWorkspaceAsset: Command = {
   risk: 'write',
   validate: (ctx) => {
     const file = resolve(ctx.str('file'));
-    if (!existsSync(file) || !statSync(file).isFile()) throw new CliValidationError('The --file path must point to an existing regular file.');
-    if (statSync(file).size > MAX_UPLOAD_BYTES) throw new CliValidationError('File exceeds the 50 MB upload limit');
+    if (!existsSync(file) || !statSync(file).isFile())
+      throw new CliValidationError('The --file path must point to an existing regular file.');
+    if (statSync(file).size > MAX_UPLOAD_BYTES)
+      throw new CliValidationError('File exceeds the 50 MB upload limit');
   },
   dryRun: (ctx) => targetDryRun(ctx, 'POST', '/documents/upload', {
     file: resolve(ctx.str('file')),
@@ -46,10 +48,13 @@ export const uploadWorkspaceAsset: Command = {
   execute: async (ctx) => {
     const target = await resolveWorkspaceTarget(ctx);
     const file = resolve(ctx.str('file'));
-    const bytes = readFileSync(file);
     const form = new FormData();
-    form.append('file', new Blob([new Uint8Array(bytes)], { type: guessMimeType(file) }), basename(file));
+    form.append('file', new Blob([new Uint8Array(readFileSync(file))], { type: guessMimeType(file) }), basename(file));
     form.append('path', optional(ctx, 'path') ?? '');
-    return uploadWorkspaceApi(ctx, workspaceResourcePath(target.agentSpaceId, '/documents/upload'), form);
+    return uploadWorkspaceApi<{ path: string; size: number; assetId: string }>(
+      ctx,
+      workspaceResourcePath(target.agentSpaceId, '/documents/upload'),
+      form,
+    );
   },
 };

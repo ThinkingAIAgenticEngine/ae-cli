@@ -262,9 +262,9 @@ export interface LocalDataMapping {
   ip_field?: string;
   /** Source column for the optional #uuid system field (standard 36-character UUID, both data kinds). A non-UUID value is dropped from the row. */
   uuid_field?: string;
-  /** Fixed #zone_offset preset property (integer UTC hours -12..14, or an IANA name resolved to its offset). */
+  /** Fixed #zone_offset preset property (UTC hours -12..14, or an IANA name resolved to its offset). */
   zone_offset_value?: number | string;
-  /** Source column whose per-row value is the #zone_offset integer UTC hours (-12..14). */
+  /** Source column whose per-row value is the #zone_offset UTC hours (-12..14). */
   zone_offset_field?: string;
   properties: Array<{
     source: string;

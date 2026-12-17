@@ -6,8 +6,8 @@ Query the details of a single Engage push channel.
 
 ## Response shape
 
-The channel detail is under `data.item`. Every response key is snake_case, for example
-`data.item.channel_status`, `data.item.channel_type`, and `data.item.config.params_list`.
+The channel detail is under `data.item`. Response fields use snake_case, for example
+`data.item.channel_status` and `data.item.channel_type`. Parse `data.item.config` as a JSON string to read native config fields such as `paramsList`. For AWS SES email, the config also contains `appAuthId`, `fromAddress`, and the configured `emailType`.
 
 ## Flags
 
@@ -20,8 +20,8 @@ The channel detail is under `data.item`. Every response key is snake_case, for e
 
 ### `data.item.channel_status`
 
-- `0`: disabled
 - `1`: enabled
+- `2`: disabled
 
 ### `data.item.channel_type`
 
@@ -30,6 +30,7 @@ The channel detail is under `data.item`. Every response key is snake_case, for e
 - `3`: `CLIENT_PUSH`
 - `4`: `WECHAT`
 - `5`: `DOU_YIN`
+- `7`: `EMAIL`
 
 ### `data.item.channel_sub_biz_type`
 
@@ -42,6 +43,7 @@ Common values include:
 - `client`
 - `wechat_mini_game`
 - `dou_yin_recommended_game_card`
+- `aws_ses_email`
 
 ### `data.item.enable_touch_event`
 

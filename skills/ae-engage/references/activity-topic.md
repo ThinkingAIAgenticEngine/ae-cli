@@ -26,6 +26,8 @@ ae-cli engage-activity topic get --project-id <project_id> --topic-id <topic_id>
 ae-cli engage-activity topic copy --project-id <project_id> --topic-id <topic_id> [--new-name <name>]
 ```
 
+SMS tasks in `tasks`, `addTaskList` and `modifyTaskList` inherit the topic channel. Use [SMS content](save-task.md#sms-draft-content) inside one group per task.
+
 ## Parameters
 
 | Command | Required flags | Notes |

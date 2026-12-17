@@ -1,38 +1,35 @@
 ---
 name: ae-workspace
-version: 1.2.0
-description: "Manage AE AgentSpaces with ae-cli: resolve current workspace context, list or update workspace profiles, transfer files, configure Agent/MCP/Skill/knowledge-base capabilities, review and copy personal resources to a shared workspace, provision shared targets, manage shared-space members, inspect activities, or scope automations and archived conversations. Use for the new Workspace product; legacy sandbox Workspace sync/model behavior is separate."
+version: 1.17.0
+description: "Manage AgentSpace workspaces with ae-cli: targeting, profiles, assets, capability bindings, personal-to-shared copy, shared-space provisioning and membership, activity logs, secrets, read-only page data inspection, and scoping automations or archived conversations."
 ---
 
 # ae-workspace
 
-Use `ae-cli workspace` for AgentSpace operations. Here, `workspace_id` and `--workspace-id` always mean `AgentSpace.id`; they never mean the legacy sandbox `Workspace.id` or a filesystem directory name.
+Manage AgentSpace resources via `ae-cli workspace`. `workspace_id` / `--workspace-id` (or `--space`) always means `AgentSpace.id` (never legacy sandbox `Workspace.id` or a directory name). Read [references/commands.md](references/commands.md) for the command matrix and transfer rules.
 
-Before composing a workspace command, read [references/commands.md](references/commands.md). It contains the command matrix, mutation prerequisites, and file-transfer rules.
+For persistent business record entry, use the v3 Form with a registered space table. See [record form](examples/record-form.json).
 
 ## Targeting
 
-1. Prefer an explicit `--workspace-id` supplied by the user or returned by `workspace list`.
-2. Inside a run, the CLI may use `TE_AGENT_CURRENT_AGENT_SPACE_ID`, derive the ID from the canonical `/spaces/actived/<id>/.conversations/...` runtime directory, or ask the server to resolve `TE_AGENT_CONVERSATION_ID`.
-3. When both workspace and conversation are available, send both so the server can reject a scope mismatch.
-4. Outside a run, if the target is unknown, run `workspace list` and select from real IDs. Never fall back to an account default.
-
-Use `workspace current` to verify the resolved ID, space type, role, and capabilities before a multi-step mutation.
+1. Pass an explicit `--workspace-id` (or `--space`) from the user or `workspace list`.
+2. Inside a run, the CLI resolves `TE_AGENT_CURRENT_AGENT_SPACE_ID`, `/spaces/actived/<id>/.conversations/...`, or `TE_AGENT_CONVERSATION_ID`; pass both workspace and conversation IDs when available so scope mismatches fail fast.
+3. Outside a run, pick a real ID from `workspace list`. Never fall back to an account default.
+4. Run `workspace current` before multi-step mutations to confirm ID, space type, role, and capabilities.
 
 ## Safety
 
-- Read the latest record or revision before mutations that require `--version`.
-- Treat capability and membership changes as `high-risk-write`; preview them with `--dry-run` and obtain explicit confirmation before passing `--yes`.
-- Treat file and workspace deletion as `high-risk-write`.
+- Read the latest revision before `--version` mutations.
+- Preview `high-risk-write` commands (capabilities, membership, secrets, file/workspace delete) with `--dry-run` and obtain explicit authorization before `--yes`.
+- For a shared AgentSpace, `root` or `agent_admin` uses `workspace create --type shared` with a verified owner ID and a fresh idempotency UUID. Retain that UUID across retries. Follow the [provisioning workflow](references/commands.md#shared-agentspace-provisioning) and wait for `data.ready=true` before using the space. Omitting `--type` creates a personal space.
+- Use workspace capability commands in an AgentSpace runtime (`ae-cli sync` / `ae-cli model` target legacy sandbox Workspaces).
+- Store secrets exclusively via `workspace secret set` over piped stdin.
 - Use `workspace migration copy` with an explicit personal source. Read the preview and target audience before approving one batch. Use `--no-input` when scripting.
-- `workspace create` defaults to personal. Shared provisioning requires a company administrator, an active same-company owner, and an idempotency key.
-- `ae-cli sync` and `ae-cli model` manage the legacy sandbox Workspace. In an AgentSpace runtime, use workspace capability commands instead.
 
-## Related domains
+## Read-only page data & related domains
 
-- Memory: `ae-cli memory ...` uses the same strict AgentSpace target.
-- Automations: use `ae-cli automation ... --agent-space-id ...` and follow the `ae-automation` Skill.
-- Archived conversations: `ae-cli agent +find-archived-conversations|+restore-conversation --workspace-id ...`.
+- Read-only page dataset Q&A (`page data`): [references/conversation-data.md](references/conversation-data.md).
+- Related: `ae-cli memory ...` (same target), `ae-cli automation ... --agent-space-id ...` (`ae-automation` skill), `ae-cli agent +find-archived-conversations|+restore-conversation --workspace-id ...`.
 
 ## Transition record
 

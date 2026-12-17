@@ -24,6 +24,9 @@ ae-cli engage-task user-detail export \
 7. `exp_skip_push` — actual-delivery users intentionally not sent because their experiment control group is configured to skip delivery.
 8. `success` — users for whom delivery completed successfully.
 9. `fail` — users for whom delivery was attempted but failed. This is the default value.
+10. `sms_unsubscribed` — excluded by project SMS opt-out.
+11. `sms_provider_blocked` — excluded by provider blocking.
+12. `sms_invalid_phone` — invalid SMS recipient number.
 
 Use `--task-exec-detail-id` to narrow an instance to one execution detail. Triggered tasks are not supported in this version.
 Each artifact contains at most 1,000,000 rows, matching the Hermes task export safety boundary.

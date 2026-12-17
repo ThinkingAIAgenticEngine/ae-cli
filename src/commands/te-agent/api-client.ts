@@ -23,8 +23,9 @@ export function postAgentApi<T = unknown>(
   ctx: RuntimeContext,
   path: string,
   body: unknown,
+  timeoutMs?: number,
 ): Promise<T> {
-  return postToMainApp<T>(path, body, ctx.host());
+  return postToMainApp<T>(path, body, ctx.host(), undefined, undefined, timeoutMs);
 }
 
 export function patchAgentApi<T = unknown>(

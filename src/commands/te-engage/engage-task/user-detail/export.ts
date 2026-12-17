@@ -11,6 +11,9 @@ export const taskUserDetailStatuses = [
   'deduplicate',
   'push_plan',
   'push_actual',
+  'sms_unsubscribed',
+  'sms_provider_blocked',
+  'sms_invalid_phone',
 ] as const;
 
 const statusSet = new Set<string>(taskUserDetailStatuses);

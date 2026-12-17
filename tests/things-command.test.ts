@@ -46,6 +46,8 @@ const command = (resource: string | undefined, action: string) =>
 const saved = Object.fromEntries(
   [
     "SANDBOX_RUNTIME_ROOT",
+    "AE_CLI_TOKEN",
+    "AE_CLI_TOKEN_FILE",
     "TE_AGENT_CONVERSATION_ID",
     "TE_CLAUDE_BASE_PATH",
     "AE_API_PREFIX",
@@ -130,9 +132,13 @@ try {
       error.message.includes("Invalid thing JSON"),
   );
   mkdirSync(join(temp, ".ae-config"));
+  delete process.env.AE_CLI_TOKEN;
+  process.env.AE_CLI_TOKEN_FILE = join(temp, ".ae-config/cli-token.json");
   writeFileSync(
-    join(temp, ".ae-config/cli-token.json"),
-    JSON.stringify({ url: host, token: "cli_contract_fixture" }),
+    process.env.AE_CLI_TOKEN_FILE,
+    JSON.stringify({ url: host, token: "cli_contract_fixture", taskContext: {
+      version: 1, grant: "signed.task", executionId: "run", sandboxId: "sandbox", companyId: "company",
+    } }),
   );
   process.env.SANDBOX_RUNTIME_ROOT = temp;
   delete process.env.TE_CLAUDE_BASE_PATH;
@@ -221,6 +227,8 @@ try {
     "cli_contract_fixture",
   );
   assert.equal(businessRequests[1].headers.get("Authorization"), null);
+  assert.equal(businessRequests[0].headers.get("x-task-cli-grant"), null);
+  assert.equal(businessRequests[1].headers.get("x-task-cli-grant"), "signed.task");
   assert.deepEqual(JSON.parse(businessRequests[1].body!), {
     title: "goal",
     description: "Investigate goal",

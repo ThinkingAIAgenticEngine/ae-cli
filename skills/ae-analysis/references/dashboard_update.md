@@ -20,7 +20,7 @@ For `operation=settings`:
 - identify one dashboard with `dashboard_id`, or a batch with `dashboard_ids`;
 - `refresh_type` is integer `0` (real-time) or `1` (scheduled);
 - `dashboard_status` is string `normal` or `freeze`;
-- `zone_offset` is an integer hour offset from `-12` to `14`;
+- `zone_offset` accepts an enabled UTC offset from `-12` to `14` hours, including `5.5` for UTC+05:30.
 - complex settings belong in snake_case `payload`: `time_config_open` boolean and object fields `time_config`, `cache_config`, `schedule_ui_config`; use `refresh_type:1` with the schedule UI configuration returned by the product for scheduled refresh;
 - legacy `reports_version`, `dashboard_job_schedule`, and settings `ui_config` remain accepted for compatibility but do not change dashboard settings. The server reports them in `meta.deprecated_fields` and `meta.warnings`. Do not use a cron string in place of `schedule_ui_config`. Note-upsert `ui_config` remains effective.
 

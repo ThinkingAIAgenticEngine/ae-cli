@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 3,
+  "kind": "interactive",
+  "title": "费用登记",
+  "sources": [
+    {
+      "kind": "suggestion",
+      "description": "费用登记字段示例"
+    }
+  ],
+  "datasets": [],
+  "controls": [],
+  "actions": [],
+  "ui": [
+    {
+      "_type": "Form",
+      "id": "entry",
+      "title": "登记一笔费用",
+      "sceneId": "expenses",
+      "tableName": "entries",
+      "fields": [
+        {
+          "key": "spent_on",
+          "label": "支出日期",
+          "type": "date",
+          "required": true
+        },
+        {
+          "key": "category",
+          "label": "类别",
+          "type": "select",
+          "options": [
+            "交通",
+            "餐饮"
+          ],
+          "required": true
+        },
+        {
+          "key": "amount",
+          "label": "金额",
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "required": true
+        },
+        {
+          "key": "note",
+          "label": "备注",
+          "type": "textarea"
+        }
+      ]
+    }
+  ]
+}
