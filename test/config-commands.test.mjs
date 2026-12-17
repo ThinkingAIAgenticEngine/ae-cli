@@ -33,10 +33,10 @@ function readConfig(home) {
   return JSON.parse(fs.readFileSync(configFile(home), 'utf-8'));
 }
 
-function runCli(home, args, env = {}) {
+function runCli(home, args) {
   return spawnSync('npx', ['tsx', 'src/index.ts', '--no-update-check', ...args], {
     cwd: ROOT,
-    env: { ...process.env, HOME: home, ...env },
+    env: { ...process.env, HOME: home },
     encoding: 'utf-8',
     input: 'q',
     timeout: 10_000,
@@ -92,53 +92,23 @@ test('config list and current expose configured hosts', () => {
   assert.match(table.stdout, /prod/);
 });
 
-test('missing host guidance distinguishes existing customers from self-service registration', () => {
+test('missing host guidance distinguishes existing customers from trial requests', () => {
   const home = tempHome();
-  const env = { AE_LANG: 'en-US' };
 
-  const status = runCli(home, ['auth', 'status'], env);
+  const status = runCli(home, ['auth', 'status']);
   assert.equal(status.status, 0, status.stderr);
   const data = parseJson(status.stdout).data;
   assert.equal(data.authenticated, false);
   assert.equal(data.host, '(none)');
   assert.equal(data.next_steps.configure_host, 'ae-cli config set-host <url>');
   assert.match(data.next_steps.existing_customer, /administrator/);
-  const registration = new URL(data.next_steps.request_trial_url);
-  assert.equal(registration.origin, 'https://www.thinkingai.io');
-  assert.equal(registration.pathname, '/en/experience-login/');
-  assert.equal(registration.searchParams.get('entry'), 'cli');
-  assert.ok(['codex', 'cursor', 'claude-code', 'other'].includes(registration.searchParams.get('source')));
-  assert.equal(data.next_steps.registration_login_url, data.next_steps.request_trial_url);
-  assert.equal(data.next_steps.onboarding_command, 'ae-cli analysis onboarding run');
+  assert.equal(data.next_steps.request_trial_url, 'https://thinkingai.cn/request-demo');
 
-  const current = runCli(home, ['config', 'current'], env);
+  const current = runCli(home, ['config', 'current']);
   assert.equal(current.status, 1);
   const error = parseJson(current.stderr).error;
   assert.match(error.hint, /ask your administrator/i);
-  assert.match(error.hint, /experience-login/);
-  assert.doesNotMatch(error.hint, /request-demo/);
-});
-
-test('missing host in China offers official signup and existing-account login', () => {
-  const home = tempHome();
-  const env = { AE_LANG: 'zh-CN' };
-  const status = runCli(home, ['auth', 'status'], env);
-  assert.equal(status.status, 0, status.stderr);
-  const { hint, next_steps } = parseJson(status.stdout).data;
-  assert.match(hint, /ae-cli auth login --host <url>/);
-  assert.equal(next_steps.request_trial_url, next_steps.registration_login_url);
-  const registration = new URL(next_steps.registration_login_url);
-  assert.equal(registration.origin, 'https://www.thinkingai.cn');
-  assert.equal(registration.pathname, '/experience-login/');
-  assert.equal(registration.searchParams.get('market'), 'cn');
-  assert.equal(next_steps.onboarding_command, 'ae-cli analysis onboarding run');
-  assert.doesNotMatch(status.stdout, /request-demo/);
-
-  const current = runCli(home, ['config', 'current'], env);
-  assert.equal(current.status, 1);
-  const error = parseJson(current.stderr).error;
-  assert.match(error.hint, /https:\/\/www\.thinkingai\.cn\/experience-login\//);
-  assert.doesNotMatch(error.hint, /request-demo/);
+  assert.match(error.hint, /https:\/\/thinkingai\.cn\/request-demo/);
 });
 
 test('configured hosts do not emit trial guidance', () => {
@@ -160,30 +130,30 @@ test('configured hosts do not emit trial guidance', () => {
   assert.doesNotMatch(`${status.stdout}\n${status.stderr}`, /request-demo/);
 });
 
-test('auth status trusts a stored CLI token when server-side validation is unavailable', () => {
+test('auth status preserves the fallback credential without reporting success on a network failure', () => {
   const home = tempHome();
   const host = 'http://127.0.0.1:1';
   writeConfig(home, {
     activeHost: host,
     hosts: {
-      [host]: { label: 'older-server' },
+      [host]: { label: 'unreachable' },
     },
   });
   const fallbackDir = path.join(home, '.ae-config');
   fs.mkdirSync(fallbackDir, { recursive: true });
-  fs.writeFileSync(
-    path.join(fallbackDir, 'cli-token.json'),
-    JSON.stringify({ url: host, token: 'cli_token_for_older_server' }),
-  );
+  const tokenFile = path.join(fallbackDir, 'cli-token.json');
+  const credential = { url: host, token: 'cli_test_fallback' };
+  fs.writeFileSync(tokenFile, JSON.stringify(credential));
 
   const status = runCli(home, ['auth', 'status']);
-  assert.equal(status.status, 0, status.stderr);
-  assert.deepEqual(parseJson(status.stdout).data, {
-    authenticated: true,
-    host,
-    source: 'sandbox-cli-token',
-    cli_token: { status: 'trusted' },
-  });
+  assert.equal(status.status, 1, status.stderr);
+  assert.equal(status.stdout, '');
+  const result = parseJson(status.stderr);
+  assert.equal(result.ok, false);
+  assert.equal(result.error.type, 'auth');
+  assert.equal(result.error.code, 'CLI_TOKEN_VALIDATION_UNAVAILABLE');
+  assert.ok(!status.stderr.includes(credential.token));
+  assert.deepEqual(parseJson(fs.readFileSync(tokenFile, 'utf8')), credential);
 });
 
 test('auth logout preserves the configured host when no credentials are stored', () => {

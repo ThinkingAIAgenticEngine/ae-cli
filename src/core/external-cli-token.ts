@@ -3,9 +3,11 @@ import fs from 'node:fs';
 import { normalizeUrl } from './url-utils.js';
 
 export class ExternalCliTokenError extends Error {
-  readonly hint = 'Set AE_CLI_TOKEN with AE_CLI_TOKEN_HOST, or use a JSON CLI token file containing url and token. Remove external token settings to use stored accounts.';
-
-  constructor(message: string, readonly code = 'EXTERNAL_CLI_TOKEN_INVALID') {
+  constructor(
+    message: string,
+    readonly code = 'EXTERNAL_CLI_TOKEN_INVALID',
+    readonly hint = 'Set AE_CLI_TOKEN with AE_CLI_TOKEN_HOST, or use a JSON CLI token file containing url and token. Remove external token settings to use stored accounts.',
+  ) {
     super(message);
     this.name = 'ExternalCliTokenError';
   }
@@ -32,7 +34,7 @@ export function setExternalCliTokenFile(file: string | undefined): void {
   explicitTokenFile = file;
 }
 
-function normalizedHost(value: unknown): string {
+export function normalizeCliCredentialHost(value: unknown): string {
   if (typeof value !== 'string' || !value.trim()) {
     throw new ExternalCliTokenError('The external CLI token requires a host URL.');
   }
@@ -50,7 +52,7 @@ function credential(url: unknown, value: unknown, source: ExternalCliToken['sour
   if (typeof value !== 'string' || !/^cli_[!-~]+$/.test(value.trim())) {
     throw new ExternalCliTokenError('The external CLI token must be a non-empty ASCII cli_ token without whitespace.');
   }
-  return { url: normalizedHost(url), token: value.trim(), source };
+  return { url: normalizeCliCredentialHost(url), token: value.trim(), source };
 }
 
 /** Explicit sources never fall back to stored accounts, including on malformed input. */
@@ -90,7 +92,7 @@ export function readExternalCliToken(hostOverride?: string): ExternalCliToken | 
   } else if (process.env.AE_CLI_TOKEN_HOST !== undefined) {
     throw new ExternalCliTokenError('AE_CLI_TOKEN_HOST requires AE_CLI_TOKEN.');
   }
-  if (entry && hostOverride && normalizedHost(hostOverride) !== entry.url) {
+  if (entry && hostOverride && normalizeCliCredentialHost(hostOverride) !== entry.url) {
     throw new ExternalCliTokenError('The selected host does not match the external CLI token host.');
   }
   if (entry) diagnosticSecrets.add(entry.token);

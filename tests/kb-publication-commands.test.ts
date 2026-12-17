@@ -106,6 +106,59 @@ test('published list pins and releases an actual context and rejects old Host ca
   }
 });
 
+test('kb +list preserves optional kbKind verbatim and stays compatible when omitted by legacy servers', async () => {
+  const { setCliTokenManual, clearCliToken } = await import('../src/core/cli-token.js');
+  const { formatOutput } = await import('../src/framework/output.js');
+  const originalFetch = globalThis.fetch;
+  const host = 'https://kb-list-kind-contract.invalid';
+  const ctx = { ...context(), host: () => host };
+  setCliTokenManual('test-kb-list-token', host);
+  try {
+    const newPayload = {
+      items: [
+        {
+          scope: 'company',
+          name: 'Project Semantics',
+          kbKind: 'project_semantic',
+          buildStatus: 'compiled',
+          bindings: [{ targetType: 'project', targetId: '42' }],
+        },
+        {
+          scope: 'company',
+          name: 'Company Handbook',
+          buildStatus: 'compiled',
+        },
+      ],
+    };
+    globalThis.fetch = async () => Response.json({ data: newPayload });
+    const withKind = await kbList.execute(ctx);
+    assert.deepEqual(JSON.parse(JSON.stringify(withKind)), newPayload);
+    assert.equal(withKind.items[0].kbKind, 'project_semantic');
+    assert.equal('kbKind' in withKind.items[1], false);
+    const jsonEnvelope = JSON.parse(await formatOutput(withKind, 'json'));
+    assert.equal(jsonEnvelope.ok, true);
+    assert.deepEqual(jsonEnvelope.data, newPayload);
+    const tableOutput = await formatOutput(withKind, 'table');
+    assert.match(tableOutput, /kbKind/);
+    assert.match(tableOutput, /project_semantic/);
+
+    const legacyPayload = {
+      items: [{ scope: 'company', name: 'Legacy KB', buildStatus: 'compiled' }],
+    };
+    globalThis.fetch = async () => Response.json({ data: legacyPayload });
+    const withoutKind = await kbList.execute(ctx);
+    assert.deepEqual(JSON.parse(JSON.stringify(withoutKind)), legacyPayload);
+    const legacyEnvelope = JSON.parse(await formatOutput(withoutKind, 'json'));
+    assert.equal(legacyEnvelope.ok, true);
+    assert.deepEqual(legacyEnvelope.data, legacyPayload);
+    const legacyTable = await formatOutput(withoutKind, 'table');
+    assert.match(legacyTable, /Legacy KB/);
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearCliToken(host);
+  }
+});
+
 test('candidate context dry-run requires one company KB and leaves the formal body unchanged', async () => {
   const sources = [{ scope: 'company', name: 'Example' }];
   assert.deepEqual((await readContextCreate.dryRun!(context({ sources }))).body, { sources });

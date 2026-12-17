@@ -50,6 +50,15 @@ export function isAeSandboxRuntime(): boolean {
   return getAeSandboxDetectionReason() !== 'not_detected';
 }
 
+/** Keep the terminal isolated even while Agent is replacing a missing credential file. */
+export function usesManagedSandboxCredential(): boolean {
+  return process.env.TE_AGENT_CLI_CONFIG_DIR !== undefined
+    || isAeSandboxRuntime()
+    || (process.platform === 'linux' && fs.existsSync(getSandboxAeConfigDir()));
+}
+
+export const SANDBOX_RECONNECT_HINT = 'Reconnect the AE Agent sandbox to refresh its CLI credential.';
+
 /** Describe the same runtime evidence used by source selection without exposing config contents. */
 export function getAeSandboxDetectionReason(): 'runtime_root_env' | 'cli_token_file' | 'not_detected' {
   if (process.env.SANDBOX_RUNTIME_ROOT) {

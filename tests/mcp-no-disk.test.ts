@@ -14,7 +14,7 @@
  *  3. getCliToken mints on demand via /v1/ta/cli/token/generate, persists to secure-store, and
  *     reuses the in-process cache without re-minting
  *  6. sandbox-provisioned cli-token.json is read before minting
- *  7. secure-store cliToken wins over sandbox fallback for a different host
+ *  7. managed sandbox credentials are host-bound and never fall back to a personal account
  *  8. mcpRequest (MCP JSON-RPC transport) sends cli-token header only
  *  9. mcpRequest: 401 preserves the CLI token and asks the user to log in again without retrying;
  *     403 is a permission denial and is never retried
@@ -250,7 +250,7 @@ await test('getFallbackCliToken: exact host match', async () => {
   }
 });
 
-await test('getFallbackCliToken: single-entry fallback when host unset/mismatched', async () => {
+await test('getFallbackCliToken: default to the provisioned host and reject mismatches', async () => {
   const { getFallbackCliToken } = await import('../src/core/config.ts');
   const writtenHost = 'http://ta1:8993';
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'ae-fb-single-'));
@@ -260,7 +260,7 @@ await test('getFallbackCliToken: single-entry fallback when host unset/mismatche
   process.env.SANDBOX_RUNTIME_ROOT = tmpRoot;
   try {
     assert.equal(getFallbackCliToken(''), 'tok-single');
-    assert.equal(getFallbackCliToken('https://different-host.example'), 'tok-single');
+    assert.equal(getFallbackCliToken('https://different-host.example'), null);
   } finally {
     if (prev === undefined) delete process.env.SANDBOX_RUNTIME_ROOT; else process.env.SANDBOX_RUNTIME_ROOT = prev;
     fs.rmSync(tmpRoot, { recursive: true, force: true });
@@ -280,9 +280,7 @@ await test('getFallbackCliToken: returns null when no fallback file', async () =
   }
 });
 
-// ── secure-store cliToken wins over sandbox fallback ─────────────────────
-
-await test('secure-store cliToken wins over sandbox fallback for a different host', async () => {
+await test('sandbox MCP rejects a different host even when it has a saved personal account', async () => {
   const { callMcpTool } = await import('../src/core/mcp.ts');
   const { clearCliToken } = await import('../src/core/cli-token.ts');
   const { save, clear } = await import('../src/core/secure-store.ts');
@@ -293,7 +291,7 @@ await test('secure-store cliToken wins over sandbox fallback for a different hos
   fs.mkdirSync(path.join(tmpRoot, '.ae-config'), { recursive: true });
   fs.writeFileSync(
     path.join(tmpRoot, '.ae-config', 'cli-token.json'),
-    JSON.stringify({ url: sandboxHost, token: 'tok-sandbox' }),
+    JSON.stringify({ url: sandboxHost, token: 'cli_sandbox' }),
   );
 
   const prevRoot = process.env.SANDBOX_RUNTIME_ROOT;
@@ -307,20 +305,16 @@ await test('secure-store cliToken wins over sandbox fallback for a different hos
     cliToken: 'tok-login',
   });
 
-  let usedToken = '';
   const prevFetch = globalThis.fetch;
-  globalThis.fetch = (async (url, init) => {
-    const urlStr = String(url);
-    if (urlStr.includes('/v1/ta/cli/token/renew')) {
-      return new Response(JSON.stringify({ return_code: 0 }), { status: 200 });
-    }
-    usedToken = String((init?.headers as Record<string, string>)?.['cli-token'] ?? '');
-    return new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { content: [] } }), { status: 200 });
-  }) as typeof fetch;
+  let calls = 0;
+  globalThis.fetch = async () => { calls++; throw new Error('Unexpected network request'); };
 
   try {
-    await callMcpTool(`${remoteHost}/mcp/analysis/http/analysis`, 'list_dashboards', { projectId: 1 }, remoteHost);
-    assert.equal(usedToken, 'tok-login');
+    await assert.rejects(
+      callMcpTool(`${remoteHost}/mcp/analysis/http/analysis`, 'list_dashboards', { projectId: 1 }, remoteHost),
+      { code: 'SANDBOX_CLI_CREDENTIAL_UNAVAILABLE' },
+    );
+    assert.equal(calls, 0);
   } finally {
     globalThis.fetch = prevFetch;
     clearCliToken(remoteHost);

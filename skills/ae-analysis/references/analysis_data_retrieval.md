@@ -57,6 +57,17 @@ For an ordinary query, omit `--use-cache`; the default permits cache reads but d
 
 If the user reports that the result differs from the analysis UI, repeat the same semantic query exactly once with `--use-cache false`. Keep the project, definition, filters, time range, timezone and cluster route. Explain that cache policy or refresh timing may account for a difference. Claim a cache hit or miss only from explicit backend evidence.
 
+## Query safety and delivery guardrails
+
+Apply these guardrails across data queries and analytical deliverables:
+
+- **Confirmed untracked or out-of-scope requests (zero business queries):** When authoritative project semantics, project background, or verified metadata confirms that a requested metric, entity, or module is untracked or outside project capability, state that boundary directly in the opening paragraph and execute zero business data queries. Never present an unrelated proxy as if it answered the request.
+- **Lock entity granularity and approved filters:** Aggregate on the authoritative primary-entity merge key from confirmed semantics when defined; otherwise use the verified entity key matching the requested granularity from live reports or metadata. Never substitute a lower-level proxy (such as a cluster, instance, sub-account, or device) for a higher-level parent entity, and never replace approved inclusion/exclusion filters with ad-hoc name-based heuristics.
+- **Inspect live report definitions before querying:** Before relying on any saved report or dashboard, verify its live internal events, filters, dimensions, parameters, and time window (`analysis report get` / `analysis dashboard get`) to intercept misleading/invalid reports whose title diverges from their actual definition as well as backend auto-generated snapshots.
+- **Equal-length windows and complete aggregation:** Compare complete, equal-length, non-overlapping periods and label any incomplete current day separately. Whenever `has_more=true` and complete totals, rankings, or cross-period entity lists are required, export the full dataset (`export --output <file>`) or compute complete server-side aggregation rather than calculating from truncated previews.
+- **100% same-scope, same-source delivery:** Prose, tables, and charts must share the exact same metric definition, filter scope, entity key, time window, and source query. Never mix unfiltered overall totals into a filtered-scope report or blend incompatible definitions across text and visuals.
+- **Concise audit footnote:** Close data-analysis deliverables with a compact audit footnote stating the metric definitions, asset/report IDs (or query source), applied filters, effective time window and timezone, and known limitations or missing dimensions.
+
 ## Follow-up
 
 When the user needs a follow-up action advertised in synchronous `sources[]`, read [the drilldown contract](analysis_drilldown_contract.md). Use the returned `query_context_id` and original project ID. An export file provides data, not selectable drilldown coordinates.

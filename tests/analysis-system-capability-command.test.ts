@@ -38,6 +38,8 @@ const expectedSystemIds = [
   'system.external_token.expire',
   'system.external_token.set_expiry',
   'system.function.list',
+  'system.ip_whitelist.get',
+  'system.ip_whitelist.update',
   'system.member.list',
   'system.member.add',
   'system.member.delete',
@@ -255,6 +257,7 @@ await test('high-risk system commands rely on the global confirmation gate', () 
     'system.cli_access.set_default',
     'system.cli_access.batch_update',
     'system.cli_query_quota.batch_set',
+    'system.ip_whitelist.update',
     'system.openapi_scope.update',
     'system.seat.update',
   ]);
@@ -302,6 +305,9 @@ await test('global yes dispatches security changes against their strict server i
       expected: { company_id: 7, yes: true } },
     { capabilityId: 'system.cli_access.set_default', args: ['system', 'cli-access', 'set-default', '--company-id', '7',
       '--enabled', 'false'], expected: { company_id: 7, enabled: false, yes: true } },
+    { capabilityId: 'system.ip_whitelist.update', args: ['system', 'ip-whitelist', 'update', '--company-id', '7',
+      '--enabled', 'true', '--revision', '0', '--entries', '["192.0.2.7","2001:db8::/64"]'],
+      expected: { company_id: 7, enabled: true, revision: 0, entries: ['192.0.2.7', '2001:db8::/64'], yes: true } },
     { capabilityId: 'system.cli_query_quota.batch_set', args: ['system', 'cli-query-quota', 'batch-set', '--company-id', '7',
       '--open-ids', '["ou_a"]', '--unlimited'], expected: { company_id: 7, open_ids: ['ou_a'], daily_limit: null, yes: true } },
     { capabilityId: 'system.openapi_token.batch_generate', args: ['system', 'openapi-token', 'batch-generate', '--company-id', '7',
@@ -352,7 +358,7 @@ await test('global yes dispatches security changes against their strict server i
         { env, encoding: 'utf8', input: '', timeout: 10_000 });
       assert.equal(child.status, 0, `${scenario.capabilityId}: ${child.stderr}`);
       assert.deepEqual(JSON.parse(child.stdout).data, scenario.expectedData ?? { accepted: true });
-      if (scenario.capabilityId === 'system.cli_access.set_default') {
+      if (['system.cli_access.set_default', 'system.ip_whitelist.update'].includes(scenario.capabilityId)) {
         const denied = spawnSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', code],
           { env: { ...env, AE_TEST_EXTERNAL_ACCESS_CONFIRM: 'false' }, encoding: 'utf8', input: '', timeout: 10_000 });
         assert.equal(denied.status, 1, denied.stderr);
@@ -524,6 +530,13 @@ await test('external access capabilities send typed inputs and confirm writes on
       input: { open_ids: ['ou_a'], daily_limit: 0 } },
     { id: 'cli_query_quota.batch_set', flags: { 'open-ids': ['ou_a', 'ou_b'], 'daily-limit': 10 },
       input: { open_ids: ['ou_a', 'ou_b'], daily_limit: 10 } },
+    { id: 'ip_whitelist.get', flags: {}, input: {},
+      response: { enabled: false, entries: [], revision: 0, current_ip: '192.0.2.7' },
+      expectedData: { enabled: false, entries: [], revision: 0, current_ip: '192.0.2.7' } },
+    { id: 'ip_whitelist.update', flags: { enabled: true, revision: 0, entries: [' 192.0.2.7 ', '2001:db8::/64'] },
+      input: { enabled: true, revision: 0, entries: ['192.0.2.7', '2001:db8::/64'] } },
+    { id: 'ip_whitelist.update', flags: { enabled: false, revision: 3 },
+      input: { enabled: false, revision: 3 } },
     { id: 'openapi_scope.get', flags: {}, input: {} },
     { id: 'openapi_scope.update', flags: { paths: [] }, input: { paths: [] } },
   ];
@@ -563,6 +576,46 @@ await test('external access capabilities send typed inputs and confirm writes on
     globalThis.fetch = originalFetch;
     clearCliToken(host);
   }
+});
+
+await test('IP allowlist commands preserve role and network denials without retries or fallback', async () => {
+  const host = 'https://ta.example.com';
+  const originalFetch = globalThis.fetch;
+  setCliTokenManual('cli_synthetic_policy_test', host);
+  try {
+    for (const action of ['get', 'update']) {
+      const command = byId('system.ip_whitelist.' + action);
+      for (const code of ['PROJECT_PERMISSION_DENIED', 'EXTERNAL_ACCESS_IP_DENIED']) {
+        const requests: string[] = [];
+        globalThis.fetch = async request => {
+          const { pathname } = new URL(String(request));
+          if (pathname.endsWith('/token/renew') && requests.length === 0) {
+            return new Response('{"return_code":0}');
+          }
+          requests.push(pathname);
+          return new Response(JSON.stringify({ ok: false, error: { code, message: 'Access denied' } }), { status: 403 });
+        };
+        const values = ctx({ 'company-id': 7, enabled: false, revision: 2 });
+        await assert.rejects(async () => command.execute(values), { name: 'PermissionError', code });
+        assert.deepEqual(requests, ['/api/cli/analysis/v1/capabilities/system.ip_whitelist.' + action + '/execute']);
+      }
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearCliToken(host);
+  }
+});
+
+await test('IP allowlist updates require a revision and replace entries only when enabled', async () => {
+  const command = byId('system.ip_whitelist.update');
+  const valid = { 'company-id': 7, enabled: true, revision: 1, entries: ['192.0.2.1'] };
+  for (const revision of [undefined, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+    await assert.rejects(dryInput(command, { ...valid, revision }), /--revision/);
+  }
+  for (const entries of [undefined, [], [null], ['  '], Array(1001).fill('192.0.2.1')]) {
+    await assert.rejects(dryInput(command, { ...valid, entries }), /--entries/);
+  }
+  await assert.rejects(dryInput(command, { ...valid, enabled: false }), /--entries/);
 });
 
 await test('external access preflight validates filters, types, quotas, and scope locally', async () => {

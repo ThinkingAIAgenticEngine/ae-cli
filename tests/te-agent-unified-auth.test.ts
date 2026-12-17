@@ -21,7 +21,8 @@ const previousFetch = globalThis.fetch;
 const tempRoot = mkdtempSync(join(tmpdir(), 'ae-cli-agent-unified-auth-'));
 
 process.env.HOME = join(tempRoot, 'home');
-process.env.SANDBOX_RUNTIME_ROOT = join(tempRoot, 'runtime');
+// These cases exercise personal CLI accounts, independent of legacy sandbox headers.
+delete process.env.SANDBOX_RUNTIME_ROOT;
 process.env.TE_CLAUDE_BASE_URL = 'http://sandbox-main-app.local';
 process.env.SANDBOX_ID = 'sandbox-id-must-not-leak';
 process.env.SECRET_KEY = 'sandbox-secret-must-not-leak';

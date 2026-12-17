@@ -212,6 +212,13 @@ for (const context of ['sandbox-root', 'session-config', 'home-fallback'] as con
     assertUnchanged();
     requests.length = 0;
     const login = await cli(['auth', 'login', '--host', host, '--no-browser']);
+    if (context !== 'home-fallback') {
+      assert.equal(login.code, 1);
+      assert.equal(JSON.parse(login.stderr).error.code, 'SANDBOX_CLI_MANAGED');
+      assert.deepEqual(requests, []);
+      assertUnchanged();
+      return;
+    }
     assert.equal(login.code, 0, login.stderr);
     const authenticated = JSON.parse(login.stdout).data;
     assert.equal(authenticated.authenticated, true);

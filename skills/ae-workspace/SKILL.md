@@ -1,7 +1,7 @@
 ---
 name: ae-workspace
-version: 1.1.2
-description: "Manage AE AgentSpaces with ae-cli: resolve current workspace context, list or update workspace profiles, transfer files, configure Agent/MCP/Skill/knowledge-base capabilities, manage shared-space members, inspect activities, or scope automations and archived conversations. Use for the new Workspace product; legacy sandbox Workspace sync/model behavior is separate."
+version: 1.2.0
+description: "Manage AE AgentSpaces with ae-cli: resolve current workspace context, list or update workspace profiles, transfer files, configure Agent/MCP/Skill/knowledge-base capabilities, review and copy personal resources to a shared workspace, provision shared targets, manage shared-space members, inspect activities, or scope automations and archived conversations. Use for the new Workspace product; legacy sandbox Workspace sync/model behavior is separate."
 ---
 
 # ae-workspace
@@ -24,7 +24,8 @@ Use `workspace current` to verify the resolved ID, space type, role, and capabil
 - Read the latest record or revision before mutations that require `--version`.
 - Treat capability and membership changes as `high-risk-write`; preview them with `--dry-run` and obtain explicit confirmation before passing `--yes`.
 - Treat file and workspace deletion as `high-risk-write`.
-- Shared AgentSpace provisioning is administrator-owned. `workspace create` creates only a personal AgentSpace.
+- Use `workspace migration copy` with an explicit personal source. Read the preview and target audience before approving one batch. Use `--no-input` when scripting.
+- `workspace create` defaults to personal. Shared provisioning requires a company administrator, an active same-company owner, and an idempotency key.
 - `ae-cli sync` and `ae-cli model` manage the legacy sandbox Workspace. In an AgentSpace runtime, use workspace capability commands instead.
 
 ## Related domains
@@ -38,6 +39,7 @@ Use `workspace current` to verify the resolved ID, space type, role, and capabil
 Transition status: transitional
 Owning module: te-claude AgentSpace
 Current transport: CLI-token REST under `/api/cli/workspace/v1`
-Gateway target: TBD
-Review after: 2026-12-01
+Admission: L1 for copy orchestration. Shared creation and task commands use transitional L2 for typed inputs, idempotency and structured results.
+Gateway target: TBD until typed Workspace copy and provisioning capabilities are published
+Review after: 2027-01-11
 Exit condition: equivalent stable Gateway capabilities exist; keep only commands that still add orchestration, file handling, safety, or stable typed output.

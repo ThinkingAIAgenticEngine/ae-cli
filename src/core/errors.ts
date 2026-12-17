@@ -18,6 +18,22 @@ export class PermissionError extends Error {
   }
 }
 
+/** A policy check must never fall back to trusting an unverified token. */
+export function assertExternalIpAccess(code: unknown): void {
+  if (code === 'EXTERNAL_ACCESS_IP_DENIED') {
+    throw new PermissionError(
+      'This IP address is not allowed for CLI or MCP access.', code,
+      'Use an allowed network or ask your administrator to update the IP allowlist in External Access Management.',
+    );
+  }
+  if (code === 'EXTERNAL_ACCESS_IP_UNAVAILABLE') {
+    throw new PermissionError(
+      'The server could not verify the CLI and MCP IP policy.', code,
+      'Retry later. If this persists, ask your administrator to check the IP policy and proxy configuration.',
+    );
+  }
+}
+
 export type ApiErrorType = 'auth' | 'permission' | 'validation' | 'not_found' | 'api';
 export type CliErrorType = ApiErrorType | 'config';
 

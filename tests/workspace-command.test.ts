@@ -21,6 +21,7 @@ const HOST = 'http://workspace.local';
 function ctx(values: Record<string, unknown>): RuntimeContext {
   return {
     str: (name) => typeof values[name] === 'string' ? String(values[name]) : '',
+    optionalNum: (name) => typeof values[name] === 'number' ? Number(values[name]) : undefined,
     num: (name) => typeof values[name] === 'number' ? Number(values[name]) : 0,
     optionalNum: (name) => typeof values[name] === 'number' ? Number(values[name]) : undefined,
     bool: (name) => values[name] === true,
@@ -42,6 +43,7 @@ assert.deepEqual(
     'asset list', 'asset read', 'asset upload', 'asset download', 'asset mkdir', 'asset move',
     'asset delete', 'capability list', 'capability set', 'member list', 'member add',
     'member update', 'member transfer-owner', 'member remove', 'activity list',
+    'migration copy', 'migration show', 'migration retry', 'provision show', 'provision retry',
   ],
 );
 assert.equal(
@@ -71,7 +73,7 @@ assert.deepEqual(capabilityPreview.body, {
 assert.equal(setWorkspaceCapabilities.risk, 'high-risk-write');
 assert.equal(deleteWorkspace.risk, 'high-risk-write');
 
-assert.throws(() => createWorkspace.validate?.(ctx({ type: 'shared', name: 'Nope' })), /Only personal AgentSpaces/);
+assert.throws(() => createWorkspace.validate?.(ctx({ type: 'shared', name: 'Nope' })), /--owner-id/);
 
 const updatePreview = updateWorkspace.dryRun!(ctx({ workspaceId: 'space-1', name: 'Renamed' }));
 assert.deepEqual(updatePreview.body, {
@@ -80,6 +82,11 @@ assert.deepEqual(updatePreview.body, {
 });
 
 const previewInput: Record<string, Record<string, unknown>> = {
+  'migration copy': { sourceWorkspaceId: 'source', targetWorkspaceId: 'target', categories: ['things'] },
+  'migration show': { taskId: 'task-1' },
+  'migration retry': { taskId: 'task-1', requestId: 'request-1' },
+  'provision show': { taskId: 'task-1' },
+  'provision retry': { taskId: 'task-1' },
   list: { type: 'personal', status: 'ACTIVE', limit: 20 },
   get: { workspaceId: 'space-1' },
   current: { workspaceId: 'space-1' },
@@ -105,6 +112,11 @@ const previewInput: Record<string, Record<string, unknown>> = {
 };
 
 const expectedPreviews: Record<string, { method: string; url: string; body?: unknown }> = {
+  'migration copy': { method: 'POST', url: `${HOST}/agent/api/cli/workspace/v1/migration/preflight`, body: { sourceWorkspaceId: 'source', targetWorkspaceId: 'target', categories: ['things'] } },
+  'migration show': { method: 'GET', url: `${HOST}/agent/api/cli/workspace/v1/migration/tasks/task-1` },
+  'migration retry': { method: 'POST', url: `${HOST}/agent/api/cli/workspace/v1/migration/tasks/task-1/retry`, body: { requestId: 'request-1' } },
+  'provision show': { method: 'GET', url: `${HOST}/agent/api/cli/workspace/v1/provision/tasks/task-1` },
+  'provision retry': { method: 'POST', url: `${HOST}/agent/api/cli/workspace/v1/provision/tasks/task-1/retry`, body: {} },
   list: { method: 'GET', url: `${HOST}/agent/api/cli/workspace/v1/agent-spaces?type=personal&status=ACTIVE&limit=20` },
   get: { method: 'GET', url: `${HOST}/agent/api/cli/workspace/v1/agent-spaces/space-1` },
   current: { method: 'GET', url: `${HOST}/agent/api/cli/workspace/v1/target?agentSpaceId=space-1` },

@@ -5,17 +5,17 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { ExternalCliTokenError, externalCliTokenRequestOptions, readExternalCliToken, setExternalCliTokenFile } from '../src/core/external-cli-token.ts';
+import { startLoopbackHttp } from './fixtures/loopback-http.js';
 
 const environmentKeys = ['HOME', 'SANDBOX_RUNTIME_ROOT', 'TE_AGENT_CLI_CONFIG_DIR', 'AE_CLI_TOKEN', 'AE_CLI_TOKEN_HOST', 'AE_CLI_TOKEN_FILE',
   'TE_CLAUDE_BASE_URL', 'SANDBOX_ID', 'SECRET_KEY', 'SANDBOX_SECRET_KEY'] as const;
 const originalEnv = Object.fromEntries(environmentKeys.map(key => [key, process.env[key]]));
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'ae-external-token-'));
 process.env.HOME = path.join(directory, 'home');
-process.env.SANDBOX_RUNTIME_ROOT = path.join(directory, 'runtime');
 
 function resetExternal(): void {
   setExternalCliTokenFile(undefined);
-  for (const key of ['TE_AGENT_CLI_CONFIG_DIR', 'AE_CLI_TOKEN', 'AE_CLI_TOKEN_HOST', 'AE_CLI_TOKEN_FILE']) delete process.env[key];
+  for (const key of ['SANDBOX_RUNTIME_ROOT', 'TE_AGENT_CLI_CONFIG_DIR', 'AE_CLI_TOKEN', 'AE_CLI_TOKEN_HOST', 'AE_CLI_TOKEN_FILE']) delete process.env[key];
 }
 resetExternal();
 
@@ -208,6 +208,7 @@ try {
   });
 
   await test('capability, MCP, KB, and Agent transports use the external identity even with sandbox credentials', async () => {
+    process.env.SANDBOX_RUNTIME_ROOT = path.join(directory, 'runtime');
     const host = 'https://transports.example.com';
     setEnvironmentToken(host, 'cli_transport_identity');
     process.env.TE_CLAUDE_BASE_URL = 'https://unrelated-sandbox.example.com/agent';
@@ -216,9 +217,9 @@ try {
     globalThis.fetch = (async (input, init) => {
       const url = String(input); const headers = new Headers(init?.headers);
       assert.ok(url.startsWith(host));
+      assert.equal(headers.get('cli-token'), 'cli_transport_identity');
       assert.equal(headers.get('X-Sandbox-Id'), null); assert.equal(headers.get('X-Sandbox-Secret-Key'), null);
       assert.equal(headers.get('Authorization'), null); assert.equal(init?.redirect, 'error');
-      assert.equal(headers.get('cli-token'), 'cli_transport_identity');
       if (url.endsWith('/token/renew')) return new Response(JSON.stringify({ return_code: 0 }));
       calls.push(url);
       if (url.endsWith('/mcp')) return new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: '{}' }] } }));
@@ -272,8 +273,7 @@ try {
     for (const status of [401, 403]) {
       const calls: string[] = [];
       globalThis.fetch = (async (input, init) => {
-        const headers = new Headers(init?.headers);
-        assert.equal(headers.get('cli-token'), 'cli_rejected_external');
+        assert.equal(new Headers(init?.headers).get('cli-token'), 'cli_rejected_external');
         if (String(input).includes('/token/renew')) return new Response(JSON.stringify({ return_code: 0 }));
         calls.push(String(input));
         return new Response(JSON.stringify({ error: { code: status === 401 ? 'UNAUTHORIZED' : 'PERMISSION_DENIED', message: 'Rejected' } }), { status });
@@ -286,6 +286,161 @@ try {
       assert.equal(calls.length, 4);
       assert.deepEqual(vaultSnapshot(), before);
     }
+  });
+
+  for (const [status, code] of [[403, 'EXTERNAL_ACCESS_IP_DENIED'], [503, 'EXTERNAL_ACCESS_IP_UNAVAILABLE']] as const) {
+    await test(`KB and DataOps report the same IP policy error as auth status for HTTP ${status}`, async () => {
+      const requests: string[] = [];
+      const { host, close } = await startLoopbackHttp(({ pathname }) => {
+        if (pathname.endsWith('/token/renew') || pathname === '/v1/ta/cli/config') {
+          return Response.json({ return_code: 0, data: {} });
+        }
+        requests.push(pathname);
+        return Response.json(pathname.startsWith('/agent/')
+          ? { code, error: 'Agent policy response' }
+          : { code, message: 'Platform policy response', return_code: -1 }, { status });
+      });
+      try {
+        setEnvironmentToken(host);
+        const results = await Promise.all([['auth', 'status'], ['kb', '+list'], ['dataops_repo', '+list_spaces']].map(args => runCli(args)));
+        assert.deepEqual(requests.sort(), [
+          '/agent/api/external/knowledge-bases/list',
+          '/api/cli/dataops/v1/gaia/repo/spaces',
+          '/v1/ta/cli/token/validate',
+        ]);
+        const expected = JSON.parse(results[0].stderr).error;
+        assert.equal(expected.type, 'permission');
+        assert.equal(expected.code, code);
+        assert.ok(expected.hint);
+        for (const result of results) {
+          assert.equal(result.code, 1);
+          assert.deepEqual(JSON.parse(result.stderr).error, expected);
+        }
+      } finally { await close(); }
+    });
+  }
+
+  await test('auth status distinguishes a temporary outage from an expired managed execution credential', async () => {
+    let unavailable = true;
+    const { host, close } = await startLoopbackHttp(({ pathname }) => {
+      assert.equal(pathname, '/v1/ta/cli/token/validate');
+      return unavailable
+        ? Response.json({}, { status: 503 })
+        : Response.json({ code: 'CLI_TOKEN_EXPIRED' }, { status: 401 });
+    });
+    try {
+      const file = tokenFile('managed.json', {
+        url: host, token: 'cli_managed_test',
+        taskContext: { version: 1, grant: 'synthetic.grant', executionId: 'run', sandboxId: 'sandbox', companyId: 'company' },
+      });
+      const status = () => runCli(['auth', 'status'], { AE_CLI_TOKEN_FILE: file });
+      const outage = await status();
+      assert.equal(outage.code, 1);
+      assert.equal(JSON.parse(outage.stderr).error.code, 'CLI_TOKEN_VALIDATION_UNAVAILABLE');
+      assert.match(JSON.parse(outage.stderr).error.hint, /retry/i);
+
+      unavailable = false;
+      const expired = await status();
+      assert.equal(expired.code, 1);
+      assert.match(JSON.parse(expired.stderr).error.hint, /managed execution/i);
+      assert.doesNotMatch(outage.stderr + expired.stderr, /reconnect|auth login|cli_managed_test|synthetic\.grant/i);
+
+      setEnvironmentToken(host);
+      const external = await runCli(['auth', 'status']);
+      assert.equal(external.code, 1);
+      assert.match(JSON.parse(external.stderr).error.hint, /replace the external CLI token/i);
+    } finally { await close(); }
+  });
+
+  await test('sandbox terminal uses the provisioned identity for status, projects and KB despite a broken legacy file', async () => {
+    const requests: string[] = [];
+    const { host, close } = await startLoopbackHttp(({ pathname, searchParams }, request) => {
+      requests.push(pathname);
+      const token = request.headers['cli-token'] ?? (pathname === '/v1/ta/cli/config' && searchParams.get('cli-token'));
+      assert.equal(token, 'cli_terminal_fixture', pathname);
+      if (pathname.endsWith('/validate')) return Response.json({ return_code: 0 });
+      if (pathname.endsWith('/config')) return Response.json({ return_code: 0, data: {} });
+      return Response.json({ ok: true, return_code: 0, data: [] });
+    });
+    try {
+      const root = path.join(directory, 'terminal');
+      fs.mkdirSync(path.join(root, '.ae-config'), { recursive: true });
+      tokenFile('terminal/.ae-config/cli-token.json', { url: host, token: 'cli_terminal_fixture' });
+      const legacy = path.join(process.env.HOME!, '.ae-cli', 'secure-tokens', new URL(host).host.replace(':', '_') + '.enc.json');
+      fs.mkdirSync(path.dirname(legacy), { recursive: true });
+      fs.writeFileSync(legacy, '{"broken":true}');
+      const before = vaultSnapshot();
+      const env = { SANDBOX_RUNTIME_ROOT: root };
+      for (const args of [['project', 'info', 'list'], ['auth', 'status'], ['kb', '+list']]) {
+        const result = await runCli(args, env);
+        assert.equal(result.code, 0, result.stderr);
+        assert.doesNotMatch(result.stdout + result.stderr, /cli_terminal_fixture/);
+        if (args[0] === 'auth') assert.equal(JSON.parse(result.stdout).data.source, 'sandbox-cli-token');
+      }
+      assert.ok(requests.some(path => path.endsWith('/project.info.list/execute')));
+      assert.ok(requests.some(path => path.endsWith('/token/validate')));
+      assert.ok(requests.some(path => path.endsWith('/knowledge-bases/list')));
+      assert.deepEqual(vaultSnapshot(), before);
+    } finally { await close(); }
+  });
+
+  await test('a sandbox never falls back to a valid personal credential, including after rotation or removal', async () => {
+    const host = 'https://sandbox-identity.example.com';
+    saveCredential(host, { cliToken: 'cli_machine' });
+    const before = vaultSnapshot();
+    const root = path.join(directory, 'terminal-rotation');
+    fs.mkdirSync(path.join(root, '.ae-config'), { recursive: true });
+    process.env.SANDBOX_RUNTIME_ROOT = root;
+    const file = tokenFile('terminal-rotation/.ae-config/cli-token.json', { url: host, token: 'cli_first' });
+    assert.equal(peekCliToken(host), 'cli_first');
+    assert.equal(await getCliToken(host), 'cli_first');
+    fs.writeFileSync(file, JSON.stringify({ url: host, token: 'cli_second' }));
+    assert.equal(await getCliToken(host), 'cli_second');
+    for (const bad of ['{}', 'bad-json', JSON.stringify({ url: 'https://other.example.com', token: 'cli_other' }), null]) {
+      if (bad === null) fs.unlinkSync(file);
+      else fs.writeFileSync(file, bad);
+      assert.equal(peekCliToken(host), undefined);
+      await assert.rejects(getCliToken(host), { code: 'SANDBOX_CLI_CREDENTIAL_UNAVAILABLE' });
+    }
+    const status = await runCli(['auth', 'status']);
+    assert.equal(status.code, 1);
+    assert.match(JSON.parse(status.stderr).error.hint, /reconnect/i);
+    assert.deepEqual(vaultSnapshot(), before);
+  });
+
+  await test('sandbox account management is blocked before login or local credential access', async () => {
+    const root = path.join(directory, 'terminal-auth');
+    fs.mkdirSync(path.join(root, '.ae-config'), { recursive: true });
+    tokenFile('terminal-auth/.ae-config/cli-token.json', { url: 'http://127.0.0.1:1', token: 'cli_sandbox' });
+    const before = vaultSnapshot();
+    for (const args of [[], ['login', '--no-browser', '--no-wait'], ['logout'], ['set-token', '--token-stdin'], ['use', '--account', 'a'], ['list']]) {
+      const result = await runCli(['auth', ...args], { SANDBOX_RUNTIME_ROOT: root });
+      assert.equal(result.code, 1);
+      assert.equal(JSON.parse(result.stderr).error.code, 'SANDBOX_CLI_MANAGED');
+    }
+    assert.deepEqual(vaultSnapshot(), before);
+  });
+
+  await test('expired sandbox credentials prompt reconnection without login or fallback', async () => {
+    let rejected = 0;
+    const { host, close } = await startLoopbackHttp(({ pathname }, request) => {
+      if (pathname.endsWith('/config')) return Response.json({ return_code: 0, data: {} });
+      assert.equal(request.headers['cli-token'], 'cli_expired_sandbox');
+      rejected++;
+      return Response.json({ code: 'CLI_TOKEN_EXPIRED', message: 'CLI token expired' }, { status: 401 });
+    });
+    try {
+      const root = path.join(directory, 'terminal-expired');
+      fs.mkdirSync(path.join(root, '.ae-config'), { recursive: true });
+      tokenFile('terminal-expired/.ae-config/cli-token.json', { url: host, token: 'cli_expired_sandbox' });
+      for (const args of [['auth', 'status'], ['project', 'info', 'list'], ['kb', '+list']]) {
+        const result = await runCli(args, { SANDBOX_RUNTIME_ROOT: root });
+        assert.equal(result.code, 1);
+        assert.match(JSON.parse(result.stderr).error.hint, /reconnect/i);
+        assert.doesNotMatch(result.stderr, /auth login|cli_expired_sandbox/);
+      }
+      assert.equal(rejected, 3);
+    } finally { await close(); }
   });
 
   await test('status and business requests work with an unreadable vault; account mutations reject without changing it', async () => {

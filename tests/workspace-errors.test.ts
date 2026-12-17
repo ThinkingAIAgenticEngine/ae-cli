@@ -178,3 +178,28 @@ test('asset download uses the same structured error classification', async () =>
   assert.equal(result.error.type, 'validation');
   assert.equal(result.error.code, 'INVALID_PATH');
 });
+
+test('task calls keep signed tokens on the selected host and refresh once only on 401', async () => {
+  for (const status of [401, 403, 409]) {
+    let attempts = 0;
+    globalThis.fetch = async (input, init) => {
+      if (String(input).includes('/v1/ta/cli/token/')) return Response.json({ return_code: 0 });
+      assert.equal(init?.redirect, 'error');
+      assert.equal(new Headers(init?.headers).get('cli-token'), 'cli_test_fixture');
+      attempts++;
+      return Response.json({ ok: false, error: {
+        type: status === 409 ? 'validation' : 'auth', code: 'WORKSPACE_COPY_PLAN_CHANGED', message: '\u8bf7\u91cd\u65b0\u9884\u68c0',
+      } }, { status });
+    };
+    const result = await runError('provision show', { taskId: 'task1' }, false);
+    assert.equal(attempts, status === 401 ? 2 : 1);
+    assert.equal(result.error.type, status === 401 ? 'auth' : status === 403 ? 'permission' : 'validation');
+    assert.equal(result.error.code, 'WORKSPACE_COPY_PLAN_CHANGED');
+    if (status === 401) {
+      assert.match(result.error.message, /sandbox credential is invalid or expired/);
+      assert.match(result.error.hint, /Reconnect the AE Agent sandbox/);
+    } else {
+      assert.match(result.error.message, /review it again/);
+    }
+  }
+});

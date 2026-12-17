@@ -86,6 +86,13 @@ function tasksFor(files) {
     tasks.push(['npm', ['run', 'verify:community-report']]);
   }
 
+  if (needs(files, [
+    /^src\/commands\/automation\//,
+    /^skills\/ae-automation\//,
+    /^tests\/automation-command\.test\.ts$/,
+  ])) {
+    tasks.push(['npm', ['run', 'verify:automation']]);
+  }
   if (needs(files, [/^src\/commands\/(te-)?team\//, /^skills\/ae-team\//, /^tests\/team-run-watch\.test\.ts$/, /^scripts\/verify-te-team-tools\.mjs$/])) {
     tasks.push(['npm', ['run', 'verify:team-tools']]);
   }

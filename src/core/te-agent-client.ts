@@ -151,7 +151,6 @@ async function signRequest(
   // These legacy routes require sandbox identity for authentication or workspace side effects.
   const sandboxEndpoint = new Set([
     '/api/sandbox/models',
-    '/api/sandbox/onboarding/context',
     '/api/sandbox/models/select',
     '/api/sandbox/sync/push',
     '/api/sandbox/sync/push/skill',
@@ -222,6 +221,7 @@ function isSignalWebhookPath(path: string): boolean {
 }
 
 export interface SignedFetchOptions {
+  rejectRedirects?: boolean;
   authMode?: 'auto' | 'cli-token';
   method: TeAgentHttpMethod;
   path: string;
@@ -249,7 +249,7 @@ export async function fetchSigned(options: SignedFetchOptions): Promise<Response
       headers: { ...Object.fromEntries(new Headers(options.headers).entries()), ...signed.headers },
       body: options.body,
       signal: options.signal,
-      ...(createsAutomation || isSignalWebhookPath(options.path) ? { redirect: 'error' as const } : {}),
+      ...(options.rejectRedirects || createsAutomation || isSignalWebhookPath(options.path) ? { redirect: 'error' as const } : {}),
     },
     options.timeoutMs,
   );

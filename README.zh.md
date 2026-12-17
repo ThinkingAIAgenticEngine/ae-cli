@@ -2,7 +2,7 @@
 
 # ae-cli
 
-`ae-cli` 是 ThinkingAI AgenticEngine（AE）平台的命令行客户端，为 AI Agent 和人工操作提供稳定、结构化的接口，覆盖分析、实验、项目配置、元数据、埋点、本地数据接入、运营、DataOps、知识库、Agent 资源、用户记忆及系统管理。
+`ae-cli` 是 ThinkingAI AgenticEngine（AE）平台的命令行客户端，为 AI Agent 和人工操作提供稳定、结构化的接口，覆盖分析与项目配置、元数据、埋点、本地数据接入、运营、DataOps、知识库、Agent 资源、用户记忆及系统管理。
 
 CLI 的核心设计包括：
 
@@ -12,10 +12,6 @@ CLI 的核心设计包括：
 - 明确的参数校验、dry-run 和高风险确认契约。
 - CLI 与 Skills 按当前 AE 环境要求的精确版本同步。
 
-## 使用 HearI 开展用户研究
-
-使用 Node.js 22+ 时，可以运行 `ae-cli heari schema` 离线查看命令。当前 AE 环境启用 HearI CLI 登录后，首次使用时，HearI 验票后会为有效的 AE 身份建立工作区绑定，无需提前登录 HearI 网页。登录 AE 即可运行 `ae-cli heari studies list --no-input` 查看研究。每次调用获取只读权限。运行 `ae-cli heari login` 可验证当前 AE 绑定的 HearI 工作区，无需设置地址或浏览器回调。将 HearI 帮助中的 `heari` 替换为 `ae-cli heari` 即可执行示例。CLI 和配套研究技能随 AE 安装和更新。
-
 ## 环境要求
 
 - Node.js 20 或更高版本。
@@ -23,6 +19,12 @@ CLI 的核心设计包括：
 - 安装 CLI 时能够访问 npm 仓库。
 
 ## 安装
+
+如果你希望由 Codex、Claude Code、Cursor 等 AI Agent 自动检查 Node.js、安装 CLI、完成登录并同步匹配版本，请让 Agent 阅读并执行 [AE CLI Installation and Upgrade](./cli-installation-guide.md)。
+
+可直接复制给 Agent，并把 `<AE_HOST>` 替换为你的 AE 地址：
+
+> 请按[安装指南](./cli-installation-guide.md)中的“AI installation prompt”帮助我安装 AE CLI；全局安装 Skills，并根据最终 CLI/Skills 验证结果判断成功。
 
 安装公开版 CLI 和 Agent Skills：
 
@@ -34,8 +36,6 @@ npx @thinkingai/ae-cli@latest install --format json
 安装器检查 Node.js 20+、安装并验证 CLI，再通过内置的 Skills 工具向支持的客户端安装同版本全局 Skills。首次安装且尚无已确认业务状态时安装全量内置 Skills。支持 `--dry-run`、`--format json` 和可选的 `--host <AE_HOST>`。未登录不算安装失败。详见[安装指南](./cli-installation-guide.md)。
 
 推荐安装匹配的 Skills。如果你自行维护 Skills，可运行 `npx @thinkingai/ae-cli@latest install --skip-skills`，只安装 CLI 并保留本地已有的 Skills。安装成功后，CLI 为当前操作系统用户记住此选择，适用于该用户的所有 AE 环境和账号。后续安装、更新及自动 Skill 同步都遵循此选择。要恢复官方 Skill 管理，请运行 `ae-cli install --with-skills`。
-
-让 Codex、Claude Code、Cursor 等 AI Agent 安装 AE CLI 6.1 时，Agent 会验收安装，并在尚未登录时询问你要创建 AE 账号还是登录已有账号。选择创建账号后，Agent 会打开对应的中国、日本、韩国或美国官网注册流程。已有账号使用原 AE 环境地址登录。如果通过 `npm install -g` 安装，请先执行 `ae-cli install --format json` 验证版本并同步对应的 Skills。[Agent 安装提示词](./cli-installation-guide.md#ai-installation-prompt)
 
 Skills 会帮助 Claude Code、Codex、Cursor 等编码 Agent 理解、发现并调用 `ae-cli`。
 
@@ -54,7 +54,7 @@ ae-cli auth login --host https://your-ae-host.example.com
 ae-cli auth status
 ```
 
-请使用 AgenticEngine 管理员提供的 AE 地址。
+请使用 AgenticEngine 管理员提供的 AE 地址。未配置 Host 时，`ae-cli` 会先引导已有客户向管理员获取地址；只有确认尚无 AgenticEngine 环境的用户，才会看到[申请试用](https://thinkingai.cn/request-demo)入口。
 
 按业务过滤命令和剪裁 Skills 仅适用于外部 Agent 使用的本机 CLI；TE Agent 内置沙箱始终保留完整命令与全部 Skills。登录成功后，CLI 按当前环境已开通的业务过滤 `--help` 和能力发现，分析能力默认保留。启用官方 Skill 管理时，CLI 会在登录成功后及刷新配置检测到业务状态变化时，同步受管的全局 Skills。也可执行 `ae-cli config refresh` 立即刷新并同步。切换活动环境会刷新业务状态，仅同步受影响的 Skills；无需变化时复用当前集合，终端仅汇总 Skill 同步状态及安装、移除数量；需要目录明细时使用 `--format json`。切换账号会重新同步；单次 `--host` 查询不改变全局 Skills。
 
@@ -127,7 +127,6 @@ ae-cli capability list --domain analysis --jq '.capabilities[] | .id'
 | 类别 | 根命令 | 用途 |
 |---|---|---|
 | 分析与项目 | `analysis` | 报告、看板、即席分析、下钻、详情、告警、标签和分群 |
-| 分析与项目 | `experiment` | Atlas 实验、报表、流量域与流量层、分桶、Feature（含值固定与重置）、指标和操作日志 |
 | 分析与项目 | `analysis-meta` | 事件/属性目录、指标、虚拟元数据、埋点治理和项目分析配置 |
 | 分析与项目 | `analysis-governance` | 数据资产搜索、血缘、影响分析、认证和治理 |
 | 分析与项目 | `project` | 项目信息、成员、角色、权限、实体、时区、跨源映射和交接配置 |
@@ -165,10 +164,9 @@ ae-cli capability list --domain analysis --jq '.capabilities[] | .id'
 | 通用工具 | `model` | 在 Agent 沙盒中查看并切换当前工作区模型；在 AgentSpace 上下文中禁用 |
 | 通用工具 | `update` | 将 CLI 和 Skills 同步到当前 Host 要求的版本 |
 | 通用工具 | `install` | 一键安装、验证 CLI 和同版本全局 Skills |
-| 用户研究 | `heari` | 在 HearI 工作区设计研究、管理访谈和查看结果 |
-| Agent 平台 | `workspace` | AgentSpace 上下文、资料、能力、成员、动态与生命周期 |
+| Agent 平台 | `workspace` | 管理 AgentSpace；通过 `workspace migration copy` 预览并复制个人空间成果，通过 `workspace create --type shared` 开通共享目标。[命令示例](skills/ae-workspace/references/commands.md) |
 | Agent 平台 | `things` | 工作空间事项、协作成员、批量提醒查看、时间线、归档与恢复 |
-| Agent 平台 | `automation` | 定时、手动和 Webhook 触发式自动化，事件回执、执行历史和结果 |
+| Agent 平台 | `automation` | 定时、手动和 Webhook 触发式自动化，事件回执、执行历史和结果。单 Agent 任务支持[绑定、换绑和解绑事项](skills/ae-automation/references/cli.md#discovery-and-management) |
 <!-- root-command-surface:end -->
 
 运行 `ae-cli project cross-mapping update --project-id 1 --enabled true --dry-run` 预览开启项目跨源映射，改用 `--enabled false` 可预览关闭。权限和执行方式见[项目跨源映射说明](skills/ae-analysis/references/project_cross_mapping_update.md)。
@@ -178,24 +176,9 @@ ae-cli capability list --domain analysis --jq '.capabilities[] | .id'
 
 使用 `ae-cli analysis scenario list --project-id 1 --days 7` 查询已采集的分析问题，由 `ae-analysis` Skill 指导 Agent 去重、判断 badcase 并简要说明原因和证据。详见[分析问题复盘指南](skills/ae-analysis/references/scenario_list.md)。 回答可附带耗时；使用 `ae-cli analysis scenario get --help` 查看关联命令执行明细的查询方式。
 
-在支持的 PLG 环境中，公司 Root 账号可用 `ae-cli analysis member-invitation send` 发送邀请邮件，让收件人加入当前公司并获得所选项目的角色。收件人通过邮件中的链接验证身份。详见[邀请流程](skills/ae-onboarding/references/member_invitation_send.md)。
-
 需保存并审核 Bad Case 时，使用 `ae-cli analysis bad-case --help`。Agent 按语义对同批及所有历史状态去重；CLI 可直接审核，也可显式提交页面。每批汇报发现、重复、新增数量，补充说明选填。认证后将案例加入已绑定的 AE 评测集，取消认证后移除。详见[Bad Case 工作流](skills/ae-analysis/references/bad_case_review.md)。
 
 评测命令在普通终端和沙箱中均跟随当前 AE Host，可通过 `--host` 切换。评测请求沿用该 AE Host 配置的 HTTP 或 HTTPS 协议，与其他 AE 命令一致。旧 `--endpoint` 和 `AE_EVAL_BASE_URL` 只能与当前 AE Host 一致，其他值会在发送凭证前报错；请移除这些配置，统一使用 `--host` 切换。沙箱外需设置 `AE_EVAL_ACCESS_TOKEN` 平台 session token，沙箱内可自动获取会话。详见 [地址与鉴权规则](skills/ae-evaluation/SKILL.md#endpoint-and-authentication)。
-
-### Feature 实验定时开启
-
-对于已完成配置的 Feature 实验，保存开始时间和可选的固定截止时间，检查就绪状态后提交：
-
-```bash
-ae-cli experiment experiment save --project-id 1 --req '{"expId":"exp_123"}' --start-time '2026-11-01T16:00:00+08:00' --fixed-end-time '2026-11-08T16:00:00+08:00'
-ae-cli experiment experiment ready-check --project-id 1 --exp-id exp_123
-ae-cli experiment experiment manage --project-id 1 --exp-id exp_123 --target-status pending
-ae-cli experiment experiment get --project-id 1 --exp-id exp_123
-```
-
-此提交流程兼容旧服务端和支持审批的服务端。保存草稿不会开启实验。新版服务端仅在项目审批人名单非空时要求 Feature 实验审批，外部实验免审批；免审批的 Feature 提交沿用原有手动或预约开启流程。需要审批时，批准可能开启已到开始时间的 Feature 实验，预约由服务端每半小时检查。使用 `experiment experiment get` 确认实际运行状态及审批信息。使用专用审批命令前，按 [服务端兼容性指引](skills/ae-experiment/references/experiment_approval.md#server-compatibility) 确认能力支持，同一次提交只执行一次。时间配置见 [Feature 时间配置](skills/ae-experiment/references/save_experiment.md#feature-timing)。
 
 ## Capability Gateway
 
@@ -211,6 +194,8 @@ ae-cli capability run analysis.report.list --input input.json
 ```
 
 有外部访问管理权限的管理员可通过 `ae-cli system external-access list --company-id <ID>` 查看成员的 CLI 权限、Token 状态和到期时间。CLI 也支持管理成员每日调用限额、签发或失效 Token，以及配置公司 OpenAPI 接口范围。详情见[外部访问管理参考](skills/ae-analysis/references/system_external_access_list.md)。
+
+有外部访问管理权限的管理员可通过 `ae-cli system ip-whitelist get --company-id <ID>` 查看公司 CLI / MCP IP 白名单，再使用返回的版本号[预览并确认更新](skills/ae-analysis/references/system_ip_whitelist_update.md)。
 
 异步导出时，省略 `--timeout-seconds` 即使用服务端默认超时。提交、等待和下载结果的方法见[导出使用指南](skills/ae-analysis/references/analysis_data_export.md)。
 
@@ -259,7 +244,17 @@ ae-cli config remove pre-production --yes
 
 `<env>` 可以是完整 URL 或唯一 label。交互管理器和 `config list` 都会明确标识 active 环境。当还存在其他环境时，不允许直接删除 active 环境；应先显式切换。`config set-host` 作为兼容命令继续保留，其语义是添加或更新 Host 并立即激活。
 
-普通 `auth login` 保持一个 Host 一个账号的简单语义，并替换该 Host 已保存的账号；仅在需要时使用 `--add` 保留其他账号。`auth status` 只展示 CLI Token 状态；新版后端可同时返回账号和到期时间，旧版后端不支持 `/validate` 时仍按历史行为信任本地 CLI Token，且不会输出含 null 字段的 `account`。
+**AE Agent 沙箱终端**默认使用 Agent 下发的凭证。可运行 `ae-cli auth status` 查看当前身份。凭证缺失或过期时，请重新连接沙箱。登录和管理个人账号请在本机终端操作。
+
+`auth login` 登录成功后会替换该 Host 已保存的账号。使用 `--add` 可保留其他账号。服务端提供账号和到期时间时，`auth status` 会一并显示。
+
+在**旧集群**上，只有连续两次收到相同响应且均表明服务端不支持 `/validate` 时，`auth login` 和 `auth status` 才能直接信任 Token。此兼容方式仅适用于新签发的 Token、既无账号信息也无到期时间的本地 Token 和普通外部 Token。托管任务和沙箱终端仍需服务端校验。
+
+**自动化脚本**应同时检查 `auth status` 的退出码和 `data.authenticated`。`data.cli_token.status` 为 `valid` 表示服务端校验通过，`trusted` 表示使用了旧集群兼容方式。
+
+- `CLI_TOKEN_VALIDATION_UNAVAILABLE` — 网络或服务故障导致 Token 无法校验时，`auth login` 和 `auth status` 以退出码 1 结束，保留原凭证。请等服务恢复后重试，避免自动重新登录。
+- `EXTERNAL_ACCESS_IP_DENIED` — 请切换至允许的网络或联系管理员。
+- `EXTERNAL_ACCESS_IP_UNAVAILABLE` — 请稍后重试白名单校验。
 
 `auth set-token` 用于在本地导入从“外部访问管理”复制的 `cli_` Token。默认使用不回显的隐藏输入，`--token-stdin` 支持本地测试等非交互场景。CLI 会先向目标 Host 校验 Token，再替换本地凭证，并写入现有的按 Host 加密凭据库；命令输出不会包含 Token。需要保留同一 Host 的其他账号时增加 `--add`。
 
@@ -275,16 +270,13 @@ Token 文件是只读 JSON 对象：`{"url":"https://host-a.example.com","token"
 
 凭证优先级为 `--cli-token-file` > `AE_CLI_TOKEN`（必须同时提供 `AE_CLI_TOKEN_HOST`）> `AE_CLI_TOKEN_FILE` > 现有本地账号或沙箱来源。显式来源为空、格式错误、无法读取或 Host 不匹配时返回 `EXTERNAL_CLI_TOKEN_INVALID`，不会回退到其他身份。外部凭证也优先于 Agent 调用的沙箱身份头。`auth status` 的来源为 `environment-cli-token` 或 `file-cli-token`，并在后端支持时展示账号与到期时间，不输出 Token。认证失败不会替换或删除本地凭证。
 
+普通外部 Token 过期时，请在注入凭证的环境变量或文件中更换 Token。托管任务的凭证过期时，请由运行环境刷新任务凭证后再重试。
+
 外部模式不将 Token 或续期状态写入本地凭据库。自动续期使用 `cli-token` 请求头，失败不阻断业务请求，每个进程按 Host、Token 和当天日期限频；旧后端不支持请求头续期时仍可认证业务请求，但不能自动延长外部 Token。选择外部凭证时，`auth`、`auth login`、`auth set-token`、`auth use` 和 `auth logout` 返回 `EXTERNAL_CLI_TOKEN_ACTIVE`。管理机器账号前先移除这些进程设置；`auth list` 仍只列出本地账号。
 
 新版 CLI 只持久化 CLI Token，不保存 access token 或 refresh token。多账号保存在加密的 V1 凭据文件中，同时维护旧文件格式的当前账号投影，保证 CLI 自动降级后仍可登录；再次升级时会合并旧 CLI 对投影的登录、切换或退出变更。
 
 登录使用跨平台设备码流程。当前环境无法打开浏览器时，可使用 `--no-browser`。
-
-已改造的 6.1 环境统一使用 UBA 设备授权接口与平台 `/#/cli/device-activate` 页面，不随 K8s 或 Agent 状态切换。只有授权端点明确不存在（HTTP 404）时才兼容旧 Agent 流程；网络失败、HTML 响应和权限拒绝均不会更换授权方。非交互环境使用 `auth login --no-wait`，再携带返回的 `--device-code` 和同一个 `--host` 继续授权。原有 Host 多账号、CLI Token 与命令参数保持兼容。
-
-CLI 直接请求对应业务接口，由服务端校验产品 License 和用户/项目权限。组件不可用时会返回实际接口错误；HTTP 404 也可能表示资源不存在或路由不支持，不能据此直接判断组件未部署。
-
 试用引导仅在尚未配置 Host 时出现；已配置环境的正常命令和认证流程不会展示该提示。
 
 分析 Skill 在所有业务动作前先执行 `ae-cli context prepare`，读取公司背景与完整个人全局目录；确定项目后执行 `ae-cli context prepare --project-id <id>`，读取项目背景、个人与公共语义目录。上下文按会话缓存，重复共享条目折叠展示；请消费全部返回页。现有业务命令保持独立。详见[上下文准备](skills/ae-analysis/references/context_prepare.md)。
@@ -460,7 +452,6 @@ npm test
 npm run qa-changed
 npm run self-check
 npm run check:release
-npm run verify:experiment-tools
 npm run verify:readme
 npm run verify:auth-credentials
 npm run verify:update-check

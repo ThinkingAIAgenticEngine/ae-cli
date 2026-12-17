@@ -18,7 +18,7 @@ const tempRoot = mkdtempSync(join(tmpdir(), 'ae-cli-channel-http-'));
 const host = 'http://channel-platform.local';
 
 process.env.HOME = join(tempRoot, 'home');
-process.env.SANDBOX_RUNTIME_ROOT = join(tempRoot, 'runtime');
+delete process.env.SANDBOX_RUNTIME_ROOT;
 delete process.env.TE_CLAUDE_BASE_URL;
 delete process.env.TE_CLAUDE_BASE_PATH;
 delete process.env.SANDBOX_ID;

@@ -1,10 +1,7 @@
 import type { RuntimeContext } from '../../../../framework/types.js';
 import { createEngageFlowCapabilityCommand } from '../../shared.js';
 import { readRequiredJsonObject } from '../../utils.js';
-import {
-  validateEmbeddedSemanticDefinitions,
-  validateFlowAbIndicatorDefinitions,
-} from '../../semantic-qp-validation.js';
+import { validateEmbeddedSemanticDefinitions } from '../../semantic-qp-validation.js';
 
 const allowedOperations = ['build', 'preview', 'commit'];
 
@@ -15,6 +12,9 @@ function readRequest(ctx: RuntimeContext): Record<string, unknown> {
   if (!allowedOperations.includes(operation)) {
     throw new Error(`Flag --req.operation must be one of: ${allowedOperations.join(', ')}`);
   }
+  if ('estimateAudiences' in req && (operation !== 'preview' || typeof req.estimateAudiences !== 'boolean')) {
+    throw new Error('Flag --req.estimateAudiences must be a boolean on preview only');
+  }
   if ('nodeList' in req || 'edgeList' in req) {
     throw new Error('Flag --req must use nodes/edges instead of legacy nodeList/edgeList');
   }
@@ -22,7 +22,6 @@ function readRequest(ctx: RuntimeContext): Record<string, unknown> {
     throw new Error('Flag --req.sourceFlowUuid is unsupported; get the source flow and build nodes/edges instead');
   }
   validateEmbeddedSemanticDefinitions(req, '--req');
-  validateFlowAbIndicatorDefinitions(req, '--req');
   return req;
 }
 
@@ -36,8 +35,7 @@ export const flowSave = createEngageFlowCapabilityCommand({
       name: 'req',
       type: 'json',
       required: true,
-      sensitive: true,
-      desc: 'Operation-based flow save request. Custom audience node configs and branches use targetDefinitionRequest.',
+      desc: 'Operation-based flow save request. Set estimateAudiences=true on preview to estimate scheduled custom audiences. Custom audience node configs and branches use targetDefinitionRequest.',
     },
   ],
   risk: 'write',

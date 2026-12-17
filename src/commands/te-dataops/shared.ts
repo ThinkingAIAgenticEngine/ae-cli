@@ -7,7 +7,7 @@ import { pipeline } from 'node:stream/promises';
 import { resolveHost } from '../../core/auth.js';
 import { getCliToken } from '../../core/cli-token.js';
 import { externalCliTokenRequestOptions } from '../../core/external-cli-token.js';
-import { CliApiError, PermissionError } from '../../core/errors.js';
+import { assertExternalIpAccess, CliApiError, PermissionError } from '../../core/errors.js';
 import { safeJsonParse } from '../../core/json-utils.js';
 import { logger } from '../../core/logger.js';
 import { internalCallSourceHeaders } from '../../core/internal-call-source.js';
@@ -370,8 +370,9 @@ function unwrapDataResponse(data: any): unknown {
 }
 
 function parseResponseBody(text: string, url: string, status: number, allowPlainText = false): unknown {
+  let data;
   try {
-    return safeJsonParse(text);
+    data = safeJsonParse(text);
   } catch {
     if (allowPlainText) {
       return text;
@@ -379,6 +380,8 @@ function parseResponseBody(text: string, url: string, status: number, allowPlain
     const preview = text.trim().slice(0, 120);
     throw new Error(`AE API error: non-JSON response from ${url} (HTTP ${status}): ${preview || '<empty>'}`);
   }
+  if (status === 403 || status === 503) assertExternalIpAccess(data?.code ?? data?.error?.code);
+  return data;
 }
 
 function permissionMessage(data: any): string {

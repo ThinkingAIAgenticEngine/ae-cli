@@ -56,3 +56,16 @@ rate_n = sum(retained_count_d_n for d in selected_cohorts) / sum(initial_count_d
 Never average daily percentages, mix excluded cohorts into either side, add stage totals to details or reconstruct exact counts from rounded rates. Cohort memberships across entry dates are not period-distinct users. A stage initial total may include cohorts outside a particular Dn denominator. Read the actual labels and columns; these formula variables are not JSON field names.
 
 Call a rate mature only with evidence of both elapsed observation time and complete data arrival. `has_more=false` concerns truncation and `data_time_range` concerns returned cohort dates; neither is an arrival watermark. Without arrival evidence, say **observed Dn rate; data completeness unverified**. This is a usable observation, not proof of churn. Past dates, repeating the query, or dropping the last cohort do not establish complete arrival. Missing returns from an incomplete observation window are not confirmed zero or churn; returned values remain observations. D1 does not establish cross-week retention or the composition of weekly active users.
+
+## Broad operational overview
+
+Apply this default 4-dimension framework when the user asks a broad, open-ended question about recent business performance (such as usage, activity, revenue/transactions, marketing, or overall operational status) and the request does not hit a confirmed untracked or out-of-scope boundary. Do not force this full layout onto narrow point lookups, single-metric queries, or explicit single-report requests.
+
+Query live data from the target project; prefer verified authoritative saved reports or 2–4 consolidated queries (within authorized ad-hoc/SQL rules) to fetch all required slices together rather than fragmented exploratory probes:
+
+1. **Overall scale, dual-period comparison, and daily trend:** Report overall volume and an equal-length, complete, non-overlapping period-over-period comparison, paired with a same-scope daily trend. Separate any incomplete/in-progress day explicitly and highlight recurring cadence patterns (such as weekday versus weekend rhythm).
+2. **Top 10 primary-entity ranking and growth divergence:** Aggregate by the locked authoritative primary-entity merge key (or, when no project semantics define one yet, the verified primary entity or grouping dimension from live reports/metadata) to present the Top 10 ranking and period-over-period growth/change, calling out fast risers, sharp declines, and concentration or single-entity dependency risk.
+3. **Structural movers:** Compare the prior and current equal-length periods at the same primary-entity level to surface newly active entities and newly inactive/dropped entities.
+4. **Observed health/quality/structure signals and grounded actions:** Report only health, quality, or structural signals supported by the target project's live data, followed by concrete recommendations anchored to observed facts. Disclose unavailable or uninstrumented dimensions honestly; never fabricate missing signals.
+
+Keep prose, tables, and charts 100% consistent in scope and source data, and close with the audit footnote in [query safety and delivery guardrails](analysis_data_retrieval.md#query-safety-and-delivery-guardrails).

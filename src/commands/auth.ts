@@ -1,7 +1,8 @@
 import { Command } from 'commander';
 import { resolveHost } from '../core/auth.js';
 import { normalizeUrl } from '../core/url-utils.js';
-import { loadConfig, saveConfig, getFallbackCliToken } from '../core/config.js';
+import { loadConfig, saveConfig, getFallbackCliToken, requireSandboxCliCredential } from '../core/config.js';
+import { SANDBOX_RECONNECT_HINT, usesManagedSandboxCredential } from '../core/sandbox-runtime.js';
 import { printOutput, printError } from '../framework/output.js';
 import {
   clearCliTokenCache,
@@ -18,7 +19,7 @@ import { logger } from '../core/logger.js';
 import { PermissionError } from '../core/errors.js';
 import { missingAeHostGuidance, missingAeHostHint } from '../core/host-guidance.js';
 import { MultiselectCancelled, promptSingleSelect } from '../core/multiselect.js';
-import { ExternalCliTokenError, readExternalCliToken } from '../core/external-cli-token.js';
+import { ExternalCliTokenError, readExternalCliToken, type ExternalCliToken } from '../core/external-cli-token.js';
 import {
   runDeviceFlow,
   pollDeviceFlow,
@@ -70,7 +71,6 @@ function resolveAuthHost(program: Command, opts: AuthHostOpts): string {
 }
 
 type ValidationState = {
-  valid: boolean;
   trusted: boolean;
   details: CliTokenValidationResult;
 };
@@ -83,34 +83,61 @@ class CliCredentialSaveError extends Error {
   }
 }
 
-async function validateExistingCliToken(host: string, cliToken: string, external = false): Promise<ValidationState> {
+async function validateWithLegacyFallback(
+  host: string,
+  cliToken: string,
+  options: { allowLegacyTrust: boolean },
+): Promise<ValidationState> {
+  const validate = async () => ({ trusted: false, details: await validateCliTokenOnServer(host, cliToken) });
   try {
-    return { valid: true, trusted: false, details: await validateCliTokenOnServer(host, cliToken) };
+    return await validate();
+  } catch (first) {
+    // A transient proxy 404 can look like an old cluster. Require two matching legacy responses.
+    if (!(first instanceof CliTokenValidationUnavailableError) || !first.legacySignal) throw first;
+    logger.warn(`${first.message}; retrying validation once`);
+    try {
+      return await validate();
+    } catch (second) {
+      if (options.allowLegacyTrust && second instanceof CliTokenValidationUnavailableError
+          && second.legacySignal === first.legacySignal) {
+        logger.warn(`${second.message}; trusting the CLI token for compatibility`);
+        return { trusted: true, details: {} };
+      }
+      throw second;
+    }
+  }
+}
+
+function printValidationUnavailable(error: CliTokenValidationUnavailableError): void {
+  printError('auth', error.message, 'Retry when the CLI token validation service is available.', 'CLI_TOKEN_VALIDATION_UNAVAILABLE');
+}
+
+function injectedCredentialOptions(external: ExternalCliToken | undefined) {
+  if (!external) return { allowLegacyTrust: false, invalidHint: SANDBOX_RECONNECT_HINT };
+  if (external.taskContext) {
+    return { allowLegacyTrust: false, invalidHint: 'Ask the runtime to refresh the managed execution credential before retrying.' };
+  }
+  return { allowLegacyTrust: true, invalidHint: 'Replace the external CLI token with a valid token for this host.' };
+}
+
+async function validateExistingCliToken(
+  host: string,
+  cliToken: string,
+  options: { invalidHint?: string; allowLegacyTrust: boolean },
+): Promise<ValidationState | undefined> {
+  try {
+    return await validateWithLegacyFallback(host, cliToken, options);
   } catch (error) {
     if (error instanceof CliTokenValidationUnavailableError) {
-      if (external && readExternalCliToken(host)?.taskContext) {
-        printError('auth', error.message, 'Retry when the gateway is available; managed execution credentials cannot be trusted without validation.', 'CLI_TOKEN_VALIDATION_UNAVAILABLE');
-        process.exitCode = 1;
-        return { valid: false, trusted: false, details: {} };
-      }
-      logger.warn(`auth status: ${error.message}; trusting the stored CLI token for compatibility`);
-      return { valid: true, trusted: true, details: {} };
-    }
-    if (error instanceof PermissionError) {
+      printValidationUnavailable(error);
+    } else if (error instanceof PermissionError) {
       printError('permission', error.message, error.hint, error.code);
-      process.exitCode = 1;
-      return { valid: false, trusted: false, details: {} };
+    } else if (error instanceof SecureStoreAuthError) {
+      printError('auth', error.message, options.invalidHint ?? `Run ae-cli auth login --host ${host} to reauthorize.`);
+    } else {
+      throw error;
     }
-    if (!(error instanceof SecureStoreAuthError)) throw error;
-    printError(
-      'auth',
-      error.message,
-      external
-        ? 'Replace the external CLI token with a valid token for this host.'
-        : `Run ae-cli auth login --host ${host} to reauthorize.`,
-    );
     process.exitCode = 1;
-    return { valid: false, trusted: false, details: {} };
   }
 }
 
@@ -296,22 +323,16 @@ async function switchActiveAccount(
 export async function persistDeviceTokens(
   host: string,
   tokens: DeviceTokenResponse,
-  options: { add?: boolean; signal?: AbortSignal; checkCompatibility?: boolean; recoverUnreadableCredentials?: boolean } = {},
+  options: { add?: boolean } = {},
 ): Promise<StoredCredential> {
-  const recoverUnreadable = options.recoverUnreadableCredentials && !options.add;
-  if (!recoverUnreadable) assertCredentialsReadable(host);
-  const cliToken = await mintCliToken(host, tokens.access_token, options.signal);
-  let validation: CliTokenValidationResult = {};
+  if (options.add) assertCredentialsReadable(host);
+  const cliToken = await mintCliToken(host, tokens.access_token);
+  let validation: CliTokenValidationResult;
   try {
-    validation = await validateCliTokenOnServer(host, cliToken, options.signal);
+    validation = (await validateWithLegacyFallback(host, cliToken, { allowLegacyTrust: true })).details;
   } catch (error) {
-    options.signal?.throwIfAborted();
-    if (error instanceof CliTokenValidationUnavailableError) {
-      logger.warn(`auth login: ${error.message}; saving CLI token without account metadata for compatibility`);
-    } else {
-      clearCliTokenCache(host);
-      throw error;
-    }
+    clearCliTokenCache(host);
+    throw error;
   }
   let saved: StoredCredential;
   try {
@@ -321,9 +342,9 @@ export async function persistDeviceTokens(
       ...(validation.account ? { account: validation.account } : {}),
       ...(validation.cliTokenExpiresAt ? { cliTokenExpiresAt: validation.cliTokenExpiresAt } : {}),
     };
-    saved = recoverUnreadable
-      ? saveCredentialAfterLogin(host, credential)
-      : saveCredential(host, credential, options);
+    saved = options.add
+      ? saveCredential(host, credential, options)
+      : saveCredentialAfterLogin(host, credential);
   } catch (error) {
     if (error instanceof SecureStoreAuthError) throw error;
     const hint = error instanceof CredentialStoreUnreadableError && error.reason === 'recovery'
@@ -333,7 +354,7 @@ export async function persistDeviceTokens(
   } finally {
     clearCliTokenCache(host);
   }
-  if (options.checkCompatibility !== false) await runHostCompatCheck(getLocalCliPackageInfo(), host);
+  await runHostCompatCheck(getLocalCliPackageInfo(), host);
   return saved;
 }
 
@@ -399,6 +420,13 @@ export function registerAuth(program: Command): void {
           'EXTERNAL_CLI_TOKEN_ACTIVE',
         );
       }
+      if (name !== 'status' && usesManagedSandboxCredential()) {
+        throw new ExternalCliTokenError(
+          'AE Agent manages this sandbox identity. Personal accounts are unavailable here.',
+          'SANDBOX_CLI_MANAGED',
+          'Run ae-cli auth status to check the sandbox identity. Use a local terminal to manage personal accounts.',
+        );
+      }
       if (name === 'set-token' || (name === 'login' && options.add)) {
         const host = resolveAuthHost(program, options);
         if (host) assertCredentialsReadable(host);
@@ -429,20 +457,11 @@ export function registerAuth(program: Command): void {
       const emit = (message: string) => process.stderr.write(`[ae-cli] ${message}\n`);
 
       try {
-        if (opts.deviceCode) {
-          const route = resolveDeviceSessionRoute(host, opts.deviceCode);
-          const tokens = await pollDeviceFlow(route.baseUrl, opts.deviceCode, { protocol: route.protocol }, emit);
-          const saved = await persistDeviceTokens(host, tokens, { add: opts.add, recoverUnreadableCredentials: true });
-          activateHostAfterLogin(host, explicitHost);
-          const environment = await refreshEnvironmentAfterLogin(host);
-          emit('Login successful! CLI token saved securely.');
-          await printOutput({ ...loginSummary(host, saved), ...(environment ? { environment: environmentRefreshOutput(program, environment) } : {}) }, format);
-          return;
-        }
-
-        const session = await authorizeLoginDevice(host);
+        const session = opts.deviceCode
+          ? { ...resolveDeviceSessionRoute(host, opts.deviceCode), authorization: undefined }
+          : await authorizeLoginDevice(host);
         const authResp = session.authorization;
-        if (opts.wait === false) {
+        if (authResp && opts.wait === false) {
           const config = loadConfig();
           if (!config.hosts[host]) {
             config.hosts[host] = { label: host };
@@ -466,16 +485,21 @@ export function registerAuth(program: Command): void {
           return;
         }
 
-        const tokens = await runDeviceFlow(session.baseUrl, {
-          noBrowser, protocol: session.protocol, authorization: authResp,
-        }, emit);
-        const saved = await persistDeviceTokens(host, tokens, { add: opts.add, recoverUnreadableCredentials: true });
+        const tokens = opts.deviceCode
+          ? await pollDeviceFlow(session.baseUrl, opts.deviceCode, { protocol: session.protocol }, emit)
+          : await runDeviceFlow(session.baseUrl, { noBrowser, protocol: session.protocol, authorization: authResp }, emit);
+        const saved = await persistDeviceTokens(host, tokens, { add: opts.add });
         activateHostAfterLogin(host, explicitHost);
         const environment = await refreshEnvironmentAfterLogin(host);
         emit('Login successful! CLI token saved securely.');
         await printOutput({ ...loginSummary(host, saved), ...(environment ? { environment: environmentRefreshOutput(program, environment) } : {}) }, format);
       } catch (error: any) {
         if (error instanceof CredentialStoreUnreadableError) throw error;
+        if (error instanceof CliTokenValidationUnavailableError) {
+          printValidationUnavailable(error);
+          process.exitCode = 1;
+          return;
+        }
         if (error instanceof CliCredentialSaveError) {
           printError('config', error.message, error.hint, error.code);
           process.exitCode = 1;
@@ -576,13 +600,14 @@ export function registerAuth(program: Command): void {
       }
 
       const external = readExternalCliToken(host);
-      if (external) {
-        const state = await validateExistingCliToken(host, external.token, true);
-        if (!state.valid) return;
+      if (external || usesManagedSandboxCredential()) {
+        const token = external?.token ?? requireSandboxCliCredential(host).token;
+        const state = await validateExistingCliToken(host, token, injectedCredentialOptions(external));
+        if (!state) return;
         await printOutput({
           authenticated: true,
           host,
-          source: external.source,
+          source: external?.source ?? 'sandbox-cli-token',
           cli_token: {
             status: state.trusted ? 'trusted' : 'valid',
             ...(state.details.cliTokenExpiresAt ? { expires_at: state.details.cliTokenExpiresAt } : {}),
@@ -605,8 +630,11 @@ export function registerAuth(program: Command): void {
         return;
       }
       if (active) {
-        const state = await validateExistingCliToken(host, active.cliToken);
-        if (!state.valid) return;
+        // Account and expiry metadata come from a previous successful /validate call.
+        const state = await validateExistingCliToken(host, active.cliToken, {
+          allowLegacyTrust: !active.account && !active.cliTokenExpiresAt,
+        });
+        if (!state) return;
         if (state.details.account || state.details.cliTokenExpiresAt) {
           updateCredentialMetadata(host, active.cliToken, state.details);
         }
@@ -627,8 +655,8 @@ export function registerAuth(program: Command): void {
 
       const fallback = getFallbackCliToken(host);
       if (fallback) {
-        const state = await validateExistingCliToken(host, fallback);
-        if (!state.valid) return;
+        const state = await validateExistingCliToken(host, fallback, { allowLegacyTrust: true });
+        if (!state) return;
         await printOutput({
           authenticated: true,
           host,

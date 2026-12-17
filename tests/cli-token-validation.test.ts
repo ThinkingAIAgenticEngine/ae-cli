@@ -27,6 +27,32 @@ async function test(name: string, fn: () => Promise<void>) {
 
 process.stdout.write('\ncli-token validation tests\n');
 
+for (const [status, code] of [[403, 'EXTERNAL_ACCESS_IP_DENIED'], [503, 'EXTERNAL_ACCESS_IP_UNAVAILABLE']] as const) {
+  await test(`IP policy ${status} is terminal for device login, mint and validation`, async () => {
+    const { authorizeDevice, pollDeviceFlow } = await import('../src/core/device-auth.ts');
+    const originalFetch = globalThis.fetch;
+    const host = 'https://test-cli-validation.internal';
+    let calls = 0;
+    globalThis.fetch = async () => {
+      calls++;
+      return new Response(JSON.stringify({ code }), { status, headers: { 'Content-Type': 'application/json' } });
+    };
+    try {
+      const denied = (error: Error) => error instanceof PermissionError && error.code === code;
+      const { authorizeLoginDevice } = await import('../src/core/login-device-flow.ts');
+      await assert.rejects(() => authorizeLoginDevice(host), denied);
+      await assert.rejects(() => pollDeviceFlow(host, 'uba_test', { protocol: 'uba', intervalMs: 0, expiresIn: 2 }), denied);
+      await assert.rejects(() => authorizeDevice(host), denied);
+      await assert.rejects(() => pollDeviceFlow(host, 'device', { intervalMs: 0, expiresIn: 2 }), denied);
+      await assert.rejects(() => mintCliToken(host, 'test'), denied);
+      await assert.rejects(() => validateCliTokenOnServer(host, 'cli_test'), denied);
+      assert.equal(calls, 6);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+}
+
 await test('validates a CLI token without exposing it in the URL', async () => {
   const host = 'https://test-cli-validation.internal';
 
@@ -225,6 +251,21 @@ await test('reports network validation failures as unavailable', async () => {
       (error: unknown) => error instanceof CliTokenValidationUnavailableError
         && error.message.includes('Unable to validate CLI token')
         && error.message.includes('connection refused'),
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+await test('an interrupted validation response is unavailable even after receiving a 404 header', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(new ReadableStream({
+    start(controller) { controller.error(new Error('connection closed')); },
+  }), { status: 404 });
+  try {
+    await assert.rejects(
+      () => validateCliTokenOnServer('https://validation.example', 'cli_fixture'),
+      (error: unknown) => error instanceof CliTokenValidationUnavailableError && !error.legacySignal,
     );
   } finally {
     globalThis.fetch = originalFetch;

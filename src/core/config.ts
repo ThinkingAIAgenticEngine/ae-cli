@@ -4,8 +4,8 @@ import os from 'node:os';
 import { safeReadJsonFile } from './json-utils.js';
 import { logger } from './logger.js';
 import { normalizeUrl } from './url-utils.js';
-import { getSandboxCliTokenFilePath } from './sandbox-runtime.js';
-import { readExternalCliToken } from './external-cli-token.js';
+import { getSandboxCliTokenFilePath, SANDBOX_RECONNECT_HINT, usesManagedSandboxCredential } from './sandbox-runtime.js';
+import { ExternalCliTokenError, normalizeCliCredentialHost, readExternalCliToken } from './external-cli-token.js';
 
 const CONFIG_DIR = path.join(process.env.HOME || os.homedir(), '.ae-cli');
 const CONFIG_FILE = path.join(CONFIG_DIR, 'config.json');
@@ -23,6 +23,7 @@ function sandboxCliTokenCandidatePaths(): string[] {
     return path.isAbsolute(directory) ? [path.join(directory, 'cli-token.json')] : [];
   }
   const paths = [getSandboxCliTokenFilePath()];
+  if (usesManagedSandboxCredential()) return paths;
   const homeFallback = path.join(process.env.HOME || os.homedir(), '.ae-config', 'cli-token.json');
   if (!paths.includes(homeFallback)) {
     paths.push(homeFallback);
@@ -34,7 +35,7 @@ function sandboxCliTokenCandidatePaths(): string[] {
  * Read sandbox-provisioned CLI token from disk.
  * The sandbox writes a pre-minted cli-token so ae-cli can authenticate without a user access token.
  */
-export function readSandboxCliTokenEntry(): SandboxCliTokenEntry | null {
+export function readSandboxCliTokenEntry(host?: string): SandboxCliTokenEntry | null {
   for (const file of sandboxCliTokenCandidatePaths()) {
     if (!fs.existsSync(file)) continue;
     try {
@@ -43,7 +44,12 @@ export function readSandboxCliTokenEntry(): SandboxCliTokenEntry | null {
         const url = data.url;
         const token = data.token ?? data['cli-token'];
         if (typeof url === 'string' && url && typeof token === 'string' && token) {
-          return { url, token };
+          // Legacy terminals use opaque tokens. Isolated task credentials require a CLI token.
+          if (data.blocked !== undefined || !/^[!-~]+$/.test(token)) return null;
+          if (process.env.TE_AGENT_CLI_CONFIG_DIR !== undefined && !token.startsWith('cli_')) return null;
+          const target = normalizeCliCredentialHost(url);
+          if (host && normalizeCliCredentialHost(normalizeUrl(host)) !== target) return null;
+          return { url: target, token };
         }
       }
     } catch {}
@@ -60,17 +66,20 @@ export function forceMigrateFromFallback(): Record<string, string> | null {
   return { [entry.url]: entry.token };
 }
 
-/**
- * Resolve a sandbox-provisioned CLI token for the given host from cli-token.json.
- * Exact host match wins; when the file contains exactly one entry, return it regardless of host.
- */
+/** Never send an Agent-provisioned credential to a different host. */
 export function getFallbackCliToken(hostUrl: string): string | null {
-  const store = forceMigrateFromFallback();
-  if (!store) return null;
-  if (hostUrl && store[hostUrl]) return store[hostUrl];
-  const entries = Object.values(store);
-  if (entries.length === 1) return entries[0];
-  return null;
+  return readSandboxCliTokenEntry(hostUrl)?.token ?? null;
+}
+
+export function requireSandboxCliCredential(host?: string): SandboxCliTokenEntry {
+  const entry = readSandboxCliTokenEntry(host);
+  if (!entry) {
+    throw new ExternalCliTokenError(
+      'The current sandbox session CLI credential is unavailable or does not match the requested host.',
+      'SANDBOX_CLI_CREDENTIAL_UNAVAILABLE', SANDBOX_RECONNECT_HINT,
+    );
+  }
+  return entry;
 }
 
 export interface HostEntry {
@@ -163,6 +172,7 @@ export function saveConfig(config: TeConfig): void {
 export function getActiveHost(): string {
   const externalHost = readExternalCliToken()?.url;
   if (externalHost) return externalHost;
+  if (usesManagedSandboxCredential()) return requireSandboxCliCredential().url;
   const sandboxHost = readSandboxCliTokenEntry()?.url;
   if (sandboxHost) return sandboxHost;
   const config = loadConfig();

@@ -1,6 +1,7 @@
 import type { RuntimeContext } from '../../framework/types.js';
-import { isApiErrorType } from '../../core/errors.js';
-import { createTeAgentApiError, TeAgentApiError } from '../../core/te-agent-client.js';
+import { clearCliTokenCache } from '../../core/cli-token.js';
+import { PermissionError, isApiErrorType } from '../../core/errors.js';
+import { createTeAgentApiError, fetchSigned, parseResponse, TeAgentApiError } from '../../core/te-agent-client.js';
 import {
   deleteAgentApi,
   getAgentApi,
@@ -85,4 +86,52 @@ export async function uploadWorkspaceApi<T>(
   formData: FormData,
 ): Promise<T> {
   return unwrapWorkspaceResponse<T>(await uploadAgentApi(ctx, path, formData));
+}
+
+const taskMessages: Record<string, string> = {
+  WORKSPACE_COPY_PLAN_CHANGED: 'The copy plan changed. Preview the same scope and review it again.',
+  WORKSPACE_COPY_NOT_RETRYABLE: 'No failed items are eligible for retry. Preview pending items again after resolving their dependencies.',
+  WORKSPACE_COPY_TARGET_FORBIDDEN: 'The target requires Owner or Admin access.',
+  WORKSPACE_COPY_TARGET_NOT_READY: 'The shared target and its dedicated sandbox must be ready.',
+  WORKSPACE_COPY_PAUSED: 'Copy writes are paused. Existing tasks can still be queried.',
+  WORKSPACE_PROVISION_ADMIN_REQUIRED: 'A company administrator must manage shared workspace provisioning.',
+  SHARED_SANDBOX_BUDGET_EXCEEDED: 'Check the shared sandbox quota and its resource allocations.',
+};
+
+function englishTaskMessage(message: string, code?: string): string {
+  if (!/[^\x00-\x7f]/.test(message)) return message;
+  return (code && taskMessages[code]) || 'The Workspace service could not complete this request.';
+}
+
+// Provisioning and copy are user-scoped. A server-side preflight has a 60s budget.
+export async function requestWorkspaceTaskApi<T>(
+  ctx: RuntimeContext, method: 'GET' | 'POST', path: string, body?: unknown,
+): Promise<T> {
+  const host = ctx.host();
+  const send = () => fetchSigned({
+    method, path, body: body === undefined ? undefined : JSON.stringify(body),
+    authMode: 'cli-token', hostOverride: host, timeoutMs: 90_000, rejectRedirects: true,
+  });
+  let response = await send();
+  if (response.status === 401) {
+    await response.body?.cancel();
+    clearCliTokenCache(host);
+    response = await send();
+  }
+  try {
+    const envelope = await parseResponse<{ ok?: boolean; data?: T }>(response, 'Workspace API request failed');
+    if (envelope?.ok === false) return unwrapWorkspaceResponse<T>(envelope);
+    if (envelope?.ok !== true || envelope.data == null) {
+      throw new TeAgentApiError('Expected a Workspace CLI v1 task response.', response.status, 'WORKSPACE_INVALID_RESPONSE');
+    }
+    return envelope.data;
+  } catch (error) {
+    if (error instanceof PermissionError || error instanceof TeAgentApiError) {
+      const message = englishTaskMessage(error.message, error.code);
+      const hint = error.hint && englishTaskMessage(error.hint, error.code);
+      if (error instanceof PermissionError) throw new PermissionError(message, error.code, hint, error.details);
+      throw new TeAgentApiError(message, error.status, error.code, error.body, error.errorType, hint, error.details);
+    }
+    throw error;
+  }
 }

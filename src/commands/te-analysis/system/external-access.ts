@@ -87,6 +87,24 @@ function tokenTypes(ctx: RuntimeContext) {
   return types;
 }
 
+function ipWhitelistInput(ctx: RuntimeContext) {
+  const revision = ctx.optionalNum('revision');
+  if (revision === undefined || !Number.isSafeInteger(revision) || revision < 0) {
+    throw new CliValidationError('--revision must be the nonnegative integer returned by system ip-whitelist get.');
+  }
+  const enabled = ctx.bool('enabled');
+  const entries: unknown = ctx.json('entries');
+  if (!enabled) {
+    if (entries !== undefined) throw new CliValidationError('Omit --entries when disabling. Saved entries are retained.');
+    return { enabled, revision };
+  }
+  if (!Array.isArray(entries) || entries.length < 1 || entries.length > 1000
+      || !entries.every((entry): entry is string => typeof entry === 'string' && entry.trim().length > 0)) {
+    throw new CliValidationError('--entries must be a JSON array of 1 to 1000 IP addresses or CIDR networks.');
+  }
+  return { enabled, revision, entries: entries.map(entry => entry.trim()) };
+}
+
 function scopePaths(ctx: RuntimeContext): string[] {
   const paths: unknown = ctx.json('paths');
   if (!Array.isArray(paths) || new Set(paths).size !== paths.length
@@ -256,6 +274,22 @@ export const systemExternalAccessCommands = [
       { name: 'unlimited', type: 'boolean', desc: 'Remove the daily limit. Use instead of --daily-limit.' },
     ],
     buildInput: quotaInput,
+  }),
+  externalAccessCommand({
+    capabilityId: 'system.ip_whitelist.get',
+    description: 'Get the company CLI/MCP IP allowlist, revision, and the IP seen for this request. Requires Manage External Access.',
+    risk: 'read',
+  }),
+  externalAccessCommand({
+    capabilityId: 'system.ip_whitelist.update',
+    description: 'Replace or disable the company CLI/MCP IP allowlist. Requires Manage External Access. Excluding your IP can block further CLI access.',
+    risk: 'high-risk-write',
+    flags: [
+      { name: 'revision', type: 'number', required: true, min: 0, desc: 'Current revision from system ip-whitelist get.' },
+      { name: 'enabled', type: 'boolean', required: true, desc: 'Use true to replace the list or false to disable it and retain saved entries.' },
+      { name: 'entries', type: 'json', desc: 'Full JSON array of 1 to 1000 IPv4, IPv6 or CIDR entries. Required only when enabling.' },
+    ],
+    buildInput: ipWhitelistInput,
   }),
   externalAccessCommand({
     capabilityId: 'system.openapi_scope.get',

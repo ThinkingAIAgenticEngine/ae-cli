@@ -24,20 +24,11 @@ You still organize user requirements into an intermediate intent first, then map
 
 - `build`: assemble/edit a draft from `nodes` + `edges` (or topology-only `dsl`). `data.result` returns `ready_to_preview` with `draft_id`, `draft_version`, `confirm_token`, and `preview.main_path`, or `need_input` with one more slot required.
 - `preview`: validate the draft; **re-issues** fresh `data.result.draft_version` and `data.result.confirm_token` values.
-- `commit`: finalize the draft using preview's returned values as `draftVersion` and `confirmToken`. The final UUID is returned as `data.result.result` (a string) or `data.result.result.flow_uuid` (inside an object).
+- `commit`: finalize the draft using preview's returned values, mapped back to request fields `draftVersion` and `confirmToken`; the final ID is `data.result.result`.
 - Always verify with `ae-cli engage-flow flow get --project-id <projectId> --flow-uuid <flow_uuid>`.
 - To copy an existing flow, first call `engage-flow flow get`, convert `data.flow.node_list` / `data.flow.edge_list` into compact request fields `nodes` / `edges`, then call `operation=build` as normal creation input. Do not pass `sourceFlowUuid`.
 
 ---
-
-### Update an existing canvas draft
-
-1. Call `flow get` and record `data.flow.flow_id`, `flow_uuid`, and `flow_name`. Carry over the full topology and branch wiring. Build editable node configs from the node schema and the original semantic definitions for the existing rules.
-2. Send `operation=build` with the original `flowUuid`, `flowName`, and complete `nodes` and `edges`. If the response asks for a name or structure, check the build request against `flow get` before continuing.
-3. Run `operation=preview`. When the response includes `preview.save_mode` and `preview.target_flow_uuid`, check for `update_draft` and the original UUID. For older responses, confirm the target against the verified build request for the same draft ID.
-4. Commit with the version and token from the latest preview. Read back the returned UUID with `flow get` and check the original `flow_id`, draft status, and branches.
-
-To continue editing a server-side build draft, use `draftId` and `expectedVersion` with the applicable patch fields.
 
 The current `build` / `preview` / `commit` API does not expose `completionIndicators`.
 Completion-goal editing requires the web editor; CLI JSON passthrough does not add support.
@@ -46,7 +37,7 @@ Completion-goal editing requires the web editor; CLI JSON passthrough does not a
 
 1. Identify the flow intent from the user input and produce a unified intent JSON.
 2. Build a semantic condition request from `ae-analysis/references/user_cluster_models.md`. Use it directly as `targetDefinitionRequest` for custom-audience node configs and branches. Create a named Analysis cluster only when the flow intentionally references an existing reusable cluster.
-3. Follow [project channel selection](channel-list.md#select-a-channel-for-a-task-or-flow) for touchpoint nodes. For `webhook_push`, also read [channel details](channel-detail.md) and build `contentList` from `paramsList` in the parsed channel config.
+3. Run `ae-cli engage-setting channel list --project-id <projectId>` to get the available channels and match real `channelId` values for touchpoint nodes. For `webhook_push`, also run `ae-cli engage-setting channel get` and use `data.item.config.params_list` to build request field `contentList` (camelCase; snake_case aliases are normalized during validate).
 4. Query `ae-cli engage-flow node-config schema --project-id <project_id> --node-type <type>` before constructing each non-trivial node config, then run `ae-cli engage-flow node-config validate --project-id <project_id> --node-type <type> --operation-mode save_flow --config '<config-json-string>'` before placing the config into `nodes` or `nodeConfigs`.
 5. Map the intent JSON to `nodes` and `edges` (compact form, see §7 / §8).
 6. `build` → resolve any `need_input` slot → `preview` → `commit`, then verify with `engage-flow flow get`.
@@ -76,6 +67,7 @@ Completion-goal editing requires the web editor; CLI JSON passthrough does not a
 | `deleteEdges` | array | build (edit) | Edges to delete (by `edgeId` or `source`+`target`) |
 | `slotAnswer` | object | build (continue) | Answer for the current server-requested slot when status is `need_input` |
 | `draftId` | string | preview, commit, build(continue) | Server draft ID returned by `build` |
+| `estimateAudiences` | boolean | preview | Set true for scheduled custom audiences. A plain preview does not start queries. |
 | `expectedVersion` | int | preview, build(edit) | Expected draft version for editing or preview |
 | `draftVersion` | int | commit | Draft version returned by `preview` |
 | `confirmToken` | string | commit | Opaque token returned by **preview** (not build) |
@@ -96,10 +88,12 @@ Common response paths include:
 | `data.result.confidence` / `data.result.reason` | Router confidence and explanation for the selected mode |
 | `data.result.next_slot` | One missing slot to answer when `status=need_input`; use as request `slotAnswer` |
 | `data.result.preview` | Human-readable preview; use it for user confirmation |
+| `data.result.preview.audience_estimates` | Per node/branch counts and verification status. Verified estimates do not require a second confirmation in the editor. |
+| `data.result.preview.pending_estimate_node_ids` | Nodes needing estimation or a narrower audience. Draft commit remains available. |
 | `data.result.confirm_token` | Token returned by preview; use as request `confirmToken` for commit |
 | `data.result.warnings` / `data.result.errors` | Soft warnings and hard validation failures |
 | `data.result.supported_operations` | Server-advertised `build`, `preview`, and `commit` contract |
-| `data.result.result` | Final flow UUID after commit, either as a string or in the object's `flow_uuid` field |
+| `data.result.result` | Final flow UUID string after commit |
 
 ### Compact node (`nodes[]`)
 
@@ -204,9 +198,9 @@ from the third step onward when its window must be measured from step 1.
 ae-cli engage-setting channel list --project-id <projectId>
 ```
 
-Match a real `channel_id` for touchpoint nodes (priority: exact name match → keyword match → fallback by node/channel type), then place it in request field `channelId`. For `webhook_push`, also call `ae-cli engage-setting channel get`, parse `data.item.config` as a JSON string, and use its `paramsList` to build `contentList`.
+Match a real `channel_id` for touchpoint nodes (priority: exact name match → keyword match → fallback by node/channel type), then place it in request field `channelId`. For `webhook_push`, also call `ae-cli engage-setting channel get` and drive request field `contentList` from `data.item.config.params_list`.
 
-**The channel must be enabled.** A node referencing a disabled channel (`channel_status = 2`) fails with `disabled_channel: channelId must reference an enabled channel`, and `build` can return a `need_input` channel slot. Follow [project channel selection](channel-list.md#select-a-channel-for-a-task-or-flow) to find an enabled channel or guide the user through setup. If the draft is already waiting for a channel, supply the verified channel in `slotAnswer` to resume that draft.
+**The channel must be enabled.** A node referencing a disabled channel (`channel_status = 0`) fails with `disabled_channel: channelId must reference an enabled channel`, and `build` stalls on a `need_input` channel slot. Enable it first via `ae-cli engage-setting channel update-status --status 1` (write op — requires explicit user intent).
 
 ---
 
@@ -290,13 +284,25 @@ For custom users, use `targetUserType=1` and fill `targetDefinitionRequest` with
 
 `entry.segment` → `targetDefinitionRequest`; `entry.schedule` → `crontab` (common default `0 00 09 * * ?`). `clusterPredictCount` defaults to `0` and `clusterPredictTime` defaults to `""` when omitted. For existing clusters (`targetUserType=2`), fill `targetClusterName` from a real current-project cluster list queried with the flow `tzOffset`; do not fill `targetDefinitionRequest`.
 
+#### Custom audience mode
+
+For new custom audiences in `event_trigger` (targetUserType=1), `feature_judge` and each `feature_split_flow` condition branch (branchType=1), choose the mode independently. State the chosen mode and reason in the preview.
+
+- Query `ae-cli analysis-meta property list --project-id <id> --scope user` without `--fields` and match exact property names. Only `real_status=REAL_AVAILABLE` or `REAL_IN_USE` indicates real-time support. Treat object and object-array subfields as scheduled.
+- For referenced groups, batch exact names with `ae-cli analysis user-cluster get --project-id <id> --cluster-names '["<cluster_name>"]'`. Check `real_available=1` on each matching detail. The list omits this field and `real_time` describes the source group's refresh mode. Missing status is unknown.
+- Prefer `realtime=1` when evaluation against current values fits the request and current project metadata confirms real-time availability for **all** included and excluded conditions, including nested filters. Check referenced properties and groups. The triggering event itself is separate from audience conditions.
+- Use `realtime=0` for scheduled snapshots, explicit refresh schedules, EVENT, TAG or behavior sequence audience filters, and unsupported or unverified real-time availability. Check metadata before falling back. If an explicit real-time request cannot be met, explain the constraint and ask before changing it.
+- Preserve existing modes and refresh settings on edits and copies unless a change was requested. Never switch modes to bypass a count limit. Leave all-user and fallback branches unchanged.
+
+For scheduled custom audiences in `feature_split_flow`, `feature_judge`, and `event_trigger`, use `estimateAudiences: true` on preview. Never invent or copy counts or timestamps. Inspect per-branch results, including zero. If unsupported or unverified, save the draft and tell the user which nodes still need estimation. Avoid repeated queries after a failure.
+
 #### `event_trigger`
 
 ```json
-{ "triggerType": 3, "targetUserType": 1, "startDate": "<YYYY-MM-DD HH:mm>", "endDate": "<YYYY-MM-DD HH:mm>", "flowEndDate": "<YYYY-MM-DD HH:mm>", "triggerDefinition": { "rules": [ { "periodStart": "<startDate>", "periodEnd": "<endDate>", "periodTimeSymbol": "TS02", "eventTriggerType": 0, "events": [] } ] }, "entryControlLimits": { "enableMultEntry": false, "disableConcurrentEntry": false }, "targetDefinitionRequest": { "type": "condition", "conditions": { ... } } }
+{ "triggerType": 3, "targetUserType": 1, "realtime": 1, "startDate": "<YYYY-MM-DD HH:mm>", "endDate": "<YYYY-MM-DD HH:mm>", "flowEndDate": "<YYYY-MM-DD HH:mm>", "triggerDefinition": { "rules": [ { "periodStart": "<startDate>", "periodEnd": "<endDate>", "periodTimeSymbol": "TS02", "eventTriggerType": 0, "events": [] } ] }, "entryControlLimits": { "enableMultEntry": false, "disableConcurrentEntry": false }, "targetDefinitionRequest": { "type": "condition", "conditions": { ... } } }
 ```
 
-`entry.trigger_event` → `triggerDefinition.rules[0].events`; add `targetDefinitionRequest` only when `entry.segment` exists. `triggerType` supports `3`, `4`, and `5`; `targetUserType=2` existing cluster is not supported for `event_trigger`; use `1` custom or `3` all users. For non-branch trigger rules, use `periodStart` / `periodEnd` / `periodTimeSymbol`. `realtime`, `clusterRefresh`, `clusterRefreshTime`, `clusterPredictTime`, and rule `zoneoffset` can be omitted and are defaulted by the backend.
+`entry.trigger_event` → `triggerDefinition.rules[0].events`; add `targetDefinitionRequest` only when `entry.segment` exists. `triggerType` supports `3`, `4`, and `5`; `targetUserType=2` existing cluster is not supported for `event_trigger`; use `1` custom or `3` all users. For non-branch trigger rules, use `periodStart` / `periodEnd` / `periodTimeSymbol`. Set `realtime` explicitly for new custom audiences. `clusterRefresh`, `clusterRefreshTime`, `clusterPredictTime`, and rule `zoneoffset` can be omitted and are defaulted by the backend.
 
 #### `event_split_flow`
 
@@ -309,54 +315,63 @@ For custom users, use `targetUserType=1` and fill `targetDefinitionRequest` with
 #### `feature_split_flow`
 
 ```json
-{ "splitFlowType": 1, "branchList": [ { "branchId": "<branchId>", "branchName": "<label>", "branchType": 1, "realtime": 0, "clusterRefresh": 12, "clusterPredictCount": null, "clusterPredictTime": "<YYYY-MM-DD HH:mm:ss>", "targetDefinitionRequest": { "type": "condition", "conditions": { ... } } } ] }
+{ "splitFlowType": 1, "branchList": [ { "branchId": "<branchId>", "branchName": "<label>", "branchType": 1, "realtime": 1, "targetDefinitionRequest": { "type": "condition", "conditions": { ... } } } ] }
 ```
 
 Fallback branch keeps only `branchId` + `branchType: 2`.
 
 #### `ab_split_flow`
 
-Configure exactly one control group (`branchType: 1`) and use `branchType: 2` for every experiment group. Use distinct branch IDs and allocate 100% of traffic across all branches. Define at least one winning indicator using an event from the target project.
+Exactly one branch must be the control group (`branchType: 1`). Set every experiment group to `branchType: 2`, use distinct branch IDs, and allocate 100% of traffic across the branches. Define at least one winning indicator using an event from the target project. This example measures whether a user logs in within one day.
 
 ```json
 {
   "branchList": [
-    { "branchId": "control", "branchName": "Control Group", "branchType": 1, "order": 1, "percentageInExperiment": 50 },
-    { "branchId": "experiment_a", "branchName": "Experiment Group A", "branchType": 2, "order": 2, "percentageInExperiment": 50 }
+    {
+      "branchId": "0157_6611910382",
+      "branchName": "对照组",
+      "branchType": 1,
+      "order": 1,
+      "percentageInExperiment": 50
+    },
+    {
+      "branchId": "0157_1126751103",
+      "branchName": "实验组 A",
+      "branchType": 2,
+      "order": 2,
+      "percentageInExperiment": 50
+    }
   ],
   "indicatorsDef": [
     {
-      "indicatorsUuid": "metric_1",
-      "name": "Maximum payment amount",
+      "indicatorsUuid": "UTK30wwD",
+      "name": "指标1",
       "desc": "",
       "completionIndicatorType": 0,
       "touch_cycle_num": 1,
       "touch_cycle_num_unit": "day",
-      "eventDefinition": {
-        "type": "event",
-        "event": "payment",
-        "aggregation": "max",
-        "property": "pay_amount",
-        "operator": "gt",
-        "value": 0,
-        "filters": {
-          "relation": "and",
-          "items": [
-            { "field": "gold", "operator": "gt", "values": [20] }
-          ]
+      "event": {
+        "eventName": "login",
+        "eventDesc": "login",
+        "eventType": "event",
+        "relation": 1,
+        "op": "gt",
+        "num": "0",
+        "count": 0,
+        "uceCalcuSymbol": "C03",
+        "key": "xAtzB-5v",
+        "taPropQuota": {
+          "analysis": "A200",
+          "analysisDesc": "次数",
+          "analysisParams": "",
+          "quota": "",
+          "quotaDesc": ""
         }
       }
     }
-  ],
-  "activateIndicatorsDef": null
+  ]
 }
 ```
-
-Use `eventDefinition` for new Capability requests. Its top-level `operator` compares the aggregate
-result with `value`; each `filters.items[].operator` compares an event property with its `values`.
-Both comparison levels are explicit and must not be omitted. Do not construct persisted fields such
-as `event`, `taPropQuota`, `uceCalcuSymbol`, `num`, `filts`, or `calcuSymbol`; Hermes compiles them.
-Legacy `event` remains accepted temporarily for older clients, but never send both fields.
 
 #### `event_judge`
 
@@ -369,7 +384,7 @@ Legacy `event` remains accepted temporarily for older clients, but never send bo
 #### `feature_judge`
 
 ```json
-{ "transferType": 1, "meetBranchId": "<meetBranchId>", "notMeetBranchId": "<notMeetBranchId>", "clusterPredictCount": null, "clusterPredictTime": "", "targetDefinitionRequest": { "type": "condition", "conditions": { ... } } }
+{ "transferType": 1, "meetBranchId": "<meetBranchId>", "notMeetBranchId": "<notMeetBranchId>", "realtime": 1, "targetDefinitionRequest": { "type": "condition", "conditions": { ... } } }
 ```
 
 #### `message_push` / `webhook_push`
@@ -378,7 +393,7 @@ Legacy `event` remains accepted temporarily for older clients, but never send bo
 { "channelId": "<matched channelId>", "channelType": "<matched channelType>", "contentList": [ { "pushLanguageCode": "default", "content": [] } ] }
 ```
 
-`channel_name` → real response `channel_id` → request `channelId`; `content` → the param that best matches body text. `processType` defaults to `1`, `enableChannelTouchLimits` defaults to `0`, and `isOccasionUp` defaults to `false`. `enableChannelTouchLimits` may be supplied as a boolean for compatibility, but `normalizedConfigObject` will convert it to `1` or `0`. When the param `type = TEXT`, also add `{ "config": "[{\"type\":\"paragraph\",\"children\":[{\"text\":\"<same as value>\"}]}]" }`. `contentList[].content` should be a JSON array; validation also accepts a JSON-stringified array for compatibility. When the param `type = OBJ_ARRAY`, `value` must be a JSON array, and the item must copy the complete `objArray` child field definition from the matching parameter in the parsed channel config's `paramsList`. First `contentList` entry must use `"pushLanguageCode": "default"`; generate extra languages per `languages`.
+`channel_name` → real response `channel_id` → request `channelId`; `content` → the param that best matches body text. `processType` defaults to `1`, `enableChannelTouchLimits` defaults to `0`, and `isOccasionUp` defaults to `false`. `enableChannelTouchLimits` may be supplied as a boolean for compatibility, but `normalizedConfigObject` will convert it to `1` or `0`. When the param `type = TEXT`, also add `{ "config": "[{\"type\":\"paragraph\",\"children\":[{\"text\":\"<same as value>\"}]}]" }`. `contentList[].content` should be a JSON array; validation also accepts a JSON-stringified array for compatibility. When the param `type = OBJ_ARRAY`, `value` must be a JSON array, and the item must copy the complete child field definition from `data.item.config.params_list[].obj_array`. First `contentList` entry must use `"pushLanguageCode": "default"`; generate extra languages per `languages`.
 
 #### `wechat_push`
 
@@ -386,29 +401,13 @@ Legacy `event` remains accepted temporarily for older clients, but never send bo
 { "channelId": "<matched channelId>", "enableChannelTouchLimits": false, "isOccasionUp": false, "contentList": [ { "pushLanguageCode": "default", "content": [ { "key": "lang", "type": "STRING", "required": true, "paramType": 2, "name": "Language", "value": "default" }, { "key": "page", "type": "STRING", "required": true, "paramType": 2, "name": "Destination Page", "value": "" }, { "key": "miniprogramState", "type": "STRING", "required": true, "paramType": 2, "name": "Version", "value": "" } ] } ], "processType": 1 }
 ```
 
-#### `email_push`
-
-Use `type: "email_push"` for AWS SES email. Query `node-config schema --node-type email_push`,
-select an enabled email channel in the same project, and use its verified `channelId` and
-`channelType=7`. Construct `contentList` with `subject` and `body` using the returned schema
-and pass the items as an array in each `contentList[].content`. For marketing drafts, apply the
-[draft audience rules](save-task.md#marketing-email-draft-audience), use the [scenario defaults
-and shared HTML layout](marketing-email.md), and follow the [marketing
-unsubscribe footer rules](save-task.md#marketing-unsubscribe-footer) for each newly authored
-language body. Put the HTML in `body.value` and use a JSON string with `editor=html` and
-`version=1` in `body.config` for newly generated HTML.
-
-Validate the config with `node-config validate --node-type email_push --operation-mode save_flow`.
-Read the saved node back with `flow get` and check its type, channel binding, and the unsubscribe
-link in each newly authored marketing body.
-
 #### `time_control`
 
 ```json
 { "controlType": 1, "timeUnit": "<minute|hour|day>", "timeUnitNum": "<number>" }
 ```
 
-`controlType=1` requires `timeUnit` + `timeUnitNum`; `2` requires `timePointStr`; `3` requires `rollTimeDayNum` + `timePointStr`; `4` requires `fixedDay` + `timePointStr`; `5` requires `relativeMonthLastDayNum` + `timePointStr`.
+Use HH:mm for all time points. Type 1 requires a positive duration (second up to 3600, minute/hour/day up to 30 days). Type 2 requires `timeUnitNum` (1–30 days) and `timePointStr`; omit `timeUnit` or use day. Never invent a missing day count. For the next occurrence of 08:00 use `{"controlType":3,"timeUnit":"day","timePointStr":"08:00"}` (tomorrow if already past). Confirm late-arrival behavior first. Type 3 also accepts week with fixedDay 1–7 or month with 1–28. Type 4 requires fixedDay yyyy-MM-dd. Type 5 requires month with fixedDay -3 to -1. Types 2–5 require timePointStr.
 
 `30 minutes` → `minute`+`30`; `2 hours` → `hour`+`2`; `1 day` → `day`+`1`.
 
@@ -629,11 +628,11 @@ ae-cli engage-flow flow save --project-id 1 --req '{
 # → data.result: status = ready_to_preview, draft_id = D, draft_version = V0, confirm_token = T0
 
 # 2) preview (response re-issues draft_version V1 + confirm_token T1)
-ae-cli engage-flow flow save --project-id 1 --req '{ "operation": "preview", "draftId": "D", "expectedVersion": 0 }'
+ae-cli engage-flow flow save --project-id 1 --req '{ "operation": "preview", "draftId": "D", "expectedVersion": 0, "estimateAudiences": true }'
 
 # 3) commit (map preview draft_version/confirm_token to request draftVersion/confirmToken)
 ae-cli engage-flow flow save --project-id 1 --req '{ "operation": "commit", "draftId": "D", "draftVersion": 1, "confirmToken": "T1" }'
-# → data.result.status = committed, data.result.result contains the final UUID
+# → data.result.status = committed, data.result.result = <flow_uuid>
 
 # 4) verify
 ae-cli engage-flow flow get --project-id 1 --flow-uuid <flow_uuid>
@@ -673,7 +672,7 @@ Output the complete `req` JSON for debugging plus a clear failure reason.
 | semantic definition rejected | Unsupported condition type, operator, aggregation, or time range | Rebuild the Analysis-compatible semantic definition; see `ae-analysis` user-cluster models |
 | `invalid_preset_count_expression` | Event count condition uses an unsupported semantic operator/value | Use `operator = "gte"` + `value = 1` (see §9.2) |
 | `... branch must use its own dedicated exit ...` | Multiple paths share one `exit_flow` | Give every terminal branch its own `exit_flow` node (see §10.4) |
-| `disabled_channel: channelId must reference an enabled channel` | Response `channel_status = 2` | Select an enabled match or use `engage-setting channel update-status --status 1` if the user authorizes enablement |
+| `disabled_channel: channelId must reference an enabled channel` | Response `channel_status = 0` | `engage-setting channel update-status --status 1` first |
 | commit token/version mismatch | Used build's `confirm_token`/`draft_version` | Use the values returned by **preview** |
 | `flowDesc` rejected | Over 200 chars | Trim to ≤ 200 |
 | `config` rejected as object where string expected | Wrong shape for TEXT rich-text or another legacy string field | `JSON.stringify` only the documented inner string values |

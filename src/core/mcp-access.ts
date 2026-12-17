@@ -1,12 +1,12 @@
 import { isKbQueryPath, kbReadHeaders, readKbExecutionContext } from "./kb-read-context.js";
 import type { RuntimeContext } from "../framework/types.js";
 import { CapabilityGatewayError } from "./capability-api.js";
-import { PermissionError } from "./errors.js";
+import { assertExternalIpAccess, PermissionError } from "./errors.js";
 import { getCliToken } from "./cli-token.js";
 import { SecureStoreAuthError } from "./secure-store.js";
 import { safeJsonParse } from "./json-utils.js";
-import { externalCliTokenRequestOptions, readExternalCliToken } from "./external-cli-token.js";
-import { internalCallSourceHeaders } from "./internal-call-source.js";
+import { externalCliTokenRequestOptions, readExternalCliToken } from './external-cli-token.js';
+import { internalCallSourceHeaders } from './internal-call-source.js';
 
 function buildUrl(
   host: string,
@@ -159,12 +159,14 @@ export function parseKbResponse(
     let metadata: { code?: string; hint?: string } = {};
     try {
       const d: any = safeJsonParse(text);
+      const details = responseErrorMetadata(d);
+      assertExternalIpAccess(details.code);
       if (options.redactErrorDetails) throw safeTextError(resp, d);
       const m =
         d &&
         (typeof d.error === "string" ? d.error : d.error?.message || d.message);
       if (m && typeof m === "string") msg = m;
-      if (options.preserveErrorMetadata) metadata = responseErrorMetadata(d);
+      if (options.preserveErrorMetadata) metadata = details;
     } catch (error) {
       if (error instanceof PermissionError) throw error;
       /* non-JSON body */
@@ -196,6 +198,7 @@ export function parseKbResponse(
     throw malformedResponseError(resp, "non-JSON response");
   }
 
+  if (resp.status === 503) assertExternalIpAccess(responseErrorMetadata(data).code);
   if (data?.return_code === -1001) {
     throw new KbUnauthorizedError(
       options.redactErrorDetails ? 'KB API token auth failed (code: -1001).'
@@ -320,6 +323,42 @@ export async function getAuthHeaders(
   return { "cli-token": cliToken, ...internalCallSourceHeaders() };
 }
 
+const KB_EXECUTION_ERROR_CODE_PREFIX = /^KB_(READ_CONTEXT|CANDIDATE)_/;
+
+/**
+ * Explicit allowlist of public server-side KbPublicationError codes safe to surface during
+ * execution-context KB queries (+list/+index/+grep/+read). Only the enum code is surfaced;
+ * raw response body/message/hint text is never echoed.
+ */
+const KB_EXECUTION_PUBLIC_ERROR_CODES: ReadonlySet<string> = new Set([
+  'KB_READ_NOT_FOUND',
+  'KB_READ_FORBIDDEN',
+  'KB_NOT_PUBLISHED',
+  'KB_FORMAL_VIEW_RECOVERING',
+  'KB_INITIALIZATION_IN_PROGRESS',
+  'KB_RESOURCE_DELETED',
+  'KB_READ_STORAGE_UNAVAILABLE',
+  'KB_PUBLISHED_VIEW_INCONSISTENT',
+  'KB_READ_PATH_INVALID',
+  'KB_READ_FILE_NOT_FOUND',
+  'KB_READ_FILE_TOO_LARGE',
+]);
+
+function resolveKbExecutionErrorCode(text: string): string {
+  try {
+    const value = responseErrorMetadata(safeJsonParse(text)).code;
+    if (
+      value &&
+      (KB_EXECUTION_ERROR_CODE_PREFIX.test(value) || KB_EXECUTION_PUBLIC_ERROR_CODES.has(value))
+    ) {
+      return value;
+    }
+  } catch {
+    /* Body-free errors. */
+  }
+  return 'KB_READ_CONTEXT_REQUEST_FAILED';
+}
+
 export async function kbApi(
   ctx: RuntimeContext,
   method: string,
@@ -346,8 +385,7 @@ export async function kbApi(
     const response = await fetch(url, { ...init, redirect: 'error' });
     const text = await response.text();
     if (!response.ok) {
-      let code = 'KB_READ_CONTEXT_REQUEST_FAILED';
-      try { const value = responseErrorMetadata(safeJsonParse(text)).code; if (value && /^KB_(READ_CONTEXT|CANDIDATE)_/.test(value)) code = value; } catch { /* Body-free errors. */ }
+      const code = resolveKbExecutionErrorCode(text);
       throw new KbHttpError(code, code, response.status);
     }
     return parseKbResponse(response, text, { ...options, redactErrorDetails: true });

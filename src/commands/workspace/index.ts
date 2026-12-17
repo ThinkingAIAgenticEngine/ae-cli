@@ -22,6 +22,9 @@ import { transferWorkspaceOwner } from './member/transfer-owner.js';
 import { removeWorkspaceMember } from './member/remove.js';
 import { listWorkspaceActivities } from './activity/list.js';
 
+import { copyWorkspace } from './migration/copy.js';
+import { showWorkspaceMigration, retryWorkspaceMigration, showWorkspaceProvision, retryWorkspaceProvision } from './tasks.js';
+
 export {
   listWorkspaces,
   getWorkspace,
@@ -45,6 +48,7 @@ export {
   transferWorkspaceOwner,
   removeWorkspaceMember,
   listWorkspaceActivities,
+  copyWorkspace, showWorkspaceMigration, retryWorkspaceMigration, showWorkspaceProvision, retryWorkspaceProvision,
 };
 
 const commands: Command[] = [
@@ -70,6 +74,7 @@ const commands: Command[] = [
   transferWorkspaceOwner,
   removeWorkspaceMember,
   listWorkspaceActivities,
+  copyWorkspace, showWorkspaceMigration, retryWorkspaceMigration, showWorkspaceProvision, retryWorkspaceProvision,
 ];
 
 export default commands;

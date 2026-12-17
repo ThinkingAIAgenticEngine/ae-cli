@@ -13,7 +13,7 @@ Exit condition: equivalent gateway capabilities preserve permissions, idempotenc
 
 - `ae-cli automation list [--agent-space-id ID] [--target-type agent|team] [--trigger-type scheduled|manual|signal] [--q NAME] [--status active|paused] [--limit 20] [--cursor CURSOR]`
 - `ae-cli automation get --id ID`
-- `ae-cli automation create --target-type agent --agent-id ID --name NAME --message TEXT --schedule-kind daily --time 09:00 [--model MODEL_CONFIG_ID] [--effort adaptive|low|medium|high|max] [--reuse-conversation true|false]`
+- `ae-cli automation create --target-type agent --agent-id ID --name NAME --message TEXT --schedule-kind daily --time 09:00 [--model MODEL_CONFIG_ID] [--effort adaptive|low|medium|high|max] [--reuse-conversation true|false] [--thing-id THING_ID]`
 - `ae-cli automation create --target-type team --team-id ID --name NAME --message TEXT --trigger-type manual [--scope JSON] [--channels JSON_ARRAY]`
 - `ae-cli automation update --id ID --target-type agent|team <changed fields>`
 - `ae-cli automation enable|disable --id ID`
@@ -22,6 +22,8 @@ Exit condition: equivalent gateway capabilities preserve permissions, idempotenc
 Scheduled creation needs `--schedule-kind` or `--cron-expression`. Frequencies: hourly with `--minute 0..59`; daily with `--time HH:mm`; weekly also `--weekdays '[1,3,5]'` (0=Sunday through 6=Saturday); monthly also `--days-of-month '[1,15,31]'` (integers 1–31 and `"L"` for the actual last day of the month). Existing single-day flags `--weekday 0..6` and `--day-of-month 1..31` remain supported; do not combine a single-day flag with its plural array. Arrays must be non-empty; duplicates are removed and dates sorted. Dates absent in the current month are skipped, never shifted into the next month. `"L"` follows the actual month end in the server timezone (including leap years). It can be selected alone or with numeric dates; overlapping selections at the same time run only once. Any minute 00–59 is valid in `--time`. Times use the server timezone. Manual creation does not require a schedule. `--trigger-immediately` executes after creation; `--wait` then waits for that execution. Creation and immediate execution have separate results: do not create another automation if only its execution failed.
 
 On update, omitted fields retain their values. `--model null`, `--scope null`, destination IDs set to `null`, and `--save-to-knowledge-base-id null` clear nullable fields. `--channels '[]'` clears notifications; `--clear-message` clears instructions; `--reuse-conversation false` disables reuse. An automation's target is immutable on update. Target-specific fields are rejected on the other target, except for `--effort` on Team automations.
+
+On a server with automation Thing binding, add `--thing-id THING_ID` when you create a single-Agent automation. On update, pass `--thing-id THING_ID` to replace the binding or `--clear-thing` to remove it. Omit both to keep the saved binding. The creator must be an assignee or collaborator of the new Thing, and the Thing must be active and belong to the automation's workspace. The creator can clear an existing binding after losing access to that Thing if the workspace is still editable. Read back `thingBinding` with `automation get --id ID`. If an update conflicts with another edit, review the latest binding before trying again.
 
 For a single Agent, `--effort` accepts `adaptive`, `low`, `medium`, `high`, or `max`. Omit it on create for adaptive reasoning. Omit it on update to keep the saved depth, or pass `--effort adaptive` to clear an override. Verify the saved `effort` with `automation get` (`null` means adaptive). Never infer a depth from the current chat.
 
@@ -45,6 +47,8 @@ ae-cli automation runs result --id ID --run-id RUN_ID
 ae-cli automation runs stop --id ID --run-id RUN_ID --yes
 ae-cli automation runs retry --id ID --run-id FAILED_RUN_ID --command-id REQUEST_ID --wait --timeout 300
 ```
+
+To manually run or retry a single-Agent task with a linked Thing, the caller needs run permission on the task and permission to link that Thing. Being the task creator alone does not grant the latter permission.
 
 Retry creates a new complete execution from current configuration after failure or cancellation. It retains the original result and returns a new run ID with a source reference. It does not resume failed steps or erase the old run.
 

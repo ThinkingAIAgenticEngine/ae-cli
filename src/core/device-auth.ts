@@ -19,7 +19,7 @@
 
 import { execFileSync } from 'node:child_process';
 import { logger } from './logger.js';
-import { PermissionError } from './errors.js';
+import { assertExternalIpAccess, PermissionError } from './errors.js';
 import { boundedRequestSignal } from './abort-signal.js';
 import { internalCallSourceHeaders } from './internal-call-source.js';
 
@@ -180,10 +180,12 @@ export async function authorizeDevice(host: string, protocol: DeviceAuthProtocol
   }
 
   if (!resp.ok) {
-    if (resp.status === 403) {
+    if (resp.status === 403 || resp.status === 503) {
+      let code: unknown;
+      try { code = JSON.parse(text)?.code; } catch { /* Use the stable denial below. */ }
+      assertExternalIpAccess(code);
+      if (resp.status === 503) throw new Error('Device authorize returned HTTP 503');
       if (protocol === 'uba') {
-        let code: unknown;
-        try { code = JSON.parse(text)?.code; } catch { /* Use the stable denial below. */ }
         const denial = ubaAuthorizationDenial(code);
         throw new PermissionError(denial.message, denial.code, denial.hint);
       }
@@ -199,7 +201,7 @@ export async function authorizeDevice(host: string, protocol: DeviceAuthProtocol
     throw new Error('Device authorize returned invalid JSON');
   }
 
-  if (typeof body.device_code !== 'string' || !body.device_code || typeof body.user_code !== 'string' || !body.user_code) {
+  if (typeof body?.device_code !== 'string' || !body.device_code || typeof body.user_code !== 'string' || !body.user_code) {
     throw new Error('Device authorize response missing required fields');
   }
   if (protocol === 'uba' && (!Number.isInteger(body.expires_in) || body.expires_in < 1 || body.expires_in > 300
@@ -254,7 +256,7 @@ export async function pollDeviceToken(host: string, deviceCode: string, protocol
     } catch {
       return { status: 'error', message: 'Token response is not valid JSON' };
     }
-    if (typeof body.access_token !== 'string' || !body.access_token) {
+    if (typeof body?.access_token !== 'string' || !body.access_token) {
       return { status: 'error', message: 'Token response missing access_token' };
     }
     return { status: 'approved', tokens: body };
@@ -267,7 +269,7 @@ export async function pollDeviceToken(host: string, deviceCode: string, protocol
     } catch {
       errorBody = {};
     }
-    const err = errorBody.error;
+    const err = errorBody?.error;
     if (err === 'authorization_pending') return { status: 'pending' };
     if (err === 'slow_down') return { status: 'slow_down' };
     if (err === 'expired_token') return { status: 'expired' };
@@ -278,14 +280,16 @@ export async function pollDeviceToken(host: string, deviceCode: string, protocol
     return { status: 'error', message: 'Token endpoint returned an unrecognized authorization error.' };
   }
 
-  if (resp.status === 403) {
+  if (resp.status === 403 || resp.status === 503) {
     let errorBody: { code?: string; message?: string; hint?: string; error?: string } = {};
     try {
       errorBody = await resp.json() as typeof errorBody;
     } catch {
       // Fall through to the stable permission defaults below.
     }
-    if (protocol === 'uba') return { status: 'denied', ...ubaAuthorizationDenial(errorBody.code) };
+    assertExternalIpAccess(errorBody?.code ?? errorBody?.error);
+    if (resp.status === 503) return { status: 'error', message: 'Unexpected HTTP 503 from token endpoint' };
+    if (protocol === 'uba') return { status: 'denied', ...ubaAuthorizationDenial(errorBody?.code) };
     return {
       status: 'denied',
       code: errorBody.code ?? 'CLI_ACCESS_DISABLED',

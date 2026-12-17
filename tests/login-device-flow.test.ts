@@ -65,12 +65,13 @@ test('legacy authorization HTTP 401 ends the fallback attempt', async () => {
   } finally { globalThis.fetch = original; }
 });
 
-for (const failure of [403, 500, 502, 200, 'network', 'invalid-prefix'] as const) {
+for (const failure of [403, 500, 502, 503, 200, 'invalid-session-envelope', 'network', 'invalid-prefix'] as const) {
   test(`UBA authorization ${failure} never changes issuer`, async () => {
     const original = globalThis.fetch;
     let calls = 0;
     globalThis.fetch = async () => {
       calls++;
+      if (failure === 'invalid-session-envelope') return new Response(JSON.stringify({ return_code: -1001 }));
       if (failure === 'network') throw new Error('network');
       if (failure === 'invalid-prefix') return new Response(JSON.stringify({ ...authorization, device_code: 'legacy' }));
       return new Response('<!doctype html><html>proxy</html>', { status: failure, headers: { 'Content-Type': 'text/html' } });

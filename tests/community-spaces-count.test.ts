@@ -31,7 +31,7 @@ let responseStatus = 200;
 
 mkdirSync(join(sandbox, '.ae-config'));
 writeFileSync(join(sandbox, '.ae-config', 'cli-token.json'),
-  JSON.stringify({ url: host, token: 'test-only-community-spaces-count' }));
+  JSON.stringify({ url: host, token: 'cli_community_spaces_count' }));
 process.env.SANDBOX_RUNTIME_ROOT = sandbox;
 setCliTokenManual('test-only-community-spaces-count', host);
 markCredentialRenewed(host, 'test-only-community-spaces-count', localRenewDate());
@@ -43,7 +43,7 @@ globalThis.fetch = (async (url, init) => {
   assert.equal(String(url), `${host}/api/cli/community/v1/capabilities/community.space.list/execute`);
   assert.equal(init?.method, 'POST');
   assert.deepEqual(JSON.parse(String(init?.body)).input, {});
-  assert.equal(new Headers(init?.headers).get('cli-token'), 'test-only-community-spaces-count');
+  assert.equal(new Headers(init?.headers).get('cli-token'), 'cli_community_spaces_count');
   return new Response(JSON.stringify(responseBody), { status: responseStatus });
 }) as typeof fetch;
 

@@ -6,6 +6,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { getConfigDir } from '../src/core/config.ts';
+import { startLoopbackHttp } from './fixtures/loopback-http.js';
 
 let passed = 0;
 let failed = 0;
@@ -113,14 +114,14 @@ function printedError(stderr: string): any {
   return parseOutput(lines.slice(envelopeStart).join('\n')).error;
 }
 
-const deviceAuthorizePath = '/v1/ta/cli/auth/device/authorize';
-const deviceTokenPath = '/v1/ta/cli/auth/device/token';
+const ubaAuthorizePath = '/v1/ta/cli/auth/device/authorize';
+const deviceAuthorizePath = '/agent/api/auth/device/authorize';
+const deviceTokenPath = '/agent/api/auth/device/token';
 const cliGeneratePath = '/v1/ta/cli/token/generate';
 const cliValidatePath = '/v1/ta/cli/token/validate';
 
 async function mockDeviceLogin(options: {
-  onValidate?: () => void;
-  validationStatus?: number;
+  onValidate?: () => { status: number; body: object } | void;
   pollInterval?: number;
 } = {}) {
   const requests: string[] = [];
@@ -133,8 +134,12 @@ async function mockDeviceLogin(options: {
       response.end(JSON.stringify(body));
     };
     switch (route) {
+      case ubaAuthorizePath:
+        // This fixture represents a legacy cluster without the analysis device endpoint.
+        reply(404, { message: 'Device authorization endpoint not found' });
+        break;
       case deviceAuthorizePath:
-        reply(200, { device_code: 'uba_fixture-device', user_code: 'FIXTURE', interval: options.pollInterval ?? 1, expires_in: 60 });
+        reply(200, { device_code: 'fixture-device', user_code: 'FIXTURE', interval: options.pollInterval ?? 0, expires_in: 60 });
         break;
       case deviceTokenPath: {
         let body = '';
@@ -146,16 +151,11 @@ async function mockDeviceLogin(options: {
       case cliGeneratePath:
         reply(200, { return_code: 0, data: { userSecret: 'cli_fixture_reauthorized' } });
         break;
-      case cliValidatePath:
-        options.onValidate?.();
-        if (options.validationStatus === 403) {
-          reply(403, { return_code: -1, code: 'CLI_TOKEN_INVALID', return_message: 'CLI token invalid' });
-        } else if (options.validationStatus === 404) {
-          reply(404, { message: 'Validation endpoint unavailable' });
-        } else {
-          reply(200, { return_code: 0, data: bob });
-        }
+      case cliValidatePath: {
+        const validation = options.onValidate?.() ?? { status: 200, body: { return_code: 0, data: bob } };
+        reply(validation.status, validation.body);
         break;
+      }
       default:
         reply(503, { message: 'Optional CLI configuration unavailable' });
     }
@@ -167,6 +167,37 @@ async function mockDeviceLogin(options: {
 }
 
 process.stdout.write('\nauth multi-account command tests\n');
+
+await test('device login preserves the active account on outages, conflicting legacy signals and IP denials', async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'ae-login-unavailable-'));
+  const missing = { status: 404, body: {} };
+  const legacyFilter = { status: 200, body: { return_code: -1001, return_message: 'Invalid access token' } };
+  const denied = { status: 403, body: { code: 'EXTERNAL_ACCESS_IP_DENIED' } };
+  const cases = [
+    { replies: [{ status: 503, body: {} }], code: 'CLI_TOKEN_VALIDATION_UNAVAILABLE' },
+    { replies: [missing, legacyFilter], code: 'CLI_TOKEN_VALIDATION_UNAVAILABLE' },
+    { replies: [missing, denied], code: 'EXTERNAL_ACCESS_IP_DENIED' },
+  ];
+  const responses: { status: number; body: object }[] = [];
+  const { host, server } = await mockDeviceLogin({ onValidate: () => responses.shift() });
+  try {
+    seed(home, host, [{ token: 'cli_previous', account: alice }]);
+    const before = activeCredential(home, host);
+    for (const { replies, code } of cases) {
+      responses.push(...replies);
+      const result = await runCli(home, ['auth', 'login', '--host', host, '--no-browser']);
+      assert.equal(result.code, 1, result.stderr);
+      assert.equal(result.stdout, '');
+      assert.equal(printedError(result.stderr).code, code);
+      assert.doesNotMatch(result.stderr, /Login successful|cli_fixture_reauthorized|fixture-access-secret/);
+      assert.deepEqual(activeCredential(home, host), before);
+      assert.equal(responses.length, 0);
+    }
+  } finally {
+    server.close();
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
 
 await test('unreadable credentials report a config error and block account-preserving operations before any request', async () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'ae-auth-unreadable-'));
@@ -229,14 +260,14 @@ await test('split device login preserves unreadable credential bytes until valid
     const started = await runCli(home, ['auth', 'login', '--host', host, '--no-wait']);
     assert.equal(started.code, 0, started.stderr);
     const authorization = parseOutput(started.stdout).data;
-    assert.equal(authorization.verification_url, `${host}/#/cli/device-activate?user_code=FIXTURE`);
-    assert.deepEqual(requests, [deviceAuthorizePath]);
+    assert.equal(authorization.verification_url, `${host}/agent/device-activate?user_code=FIXTURE`);
+    assert.deepEqual(requests, [ubaAuthorizePath, deviceAuthorizePath]);
     assert.deepEqual(snapshotCredentialFiles(directory), original);
 
     const resumed = await runCli(home, ['auth', 'login', '--host', host, '--device-code', authorization.device_code]);
     assert.equal(resumed.code, 0, resumed.stderr);
     assert.equal(parseOutput(resumed.stdout).data.account.login_name, bob.loginName);
-    assert.deepEqual(requests.slice(0, 4), [deviceAuthorizePath, deviceTokenPath, cliGeneratePath, cliValidatePath]);
+    assert.deepEqual(requests.slice(0, 5), [ubaAuthorizePath, deviceAuthorizePath, deviceTokenPath, cliGeneratePath, cliValidatePath]);
     assert.deepEqual(polled, [authorization.device_code]);
     assert.deepEqual(bytesAtValidation, original);
     assert.equal(activeCredential(home, host).cliToken, 'cli_fixture_reauthorized');
@@ -255,26 +286,29 @@ await test('split device login preserves unreadable credential bytes until valid
 
 await test('full device login preserves unreadable files on rejection and supports servers without a validation endpoint', async () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'ae-auth-recover-full-'));
-  const options = { validationStatus: 403 };
-  const { host, server, requests } = await mockDeviceLogin(options);
+  const missing = { status: 404, body: { message: 'Validation endpoint unavailable' } };
+  const responses = [
+    { status: 403, body: { return_code: -1, code: 'CLI_TOKEN_INVALID', return_message: 'CLI token invalid' } },
+    missing, missing,
+  ];
+  const { host, server, requests } = await mockDeviceLogin({ onValidate: () => responses.shift() });
   const login = ['auth', 'login', '--host', host, '--no-browser'];
   try {
     const directory = seedUnreadableCredential(home, host);
     const original = snapshotCredentialFiles(directory);
     const rejected = await runCli(home, login);
     assert.equal(rejected.code, 1, rejected.stderr);
-    assert.deepEqual(requests, [deviceAuthorizePath, deviceTokenPath, cliGeneratePath, cliValidatePath]);
+    assert.deepEqual(requests, [ubaAuthorizePath, deviceAuthorizePath, deviceTokenPath, cliGeneratePath, cliValidatePath]);
     assert.equal(printedError(rejected.stderr).type, 'auth');
     assert.deepEqual(snapshotCredentialFiles(directory), original);
 
-    options.validationStatus = 404;
     requests.length = 0;
     const approved = await runCli(home, login);
     assert.equal(approved.code, 0, approved.stderr);
     const output = parseOutput(approved.stdout).data;
     assert.equal(output.authenticated, true);
     assert.equal(Object.hasOwn(output, 'account'), false);
-    assert.deepEqual(requests.slice(0, 4), [deviceAuthorizePath, deviceTokenPath, cliGeneratePath, cliValidatePath]);
+    assert.deepEqual(requests.slice(0, 6), [ubaAuthorizePath, deviceAuthorizePath, deviceTokenPath, cliGeneratePath, cliValidatePath, cliValidatePath]);
     assert.equal(activeCredential(home, host).cliToken, 'cli_fixture_reauthorized');
   } finally {
     server.close();
@@ -306,7 +340,7 @@ await test('interrupting device login before approval leaves unreadable files an
       allowCompatCheck: true,
     });
     assert.equal(cancelled.signal, 'SIGINT', cancelled.stderr);
-    assert.deepEqual(requests, [deviceAuthorizePath]);
+    assert.deepEqual(requests, [ubaAuthorizePath, deviceAuthorizePath]);
     assert.deepEqual(snapshotCredentialFiles(directory), original);
   } finally {
     server.close();
@@ -334,7 +368,7 @@ await test('device login reports local save failure after successful authorizati
     const statusError = printedError(status.stderr);
     assert.equal(statusError.code, 'CREDENTIAL_STORE_UNREADABLE');
     assert.equal(statusError.details?.reason, 'access');
-    assert.deepEqual(requests, [deviceAuthorizePath, deviceTokenPath, cliGeneratePath, cliValidatePath]);
+    assert.deepEqual(requests, [ubaAuthorizePath, deviceAuthorizePath, deviceTokenPath, cliGeneratePath, cliValidatePath]);
     assert.equal(fs.readFileSync(blocker, 'utf8'), 'save blocker');
     assert.doesNotMatch(result.stdout + result.stderr, /cli_fixture_reauthorized|fixture-access-secret/);
   } finally {
@@ -815,27 +849,106 @@ await test('auth status shows CLI token metadata and account from the new valida
   }
 });
 
-await test('auth status trusts a stored token on old-server 404 and omits account entirely', async () => {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'ae-auth-status-old-'));
-  const server = http.createServer((_request, response) => {
-    response.statusCode = 404;
-    response.end('Not Found');
+await test('auth status rechecks a transient 404 and reports the actual IP decision', async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'ae-auth-status-recheck-'));
+  const responses = [
+    new Response('Not Found', { status: 404 }),
+    Response.json({ code: 'EXTERNAL_ACCESS_IP_DENIED' }, { status: 403 }),
+    new Response('Not Found', { status: 404 }),
+    Response.json({ return_code: 0, data: alice }),
+  ];
+  const server = await startLoopbackHttp((url, request) => {
+    assert.equal(url.pathname, cliValidatePath);
+    assert.equal(request.headers['cli-token'], 'cli_status');
+    return responses.shift() ?? assert.fail('Unexpected validation retry');
   });
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const address = server.address();
-  assert.ok(address && typeof address !== 'string');
-  const host = `http://127.0.0.1:${address.port}`;
   try {
-    seed(home, host, [{ token: 'cli_old_backend' }]);
-    const result = await runCli(home, ['auth', 'status', '--host', host]);
-    assert.equal(result.code, 0, result.stderr);
-    const output = parseOutput(result.stdout);
-    assert.equal(output.data.authenticated, true);
-    assert.equal(output.data.cli_token.status, 'trusted');
-    assert.equal(Object.hasOwn(output.data, 'account'), false);
-    assert.equal(result.stdout.includes('null'), false);
+    seed(home, server.host, [{ token: 'cli_status', account: alice }]);
+    const args = ['auth', 'status', '--host', server.host];
+    const denied = await runCli(home, args);
+    assert.equal(denied.code, 1, denied.stdout);
+    assert.equal(parseOutput(denied.stderr).error.code, 'EXTERNAL_ACCESS_IP_DENIED');
+    assert.equal(denied.stdout, '');
+    const allowed = await runCli(home, args);
+    assert.equal(allowed.code, 0, allowed.stderr);
+    assert.equal(parseOutput(allowed.stdout).data.cli_token.status, 'valid');
+    assert.equal(responses.length, 0);
   } finally {
-    server.close();
+    await server.close();
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+await test('auth status never reports cached success when a known validation endpoint fails', async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'ae-auth-status-unavailable-'));
+  let status = 404;
+  let calls = 0;
+  const server = await startLoopbackHttp(() => {
+    calls++;
+    return new Response(status === 404 ? 'Not Found' : 'Unexpected gateway response', { status });
+  });
+  try {
+    seed(home, server.host, [{ token: 'cli_status', account: alice }]);
+    const original = activeCredential(home, server.host);
+    for (status of [404, 503, 200]) {
+      calls = 0;
+      const result = await runCli(home, ['auth', 'status', '--host', server.host]);
+      assert.equal(result.code, 1, result.stdout);
+      assert.equal(parseOutput(result.stderr).error.code, 'CLI_TOKEN_VALIDATION_UNAVAILABLE');
+      assert.equal(result.stdout, '');
+      assert.equal(calls, status === 404 ? 2 : 1);
+    }
+    assert.deepEqual(activeCredential(home, server.host), original);
+  } finally {
+    await server.close();
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+await test('auth status does not trust a metadata-free credential on a network failure', async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'ae-auth-status-offline-'));
+  const server = await startLoopbackHttp(() => new Response('Not Found', { status: 404 }));
+  await server.close();
+  try {
+    seed(home, server.host, [{ token: 'cli_offline' }]);
+    const result = await runCli(home, ['auth', 'status', '--host', server.host]);
+    assert.equal(result.code, 1, result.stdout);
+    assert.equal(parseOutput(result.stderr).error.code, 'CLI_TOKEN_VALIDATION_UNAVAILABLE');
+    assert.equal(result.stdout, '');
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+await test('auth status requires matching legacy responses before trusting a stored token without account data', async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'ae-auth-status-old-'));
+  const missing = () => new Response('Not Found', { status: 404 });
+  const legacyFilter = () => Response.json({ return_code: -1001, return_message: 'Invalid access token' });
+  const responses = [missing, missing, legacyFilter, legacyFilter, missing, legacyFilter];
+  const server = await startLoopbackHttp(() => {
+    const next = responses.shift();
+    assert.ok(next);
+    return next();
+  });
+  try {
+    seed(home, server.host, [{ token: 'cli_old_backend' }]);
+    const args = ['auth', 'status', '--host', server.host];
+    for (const remaining of [4, 2]) {
+      const result = await runCli(home, args);
+      assert.equal(result.code, 0, result.stderr);
+      const output = parseOutput(result.stdout);
+      assert.equal(output.data.authenticated, true);
+      assert.equal(output.data.cli_token.status, 'trusted');
+      assert.equal(responses.length, remaining);
+      assert.equal(Object.hasOwn(output.data, 'account'), false);
+      assert.equal(result.stdout.includes('null'), false);
+    }
+    const mixed = await runCli(home, args);
+    assert.equal(mixed.code, 1, mixed.stdout);
+    assert.equal(parseOutput(mixed.stderr).error.code, 'CLI_TOKEN_VALIDATION_UNAVAILABLE');
+    assert.equal(responses.length, 0);
+  } finally {
+    await server.close();
     fs.rmSync(home, { recursive: true, force: true });
   }
 });

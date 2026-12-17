@@ -59,6 +59,9 @@ The resolved response contains at least:
 | `workspace get` | `GET /agent-spaces/:id` |
 | `workspace current` | `GET /target` |
 | `workspace create` | `POST /agent-spaces` |
+| `workspace migration copy` | `GET /migration/source-inventory`, `GET /migration/targets`, `POST /migration/preflight`, `POST /migration/tasks` |
+| `workspace migration show` / `retry` | `GET /migration/tasks/:id`, `POST /migration/tasks/:id/retry` |
+| `workspace provision show` / `retry` | `GET /provision/tasks/:id`, `POST /provision/tasks/:id/retry` |
 | `workspace update` | `PATCH /agent-spaces/:id` |
 | `workspace delete` | `DELETE /agent-spaces/:id` |
 | `workspace recover` | `POST /agent-spaces/:id/recover` |
@@ -84,7 +87,8 @@ All paths in the table are relative to `/api/cli/workspace/v1`.
 
 ## Write Semantics
 
-- `workspace create` creates personal AgentSpaces only. Shared AgentSpace creation remains an administrator flow.
+- `workspace create` defaults to the original personal-space request. Company administrators can explicitly request `--type shared` with a same-company owner and a stable UUID idempotency key. Provisioning returns a durable task and the allocated space ID.
+- `workspace migration copy` discovers or previews by default in scripts. Submission requires the exact reviewed plan ID, source, target, explicit categories and confirmation. Stale plans require another review. Use the task ID returned by the service. Migration task IDs are UUIDs and provisioning task IDs are opaque identifiers.
 - `workspace recover` retries the unavailable runtime for an active AgentSpace. It does not undo archival or deletion.
 - Capability updates require the non-negative `revision` returned by `workspace capability list`; stale revisions must return a conflict.
 - Memory mutations require their resource `version`; this is separate from capability revision.
@@ -96,7 +100,7 @@ All paths in the table are relative to `/api/cli/workspace/v1`.
 
 - The legacy `sync` and interactive `model` commands are blocked when AgentSpace context is detected. Their original behavior remains available outside AgentSpace context.
 - Archived-conversation commands use the Workspace adapter when AgentSpace scope is available and retain the legacy Agent/all sandbox path otherwise.
-- Workspace endpoints are transitional nongateway commands. Gateway target metadata is not yet available; review by 2026-12-01 and migrate when equivalent typed capabilities exist.
+- Workspace endpoints are transitional nongateway commands. Gateway target metadata is not yet available. Copy and provisioning use the existing Workspace v1 adapter until equivalent gateway capabilities exist. Review these routes by 2027-01-11. The reviewed backend baseline is te-claude `8cd243617`. Older services may share its package version. Surface their structured unsupported-command errors and never retry shared creation as personal creation.
 
 ## Delivery Gate
 

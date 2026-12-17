@@ -48,6 +48,15 @@ test('trusted explicit and preferred sources use separate discovery routes', () 
   assert.match(skill, /trusted active-source context or `\+list` output/);
 });
 
+test('kb discovery prioritizes project_semantic for live project analysis while preserving global discovery', () => {
+  assert.match(discovery, /optional `kbKind`/);
+  assert.match(discovery, /Older servers may omit `kbKind`/);
+  assert.match(discovery, /`kbKind: "project_semantic"`[\s\S]*`targetType: project`/);
+  assert.match(discovery, /If the target project has no bound `project_semantic` KB, do not block/);
+  assert.match(discovery, /Never substitute unrelated company-wide static archive KBs or daily-snapshot KBs for live project data queries/);
+  assert.match(discovery, /preserve the full zero-manual-selection global auto-discovery and ranking workflow/);
+});
+
 test('main skill delegates query flow to the reference', () => {
   const explore = sectionBetween(
     skill,

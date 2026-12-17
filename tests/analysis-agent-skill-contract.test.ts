@@ -31,14 +31,6 @@ for (const name of readdirSync(analysisRoot, { recursive: true }).filter((name) 
 }
 
 const skill = readFileSync(new URL('../skills/ae-analysis/SKILL.md', import.meta.url), 'utf8');
-const plgSkill = readFileSync(new URL('../skills/ae-onboarding/SKILL.md', import.meta.url), 'utf8');
-const plgGrowth = readFileSync(new URL('../skills/ae-onboarding/references/onboarding_growth.md', import.meta.url), 'utf8');
-assert.doesNotMatch(skill, /onboarding_follow_up|Try the Demo choice|preview URL/);
-assert.match(plgSkill, /references\/onboarding_growth\.md/);
-assert.match(plgGrowth, /analysis onboarding growth --session-id/);
-assert.match(plgGrowth, /session's Demo project, item and sample dates[\s\S]*private `cohort_path`/);
-assert.doesNotMatch(plgSkill, /analysis adhoc run|sql-table columns/);
-assert.match(plgSkill, /--confirm-business-project-id[\s\S]*project-specific real-time data link/);
 const dashboardCreate = readFileSync(
   new URL('../skills/ae-analysis/references/dashboard_create.md', import.meta.url),
   'utf8',
@@ -100,7 +92,7 @@ const artifactDownload = readFileSync(new URL('../skills/ae-analysis/references/
 const assetUrl = readFileSync(new URL('../skills/ae-analysis/references/asset_url_get.md', import.meta.url), 'utf8');
 const aiCommon = readFileSync(new URL('../skills/ae-analysis/references/ai_models.md', import.meta.url), 'utf8');
 const modelRefs = [...aiCommon.matchAll(/\]\((ai_models\/[^)]+\.md)\)/g)].map((match) => match[1]);
-assert.equal(modelRefs.length, 14, 'all supported models have directly readable references');
+assert.equal(modelRefs.length, 13, 'all supported models have directly readable references');
 const modelDocs = modelRefs.map((ref) => readFileSync(join(analysisRoot, 'references', ref), 'utf8'));
 const aiModels = [aiCommon, ...modelDocs].join('\n');
 const audienceModels = readFileSync(
@@ -521,12 +513,10 @@ assert.match(userTagCreate, /Every metric tag requires `metric\.time_range`/);
 assert.match(userTagCreate, /Median metric tag for the previous 30 days[\s\S]*"aggregation":"median"[\s\S]*"time_range":\{"mode":"previous","unit":"day","value":30\}/);
 assert.match(userTagCreate, /First\/last tag for this month/);
 assert.match(userTagCreate, /"mode":"recent","unit":"month","value":1/);
-assert.match(aiModels, /`session_interval` must be a positive integer/);
-assert.match(aiModels, /`second`: `1\.\.3600`/);
-assert.match(aiModels, /`minute`: `1\.\.1440`/);
-assert.match(aiModels, /`hour`: `1\.\.168`/);
-assert.match(aiModels, /`day`: `1\.\.180`/);
-assert.doesNotMatch(aiModels, /Do not use `day`/);
+assert.match(aiModels, /`second`: `1\.\.999`/);
+assert.match(aiModels, /`minute`: `1\.\.999`/);
+assert.match(aiModels, /`hour`: `1\.\.24`/);
+assert.match(aiModels, /Do not use `day`.*`session_interval=24`.*`session_unit=hour`/);
 assert.match(aiModels, /never relabel it as `user_property`/);
 assert.match(aiModels, /`use_timezone`.*boolean.*default.*`false`/i);
 assert.match(aiModels, /only valid for `part_date`/i);
@@ -590,7 +580,7 @@ assert.doesNotMatch(aiModels, /Distribution count-like metrics:.*`total_count`/)
 assert.doesNotMatch(aiModels, /"target_aggregation": "user_count"/);
 assert.match(aiModels, /Do not use top-level `filters` or `relation` in a distribution definition/);
 assert.match(commandIndex, /global filters support user_property, cluster, and tag only/);
-assert.match(commandIndex, /session_unit accepts second \(1\.\.3600\), minute \(1\.\.1440\), hour \(1\.\.168\), or day \(1\.\.180\)/);
+assert.match(commandIndex, /express one day as session_interval=24 and session_unit=hour/);
 assert.match(commandIndex, /Search-only fallback/);
 assert.match(commandIndex, /Never load or print this exhaustive file in full/);
 assert.match(adhocRun, /validate that exact definition once.*run the same definition once/is);
@@ -724,5 +714,33 @@ assert.match(semanticWorkspace, /standalone numbers, IDs or time fragments witho
 assert.match(semanticWorkspace, /Bind time conditions to the business concept[\s\S]*first-install 24-hour onboarding[\s\S]*24 hours/);
 assert.match(semanticWorkspace, /first-day onboarding[\s\S]*do not add a redundant generic time keyword/);
 assert.match(semanticWorkspace, /changing environment observations[\s\S]*conditional method and verify the condition on each use/);
+
+// Guard L0 authoritative precedence, on-demand context prepare scope, 4-dimension overview, and query safety guardrails.
+assert.match(skill, /Load `context prepare` on demand only when entering an `ae-analysis` workflow; do not trigger it in non-analysis conversations/);
+assert.match(skill, /Published project public semantics and project background[\s\S]*take precedence over legacy filter habits or default name-heuristic exclusion rules/);
+assert.match(skill, /broad operational overview\]\(references\/analysis_interpretation\.md#broad-operational-overview\)/);
+assert.match(skill, /query safety and delivery guardrails\]\(references\/analysis_data_retrieval\.md#query-safety-and-delivery-guardrails\)/);
+assert.match(semanticWorkspace, /Load `context prepare` on demand only when entering an `ae-analysis` workflow so non-analysis conversations carry zero extra context/);
+assert.match(semanticWorkspace, /published project public semantics and published project background[\s\S]*take precedence over legacy filter habits or default name-heuristic exclusion rules/);
+assert.match(contextPrepareReference, /Do not run `context prepare` proactively in non-analysis conversations/);
+assert.match(contextPrepareReference, /Prepared published project public semantics and published project background govern authoritative primary-entity merge keys/);
+const analysisInterpretation = readFileSync(
+  new URL('../skills/ae-analysis/references/analysis_interpretation.md', import.meta.url),
+  'utf8',
+);
+assert.match(analysisInterpretation, /## Broad operational overview/);
+assert.match(analysisInterpretation, /Do not force this full layout onto narrow point lookups/);
+assert.match(analysisInterpretation, /2–4 consolidated queries/);
+assert.match(analysisInterpretation, /Top 10 primary-entity ranking and growth divergence/);
+assert.match(analysisInterpretation, /when no project semantics define one yet, the verified primary entity or grouping dimension/);
+assert.match(analysisInterpretation, /Structural movers/);
+assert.match(analysisInterpretation, /Observed health\/quality\/structure signals and grounded actions/);
+assert.match(analysisDataRetrieval, /## Query safety and delivery guardrails/);
+assert.match(analysisDataRetrieval, /execute zero business data queries/);
+assert.match(analysisDataRetrieval, /when defined; otherwise use the verified entity key matching the requested granularity/);
+assert.match(analysisDataRetrieval, /Never substitute a lower-level proxy/);
+assert.match(analysisDataRetrieval, /backend auto-generated snapshots/);
+assert.match(analysisDataRetrieval, /100% same-scope, same-source delivery/);
+assert.match(analysisDataRetrieval, /Concise audit footnote/);
 
 process.stdout.write('analysis agent skill contract tests passed\n');

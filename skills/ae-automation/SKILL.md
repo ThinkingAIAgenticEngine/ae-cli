@@ -1,6 +1,6 @@
 ---
 name: ae-automation
-version: 1.3.6
+version: 1.3.8
 description: "Create and manage AE platform automations in the current space. Use ae-cli automation for scheduled reports, recurring reminders, manual runs, and single-Agent tasks triggered by external webhook events. Send business events, open the automation details, and track each event and its result by receipt ID."
 ---
 
@@ -20,6 +20,8 @@ See [command risks](references/command_index.md). Read [the command contract](re
    - When a scheduled or manual task targets a Team in a shared workspace, select an enabled company Team. A personal Team is only a valid target in a personal workspace; do not silently switch workspace or Team. For an Agent Team, ignore any requested depth, even an unrecognized one. Use the team's own settings and continue without asking about depth. For a request to change only Team depth, use the CLI update with the supplied effort to verify permission. A successful `unchanged: true` means the override was ignored and the team still uses its own settings. With a mixed update, report the fields that were saved and the ignored depth separately.
 4. Execute the requested operation. After creation, read back the returned automation ID with `automation get` and verify the saved space and configuration, including the Agent effort (`null` means adaptive) before reporting success. In AE chat, run the actual create with the compact JSON output shown in the command contract. The chat attaches the management link from `data.automation.detailPath`. Confirm the saved settings in prose and leave the management URL out of the answer. A local schedule or a promise to run later is not a platform creation receipt. Deleting an automation or stopping an execution requires confirmation; use `--yes` only when the user already authorized that action. In a non-interactive shell, these operations fail immediately unless global `--yes` is present.
 5. For a task with trigger type `scheduled` or `manual`, read the returned run ID, then `automation runs result`. Report acceptance separately from completion. Use `--wait` only when the user needs the final outcome now. For trigger type `signal`, follow the receipt workflow below.
+
+To link a Thing to a single-Agent task, identify the Thing in the task's workspace and pass `--thing-id` on create or update. Use `--clear-thing` on update to unlink it. Include the requested Thing in the creation preview. Only the task creator can change the binding. Manual runs of a linked task require both run permission and permission to link its Thing. Use a dry-run before submitting a new binding, then verify the saved binding with `automation get`. On a binding conflict, read the current binding and review it before making another update.
 
 Results are read from the server and work outside the sandbox. This skill does not read complete conversations or continue a chat. Never infer an output from a different execution sharing the same conversation.
 

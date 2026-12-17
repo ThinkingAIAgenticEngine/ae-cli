@@ -2,7 +2,8 @@ import crypto from 'node:crypto';
 import { internalCallSourceHeaders } from './internal-call-source.js';
 import fs from 'node:fs';
 import path from 'node:path';
-import { getActiveHost, getFallbackCliToken, getConfigDir, listHosts, readSandboxCliTokenEntry } from './config.js';
+import { getActiveHost, getFallbackCliToken, getConfigDir, listHosts, readSandboxCliTokenEntry, requireSandboxCliCredential } from './config.js';
+import { usesManagedSandboxCredential } from './sandbox-runtime.js';
 import {
   clearAllCredentials,
   getActiveCredential,
@@ -14,7 +15,7 @@ import {
 } from './secure-store.js';
 import { safeJsonParse, safeReadJsonFile } from './json-utils.js';
 import { logger } from './logger.js';
-import { PermissionError } from './errors.js';
+import { assertExternalIpAccess, PermissionError } from './errors.js';
 import { normalizeUrl } from './url-utils.js';
 import { externalCliTokenRequestOptions, readExternalCliToken } from './external-cli-token.js';
 
@@ -37,9 +38,9 @@ export interface CliTokenValidationResult {
   cliTokenExpiresAt?: string;
 }
 
-/** The configured host cannot serve the optional CLI token validation endpoint yet. */
+/** Validation could not be completed. Only specific responses suggest an older server. */
 export class CliTokenValidationUnavailableError extends Error {
-  constructor(message: string) {
+  constructor(message: string, readonly legacySignal?: 'not-found' | 'access-token-required') {
     super(message);
     this.name = 'CliTokenValidationUnavailableError';
   }
@@ -161,17 +162,15 @@ export function clearCliTokenCache(hostUrl?: string): void {
 }
 
 /** Mint a CLI token during device login. The access token is never persisted. */
-async function generateCliToken(hostUrl: string, accessToken: string, signal?: AbortSignal): Promise<string> {
+async function generateCliToken(hostUrl: string, accessToken: string): Promise<string> {
   if (!accessToken) throw new Error('CLI token generation requires the access token returned by auth login.');
   const url = `${hostUrl.replace(/\/+$/, '')}${CLI_TOKEN_GENERATE_PATH}`;
   const resp = await fetch(url, {
     method: 'GET',
     headers: { Authorization: `bearer ${accessToken}`, ...internalCallSourceHeaders() },
-    signal,
-    ...(signal ? { redirect: 'error' as const } : {}),
   });
   if (!resp.ok) {
-    if (resp.status === 403) {
+    if (resp.status === 403 || resp.status === 503) {
       const text = await resp.text();
       let body: any = {};
       try {
@@ -179,8 +178,10 @@ async function generateCliToken(hostUrl: string, accessToken: string, signal?: A
       } catch {
         // Older gateways may return an empty or non-JSON 403 response.
       }
-      const serviceMessage = body.message ?? body.return_message;
-      const code = body.code === 'CLI_ACCESS_DISABLED'
+      assertExternalIpAccess(body?.code ?? body?.error?.code);
+      if (resp.status === 503) throw new Error('CLI token generation is temporarily unavailable.');
+      const serviceMessage = body?.message ?? body?.return_message;
+      const code = body?.code === 'CLI_ACCESS_DISABLED'
         || String(serviceMessage).includes('CLI_ACCESS_DISABLED')
         ? 'CLI_ACCESS_DISABLED'
         : undefined;
@@ -195,6 +196,7 @@ async function generateCliToken(hostUrl: string, accessToken: string, signal?: A
   }
   const data = safeJsonParse(await resp.text());
   if (data.return_code !== 0) {
+    assertExternalIpAccess(data.code ?? data.error?.code);
     const serviceMessage = data.return_message || data.message;
     if (data.code === 'CLI_ACCESS_DISABLED' || String(serviceMessage).includes('CLI_ACCESS_DISABLED')) {
       throw new PermissionError(
@@ -214,26 +216,24 @@ async function generateCliToken(hostUrl: string, accessToken: string, signal?: A
 export async function validateCliTokenOnServer(
   hostUrl: string,
   cliToken: string,
-  signal?: AbortSignal,
 ): Promise<CliTokenValidationResult> {
   const url = `${hostUrl.replace(/\/+$/, '')}${CLI_TOKEN_VALIDATE_PATH}`;
   let resp: Response;
+  let responseText: string;
   try {
     resp = await fetch(url, {
       method: 'GET',
       headers: { Accept: 'application/json', 'cli-token': cliToken, ...internalCallSourceHeaders() },
       ...externalCliTokenRequestOptions(url),
-      ...(signal ? { redirect: 'error' as const } : {}),
-      signal,
     });
+    responseText = await resp.text();
   } catch (error: any) {
-    signal?.throwIfAborted();
     throw new CliTokenValidationUnavailableError(`Unable to validate CLI token for ${hostUrl}: ${error.message}`);
   }
 
-  const responseText = await resp.text();
   let body: any;
   try { body = safeJsonParse(responseText); } catch { body = undefined; }
+  assertExternalIpAccess(body?.code ?? body?.error?.code);
   const accessDisabled = cliAccessDisabledDetails(body, responseText);
   if (accessDisabled) {
     throw new PermissionError(accessDisabled.message, 'CLI_ACCESS_DISABLED', accessDisabled.hint);
@@ -244,10 +244,16 @@ export async function validateCliTokenOnServer(
   if (!resp.ok) {
     throw new CliTokenValidationUnavailableError(
       `CLI token validation is unavailable for ${hostUrl} (HTTP ${resp.status} ${resp.statusText})`,
+      resp.status === 404 ? 'not-found' : undefined,
     );
   }
   if (body?.return_code !== 0) {
-    throw new CliTokenValidationUnavailableError(`CLI token validation returned an unsupported response for ${hostUrl}`);
+    // Older clusters route /validate through the web access-token filter.
+    const legacyFilter = body?.return_code === -1001 && body.return_message === 'Invalid access token';
+    throw new CliTokenValidationUnavailableError(
+      `CLI token validation returned an unsupported response for ${hostUrl}`,
+      legacyFilter ? 'access-token-required' : undefined,
+    );
   }
 
   const data = body?.data;
@@ -332,7 +338,7 @@ async function maybeRenewCliTokenDaily(hostUrl: string, cliToken: string, extern
 export function peekCliToken(hostOverride?: string): string | undefined {
   const external = readExternalCliToken(hostOverride);
   if (external) return external.token;
-  if (process.env.TE_AGENT_CLI_CONFIG_DIR !== undefined) return sessionCliToken(hostOverride);
+  if (usesManagedSandboxCredential()) return readSandboxCliTokenEntry(hostOverride)?.token;
   const hostUrl = hostOverride || getActiveHost();
   if (!hostUrl) return undefined;
   const normalizedHost = normalizeUrl(hostUrl);
@@ -360,11 +366,8 @@ export async function getCliToken(hostOverride?: string, signal?: AbortSignal): 
     signal?.throwIfAborted();
     return external.token;
   }
-  if (process.env.TE_AGENT_CLI_CONFIG_DIR !== undefined) {
-    const token = sessionCliToken(hostOverride);
-    if (!token) throw new SecureStoreAuthError('Current session CLI credential is unavailable or does not match the requested host.');
-    return token;
-  }
+  // Agent manages the credential lifecycle. Never consult personal renewal state or caches.
+  if (usesManagedSandboxCredential()) return requireSandboxCliCredential(hostOverride).token;
   const resolvedHost = hostOverride || getActiveHost();
   if (!resolvedHost) throw new SecureStoreAuthError('No AE host configured. Run: ae-cli auth login --host <url>');
   const hostUrl = normalizeUrl(resolvedHost);
@@ -379,18 +382,10 @@ export async function getCliToken(hostOverride?: string, signal?: AbortSignal): 
   return token;
 }
 
-/** Session identity must never fall back to a shared store or a host-only process cache. */
-function sessionCliToken(hostOverride?: string): string | undefined {
-  const entry = readSandboxCliTokenEntry();
-  if (!entry?.token.startsWith('cli_')) return undefined;
-  if (hostOverride && normalizeUrl(entry.url) !== normalizeUrl(hostOverride)) return undefined;
-  return entry.token;
-}
-
 /** Mint during the current device-login exchange; caller decides how to store the CLI token. */
-export async function mintCliToken(hostUrl: string, accessToken: string, signal?: AbortSignal): Promise<string> {
+export async function mintCliToken(hostUrl: string, accessToken: string): Promise<string> {
   logger.info(`Generating CLI token for ${hostUrl}`);
-  const cliToken = await generateCliToken(hostUrl, accessToken, signal);
+  const cliToken = await generateCliToken(hostUrl, accessToken);
   cliTokenCache.set(normalizeUrl(hostUrl), cliToken);
   return cliToken;
 }
