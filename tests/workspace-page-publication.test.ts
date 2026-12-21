@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { publishWorkspacePageReference, exportWorkspacePageSnapshot } from '../src/commands/workspace/page/publication.ts';
-import { createWorkspacePage } from '../src/commands/workspace/page/legacy.ts';
+import { createWorkspacePage } from '../src/commands/workspace/page/commands.ts';
 import { clearCliToken } from '../src/core/cli-token.ts';
 import type { RuntimeContext } from '../src/framework/types.ts';
 function ctx(values: Record<string, unknown>): RuntimeContext {

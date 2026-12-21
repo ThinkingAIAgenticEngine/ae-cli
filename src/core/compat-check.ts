@@ -197,7 +197,9 @@ export async function fetchCliConfig(
     let transportFetch = globalThis.fetch;
     if (transportFetch === NATIVE_FETCH) {
       // Abort alone may leave a TLS handshake alive until the default connection timeout.
-      const { Agent, fetch: undiciFetch } = await import('undici');
+      // Bundled CommonJS chunks expose module.exports on default rather than named exports.
+      const undiciMod = await import('undici');
+      const { Agent, fetch: undiciFetch } = undiciMod.default ?? undiciMod;
       agent = new Agent({ connect: { timeout: FETCH_TIMEOUT_MS } });
       transportFetch = undiciFetch as unknown as typeof globalThis.fetch;
     }

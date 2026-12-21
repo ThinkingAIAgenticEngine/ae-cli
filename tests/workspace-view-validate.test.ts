@@ -371,7 +371,7 @@ test('wide tables still require nonempty, unique columns from their dataset', ()
   assert.equal(valid({ columns: [...keys, 'unknown'] }), false);
 });
 
-test('offline validation limits UTF-8 bytes, total rows and distinct select values independently', (t) => {
+test('offline validation limits UTF-8 bytes, rows per dataset and distinct select values independently', async (t) => {
   const keys = ['AGENT_INTERACTIVE_UI_MAX_ROWS', 'AGENT_INTERACTIVE_UI_MAX_FILTER_OPTIONS', 'AGENT_INTERACTIVE_UI_MAX_BYTES'];
   for (const key of keys) {
     const saved = process.env[key];
@@ -384,11 +384,12 @@ test('offline validation limits UTF-8 bytes, total rows and distinct select valu
 
   const sample = JSON.parse(fs.readFileSync(new URL('../skills/ae-workspace/examples/page-v3.json', import.meta.url), 'utf8'));
   const filter = { id: 'countryChoice', kind: 'filter', type: 'select', label: 'Country', datasetId: 'geo', column: 'country' };
-  const validate = (count: number, distinct = count) => {
-    const dataset = { id: 'geo', columns: [{ key: 'country', label: 'Country', type: 'string', nullable: false }],
-      rows: Array.from({ length: count }, (_, i) => ({ rowId: 'r' + i, values: { country: 'c' + (i % distinct) } })) };
-    return parseInteractiveView({ ...sample, datasets: [dataset], controls: [filter] }).ok;
-  };
+  const dataset = (id: string, count: number, distinct = count) => ({
+    id, columns: [{ key: 'country', label: 'Country', type: 'string', nullable: false }],
+    rows: Array.from({ length: count }, (_, i) => ({ rowId: 'r' + i, values: { country: 'c' + (i % distinct) } })),
+  });
+  const validate = (count: number, distinct = count) =>
+    parseInteractiveView({ ...sample, datasets: [dataset('geo', count, distinct)], controls: [filter] }).ok;
 
   const boundary = JSON.stringify(sample).padEnd(1024 * 1024);
   assert.equal(parseInteractiveView(boundary).ok, true);
@@ -401,6 +402,13 @@ test('offline validation limits UTF-8 bytes, total rows and distinct select valu
   assert.equal(validate(153), true);
   assert.equal(validate(1000), true);
   assert.equal(validate(1001, 2), false);
+
+  const multi = (count: number) => ({ ...sample, datasets: [dataset('geo', 1000), dataset('other', count)] });
+  const result = await execValidate(multi(1000));
+  assert.deepEqual(result.report.datasets.map((d: { rows: unknown[] }) => d.rows.length), [1000, 1000]);
+  await assert.rejects(execValidate(multi(1001)), {
+    code: 'A2UI_VIEW_INVALID', location: { field: 'datasets.1.rows' },
+  });
 
   process.env.AGENT_INTERACTIVE_UI_MAX_ROWS = '3000';
   assert.equal(validate(3000, 1000), true);

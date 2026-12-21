@@ -42,7 +42,7 @@ for (const guide of [pageBuilderSkill, pagesAndDatasourcesRef, microappRef]) {
   assert.doesNotMatch(guide, /page create[^\n]*--page-key/);
 }
 assert.match(pageBuilderSkill, /ae-cli workspace page read-evidence/);
-assert.match(pageBuilderSkill, /The CLI sets `pendingData: true`/);
+assert.match(pageBuilderSkill, /omit `pendingData` and `failedData`/i);
 assert.match(pageBuilderSkill, /page create .*--ui @page.json/);
 assert.doesNotMatch(
   pageBuilderSkill + pagesAndDatasourcesRef + microappRef + viewSpecRef,
@@ -59,10 +59,20 @@ assert.match(pageBuilderSkill, /never scan `\/data\/app`/i);
 assert.match(pageBuilderSkill, /2>&1/);
 assert.match(pageBuilderSkill, /\| head/);
 assert.match(pageBuilderSkill, /skip `workspace page list`/i);
-assert.match(pageBuilderSkill, /pick ONE per `\(sceneId, tableName\)`/);
-assert.match(pageBuilderSkill, /built-in add-record drawer[\s\S]*never\*\* add a `Form` for the same table/i);
-assert.match(microappRef, /pick ONE per `\(sceneId, tableName\)`[\s\S]*Never put both `Form` and an editable `Table`/i);
-assert.match(viewSpecRef, /mutually exclusive with a same-table editable `Table`/i);
+assert.match(pageBuilderSkill, /Form.*showRecentRecords: false.*Table/i);
+assert.match(microappRef, /showRecentRecords": false[\s\S]*Table/i);
+assert.match(viewSpecRef, /showRecentRecords.*false/i);
+assert.doesNotMatch(
+  pageBuilderSkill + pagesAndDatasourcesRef + microappRef + viewSpecRef,
+  /mutually exclusive|pick ONE per `\(sceneId, tableName\)`|Never put both `Form` and an editable `Table`/i,
+);
+assert.match(viewSpecRef, /seriesField/);
+assert.match(viewSpecRef, /24 Values/);
+for (const chart of ['combo', 'dual-axis-combo', 'target-bar', 'treemap', 'pareto', 'dumbbell', 'calendar-heatmap', 'rank-trend']) {
+  assert.match(viewSpecRef, new RegExp(`"${chart}"`), `view-spec.md must document chartType "${chart}"`);
+}
+assert.match(pagesAndDatasourcesRef, /ae-cli workspace page patch\b/);
+assert.doesNotMatch(pagesAndDatasourcesRef, /check-evidence/);
 assert.match(pagesAndDatasourcesRef, /reuse:\s*\{\s*dataset,\s*source,\s*readAt,\s*watermark,\s*reuseProof\s*\}/);
 assert.match(pagesAndDatasourcesRef, /patch-card[\s\S]*_type[\s\S]*datasetId/);
 assert.match(viewSpecRef, /Omit `pendingData` and `failedData`/);

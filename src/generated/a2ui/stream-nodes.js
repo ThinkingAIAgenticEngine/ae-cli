@@ -71,6 +71,7 @@ const STREAM_OP_NAMES = new Set([
   "dataset",
   "dataset_rows",
   "control",
+  "parameter_binding",
   "action",
   "node",
   "patch",
@@ -103,6 +104,7 @@ function upsertById(list       , item     , afterId          ) {
   if (after >= 0) list.splice(after + 1, 0, item);
   else list.push(item);
 }
+
 
 
 
@@ -237,6 +239,23 @@ function applyPatch(state              , op     )                {
   return null;
 }
 
+function upsertParameterBinding(state              , binding     )                {
+  if (!isId(binding.controlId) || !isId(binding.targetKey) || !isId(binding.paramName))
+    return 'parameter_binding: require valid "controlId", "targetKey", and "paramName"';
+  if (Object.keys(binding).some((k) => k !== "controlId" && k !== "targetKey" && k !== "paramName"))
+    return "parameter_binding: unexpected extra keys";
+  const list = state.parameterBindings ?? (state.parameterBindings = []);
+  const index = list.findIndex(
+    (entry) =>
+      entry.controlId === binding.controlId &&
+      entry.targetKey === binding.targetKey &&
+      entry.paramName === binding.paramName,
+  );
+  if (index >= 0) list[index] = binding;
+  else list.push(binding);
+  return null;
+}
+
 function applyOp(state              , op     )                {
   switch (op.op) {
     case "init": {
@@ -246,6 +265,15 @@ function applyOp(state              , op     )                {
         return 'init: invalid "viewId"';
       if (op.summary !== undefined && typeof op.summary !== "string")
         return 'init: "summary" must be a string';
+      if (op.parameterBindings !== undefined) {
+        if (!Array.isArray(op.parameterBindings) || !op.parameterBindings.every(isObj))
+          return 'init: "parameterBindings" must be an array of objects';
+        state.parameterBindings = [];
+        for (const item of op.parameterBindings) {
+          const err = upsertParameterBinding(state, item);
+          if (err) return `init.${err}`;
+        }
+      }
       if (typeof op.viewId === "string") state.viewId = op.viewId;
       state.title = op.title;
       if (typeof op.summary === "string") state.summary = op.summary;
@@ -282,6 +310,10 @@ function applyOp(state              , op     )                {
       if (!isObj(op.control) || !isId(op.control.id)) return 'control: missing valid "control.id"';
       upsertById(state.controls, op.control);
       return null;
+    }
+    case "parameter_binding": {
+      if (!isObj(op.binding)) return 'parameter_binding: missing "binding" object';
+      return upsertParameterBinding(state, op.binding);
     }
     case "action": {
       if (!isObj(op.action) || !isId(op.action.id)) return 'action: missing valid "action.id"';
@@ -379,6 +411,9 @@ function reduceWithOrphans(
     kind: "interactive",
     ...(state.title !== undefined ? { title: state.title } : {}),
     ...(state.summary !== undefined ? { summary: state.summary } : {}),
+    ...(state.parameterBindings !== undefined
+      ? { parameterBindings: state.parameterBindings }
+      : {}),
     sources: state.sources,
     datasets: state.datasets,
     controls: state.controls,
@@ -684,6 +719,7 @@ export function projectStreamingView(
   if (!Array.isArray(raw.ui) || raw.ui.length < 1)
     return storeCache({ ok: false, reason: "no_nodes", done: reduced.done, title });
   const preview = structuredClone(raw);
+  delete preview.parameterBindings;
   const openStream = !closed && !reduced.done;
   const pendingDatasets = new Set        ();
   preview.datasets = (preview.datasets         ).map((dataset) => {

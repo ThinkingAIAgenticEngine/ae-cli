@@ -1,6 +1,6 @@
 # Dynamic MicroApps: `meta`, `record`, `app-table` & Member Roles
 
-Pages and `app-table` datasets are visible to all space members. Action buttons, row edits, and writable fields follow the table's role policy (`OWNER`, `ADMIN`, `MEMBER`, `VIEWER`). Set `recordMode: "edit"` on the `app-table` binding for editable/actionable tables; keep `"read"` for display-only views.
+Pages and `app-table` datasets are visible to all space members. Action buttons, row edits, and writable fields follow the table's role policy (`OWNER`, `ADMIN`, `MEMBER`, `VIEWER`). Set `recordMode: "edit"` on the `app-table` mapping for editable/actionable tables (supported directly during `page create`); keep `"read"` for display-only views.
 
 ---
 
@@ -48,7 +48,7 @@ Pages and `app-table` datasets are visible to all space members. Action buttons,
 }
 ```
 
-- **Action callbacks**: `kind: "webhook"` (`urlSecretKey`, optional `tokenSecretKey`, `headers`, `timeoutMs` `1000..30000`) or `kind: "shell"` (`scriptPath`, `scriptDigest`, `secretKeys`; check `capabilities.scriptPublish` via `page context` first). Reference secret key names only — `OWNER`/`ADMIN` sets secrets out-of-band via `ae-cli workspace secret set` in a local terminal (piped stdin is disallowed in managed runs).
+- **Action callbacks**: `kind: "webhook"` (`urlSecretKey`, optional `tokenSecretKey`, `headers`, `timeoutMs` `1000..30000`) or `kind: "shell"` (`scriptPath`, `scriptDigest`, `secretKeys`; check `capabilities.scriptPublish` via `page context` first). Reference secret key names only — `OWNER`/`ADMIN` sets secrets out-of-band via `ae-cli workspace secret set` in a local terminal.
 
 ---
 
@@ -64,11 +64,15 @@ Pages and `app-table` datasets are visible to all space members. Action buttons,
 
 ---
 
-## 3. Wiring `app-table` & Configuring Space Member Roles
+## 3. Wiring `app-table`, `Form` + `Table`, & Space Member Roles
 
 1. **Upsert table**: `ae-cli workspace meta upsert --schema @meta.json --yes` (`--workspace-id` is auto-resolved in hosted chat).
-2. **Create page (pick ONE per `(sceneId, tableName)`)**: Default for trackers/ledgers/to-dos/approvals is `Table` (`selection: "multiple"` for row/batch actions; include `"status"` with `badgeColumns`; keep `app-table` query read-only during `page create`) — edit mode already provides a built-in add-record drawer, edit/delete, and actions. Use standalone `Form` only for pure intake pages (renders its own recent-records list; skip Step 3 and omit same-table `Table`). Never put both `Form` and an editable `Table` for the same table on one page.
-3. **Bind `app-table` in edit mode** with `--yes` (no `--dry-run` needed):
+2. **Create page in one step** (`recordMode: "edit"` is allowed directly in `datasets[].query.mapping`):
+   - **Operational tracker / approval table**: `Table` (`selection: "multiple"` for row/batch actions; include `"status"` with `badgeColumns`) — edit mode provides built-in add-record drawer, row edit/delete, and actions.
+   - **Inline intake + full ledger on the same page**: Place `Form` with `"showRecentRecords": false` above the full editable `Table` (`recordMode: "edit"`). `Form` submissions refresh the bound `Table` automatically, and `showRecentRecords: false` avoids duplicating the 50-row preview list.
+   - **Pure intake page**: Standalone `Form` (omit `showRecentRecords` or keep `true` to show its built-in recent-records table).
+   - `Form.fields[].options` accepts both `string[]` and `{ label, value }[]` (UI shows `label`, submits `value`).
+3. **Update or replace binding on an existing page** (optional when already declared at `create`):
    ```bash
    ae-cli workspace page datasource-bind --page-id <page> --version <ver> --mapping '{"key":"review_source","datasetId":"review_records","kind":"app-table","recordMode":"edit","sceneId":"creative_ops","tableName":"asset_reviews"}' --share-results true --yes
    ```

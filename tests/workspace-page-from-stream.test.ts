@@ -127,8 +127,8 @@ test('--from-stream is documented and exclusive with --ui and --stdin', () => {
   ]) {
     assert.throws(() => create.validate!(ctx({ workspaceId: 'space-a2ui', ...values })), /not more than one/);
   }
-  assert.throws(() => create.validate!(ctx({ workspaceId: 'space-a2ui', ui: '{}', stdin: true })), /either --stdin or --ui/);
-  assert.throws(() => create.validate!(ctx({ workspaceId: 'space-a2ui' })), /Supply --from-stream, --ui, or --stdin/);
+  assert.throws(() => create.validate!(ctx({ workspaceId: 'space-a2ui', ui: '{}', stdin: true })), /either --ui @page\.json or --stdin/);
+  assert.throws(() => create.validate!(ctx({ workspaceId: 'space-a2ui' })), /Supply --from-stream or --ui @page\.json/);
 });
 
 test('--from-stream validates flags and previews without reading the draft', () => {
@@ -145,81 +145,52 @@ test('--from-stream validates flags and previews without reading the draft', () 
   assert.deepEqual(body, { fromStream: true, title: 'Ops', visibility: 'space', shareConsent: true });
 });
 
-test('--from-stream pulls the streamed draft and reuses the progressive create path', async () => {
+test('--from-stream sends POST /pages atomically without pulling stream-draft or read-evidence', async () => {
   const calls: string[] = [];
   await withMockWorkspaceApi(
     async (url, init) => {
-      if (url.endsWith('/pages/stream-draft')) {
-        assert.equal(init?.method ?? 'GET', 'GET');
-        assert.equal(init?.body, undefined);
-        calls.push('draft');
-        return Response.json({ ok: true, data: { ui: assembled, viewId: 'ops', revision: 6 } });
-      }
+      assert.ok(url.endsWith('/pages'), `unexpected URL: ${url}`);
+      assert.equal(init?.method, 'POST');
+      calls.push('create');
       const b = JSON.parse(String(init?.body));
-      if (url.endsWith('/pages')) {
-        calls.push('create');
-        assert.match(b.pageKey, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
-        assert.equal(b.title, 'Operations');
-        assert.deepEqual(b.ui.datasets[0].rows, []);
-        assert.equal(b.ui.datasets[0].query, undefined);
-        assert.equal(b.ui.ui[0].children[0].pendingData, true);
-        return Response.json({ ok: true, data: { pageId: 'saved', version: 1 } }, { status: 201 });
-      }
-      if (url.endsWith('/read-evidence')) {
-        calls.push('read:' + b.dataset.id);
-        assert.deepEqual(b.mapping, mapping);
-        return Response.json({ ok: true, data: receipt(b) });
-      }
-      assert.ok(url.endsWith('/pages/saved'));
-      assert.equal(init?.method, 'PATCH');
-      calls.push('write' + b.version);
-      assert.deepEqual(b.ui.datasets[0].rows, [{ rowId: 'a', values: { region: 'North' } }]);
-      return Response.json({ ok: true, data: { pageId: 'saved', version: b.version + 1 } });
+      assert.match(b.pageKey, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+      assert.equal(b.fromStream, true);
+      assert.equal(b.title, 'Operations');
+      assert.equal(b.visibility, 'space');
+      assert.equal(b.shareConsent, true);
+      assert.equal(b.ui, undefined);
+      return Response.json(
+        { ok: true, data: { pageId: 'saved', version: 1, url: '/workspace/resident?agentSpaceId=space-a2ui&pageId=saved', datasourcesBound: 1, pageReceipt: { pageId: 'saved', version: 1 } } },
+        { status: 201 },
+      );
     },
     async () => {
-      const input = ctx({ workspaceId: 'space-a2ui', fromStream: true });
+      const input = ctx({ workspaceId: 'space-a2ui', fromStream: true, title: ' Operations ' });
       create.validate!(input);
       const result: any = await create.execute(input);
-      assert.deepEqual(calls, ['draft', 'create', 'read:orders', 'write1']);
-      assert.equal(result.complete, true);
-      assert.equal(result.version, 2);
+      assert.deepEqual(calls, ['create']);
+      assert.equal(result.pageId, 'saved');
+      assert.equal(result.version, 1);
+      assert.equal(result.datasourcesBound, 1);
       assert.match(result.browserUrl, /pageId=saved/);
     },
   );
 });
 
-test('--from-stream reports a missing draft and keeps server diagnostics', async () => {
-  let creates = 0;
+test('--from-stream propagates server diagnostics directly on atomic POST /pages failure', async () => {
   await withMockWorkspaceApi(
     async (url) => {
-      if (url.endsWith('/pages/stream-draft'))
-        return Response.json(
-          { ok: false, error: { type: 'validation', code: 'WORKSPACE_PAGE_UNAVAILABLE', message: 'no stream block' } },
-          { status: 400 },
-        );
-      creates++;
-      return Response.json({ ok: true, data: {} });
+      assert.ok(url.endsWith('/pages'));
+      return Response.json(
+        { ok: false, error: { type: 'validation', code: 'WORKSPACE_PAGE_UNAVAILABLE', message: 'no stream block' } },
+        { status: 400 },
+      );
     },
     async () => {
       await assert.rejects(
         async () => create.execute(ctx({ workspaceId: 'space-a2ui', fromStream: true })),
         /no stream block/,
       );
-      assert.equal(creates, 0);
-    },
-  );
-  await withMockWorkspaceApi(
-    async (url) => {
-      if (url.endsWith('/pages/stream-draft')) return Response.json({ ok: true, data: {} });
-      creates++;
-      return Response.json({ ok: true, data: {} });
-    },
-    async () => {
-      await assert.rejects(
-        async () => create.execute(ctx({ workspaceId: 'space-a2ui', fromStream: true })),
-        /did not return a streamed A2UI definition/,
-      );
-      assert.equal(creates, 0);
     },
   );
 });
@@ -287,7 +258,8 @@ test('--ui accepts ae-ui-stream JSONL files, fenced text and inline streams offl
       assert.equal(view.report.title, 'Operations');
       const preview = create.dryRun!(ctx({ workspaceId: 'space-a2ui', ui })) as { body: any };
       assert.equal(preview.body.title, 'Operations');
-      assert.equal(preview.body.ui.ui[0].children[0].pendingData, true);
+      assert.deepEqual(preview.body.ui.datasets[0].query, { mapping });
+      assert.equal(preview.body.ui.ui[0].children[0].pendingData, undefined);
       assert.equal(preview.body.ui.ui[0].expectedSlots, undefined);
     }
     const broken = path.join(dir, 'broken.jsonl');

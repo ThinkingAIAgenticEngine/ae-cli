@@ -56,7 +56,7 @@ assert.deepEqual(
     'asset delete', 'capability list', 'capability set', 'member list', 'member add',
     'member update', 'member transfer-owner', 'member remove', 'activity list',
     'portal schedule-get', 'portal schedule-set', 'portal pin-asset', 'portal pin-link',
-    'page read-evidence', 'page check-evidence', 'page context', 'page schedule-get', 'page schedule-set', 'page publish-reference', 'page export-snapshot', 'page list', 'page get', 'page create', 'page update', 'page archive', 'page patch-card', 'page revisions', 'page confirm', 'page datasource-bind', 'page datasource-unbind', 'page datasource-run', 'page unarchive', 'page data', 'page scaffold', 'page clone', 'record list', 'record create', 'record update', 'record act', 'record export-confirmed', 'secret list', 'secret set', 'secret delete', 'view validate',
+    'page read-evidence', 'page context', 'page schedule-get', 'page schedule-set', 'page publish-reference', 'page export-snapshot', 'page list', 'page get', 'page create', 'page update', 'page patch', 'page archive', 'page patch-card', 'page revisions', 'page confirm', 'page datasource-bind', 'page datasource-unbind', 'page datasource-run', 'page unarchive', 'page data', 'page scaffold', 'page clone', 'record list', 'record create', 'record update', 'record act', 'record export-confirmed', 'secret list', 'secret set', 'secret delete', 'view validate',
     'migration copy', 'migration show', 'migration retry', 'provision retry',
   ],
 );

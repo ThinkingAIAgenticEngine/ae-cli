@@ -33,12 +33,13 @@ export function validAppTable(mapping: Obj) {
     (columnMap === undefined || (object(columnMap) && Object.entries(columnMap).every(([k, v]) => key(k) && label(v))))
   );
 }
-function hasInputs(mapping: Obj) {
+function hasInputs(mapping: Obj, options: { requireFingerprint: boolean; requireScriptDigest: boolean }) {
+  const { requireFingerprint, requireScriptDigest } = options;
   const project =
     typeof mapping.projectId === 'number' && Number.isSafeInteger(mapping.projectId) && mapping.projectId > 0;
   switch (mapping.kind) {
     case 'app-table':
-      return validAppTable(mapping) && mapping.recordMode !== 'edit';
+      return validAppTable(mapping);
     case 'asset':
       return typeof mapping.assetPath === 'string' && !!mapping.assetPath.trim();
     case 'warehouse-sql':
@@ -72,11 +73,18 @@ function hasInputs(mapping: Obj) {
         typeof mapping.mapping.reportId === 'number' &&
         Number.isSafeInteger(mapping.mapping.reportId) &&
         mapping.mapping.reportId > 0 &&
-        typeof mapping.fingerprint === 'string' &&
-        /^[a-f0-9]{64}$/.test(mapping.fingerprint)
+        (mapping.fingerprint === undefined
+          ? !requireFingerprint
+          : typeof mapping.fingerprint === 'string' && /^[a-f0-9]{64}$/.test(mapping.fingerprint))
       );
     case 'shell':
-      return typeof mapping.scriptPath === 'string' && !!mapping.scriptPath.trim();
+      return (
+        typeof mapping.scriptPath === 'string' &&
+        !!mapping.scriptPath.trim() &&
+        (mapping.scriptDigest === undefined
+          ? !requireScriptDigest
+          : typeof mapping.scriptDigest === 'string' && /^sha256:[0-9a-f]{64}$/.test(mapping.scriptDigest))
+      );
     default:
       return false;
   }
@@ -139,10 +147,16 @@ const followUp = z.strictObject({
   includeBase: z.literal(true).optional(),
 });
 
+export type EvidenceInputOptions = {
+  /** Standalone read-evidence requires existingPage for shell mappings; declarative page writes omit it. */
+  requireShellExistingPage?: boolean;
+};
+
 // The one-off read and page creation use the same source contract. Do not probe
 // another catalog on a shape error or retry an invalid receipt as a fresh read.
-export function validateEvidenceInput(query: Obj) {
-  const { mapping, dataset, params, window, existingPage, fresh, reuse } = query;
+export function validateEvidenceInput(query: Obj, options: EvidenceInputOptions = {}) {
+  const { requireShellExistingPage = true } = options;
+  const { mapping, dataset, params, window, existingPage, fresh, reuse, basedOn, sourceIds } = query;
   if (
     !object(mapping) ||
     !key(mapping.key) ||
@@ -156,32 +170,41 @@ export function validateEvidenceInput(query: Obj) {
       'Supply dataset.id and columns, a mapping.key and the same mapping.datasetId.',
     );
   }
+  if (!requireShellExistingPage && (reuse !== undefined || basedOn !== undefined)) {
+    throw new CliValidationError(
+      'Declarative dataset queries only support mapping, params, window, fresh, and sourceIds; reuse and basedOn are only supported by read-evidence.',
+    );
+  }
   if (params !== undefined && mapping.kind !== 'warehouse-sql') {
     throw new CliValidationError('params is only supported for warehouse-sql mappings.');
   }
   if (window !== undefined && mapping.kind !== 'ae-report') {
     throw new CliValidationError('window is only supported for ae-report mappings.');
   }
-  if (object(existingPage) !== (mapping.kind === 'shell')) {
+  if (existingPage !== undefined && mapping.kind !== 'shell') {
+    throw new CliValidationError('existingPage is only valid for shell mappings.');
+  }
+  if (requireShellExistingPage && mapping.kind === 'shell' && !object(existingPage)) {
     throw new CliValidationError(
-      mapping.kind === 'shell'
-        ? 'shell read-evidence requires existingPage ({ id, version }) for an already bound page.'
-        : 'existingPage is only valid for shell mappings.',
+      'shell read-evidence requires existingPage ({ id, version }) for an already bound page.',
     );
   }
-  if (mapping.kind === 'app-table' && mapping.recordMode === 'edit') {
-    throw new CliValidationError(
-      'app-table queries in page create and read-evidence are read-only (recordMode: "edit" is not allowed here). ' +
-        'Create the page with recordMode: "read" (or omit recordMode), then bind editable mode via `ae-cli workspace page datasource-bind` with recordMode: "edit".',
-    );
-  }
-  if (!hasInputs(mapping)) {
+  if (
+    !hasInputs(mapping, {
+      requireFingerprint: requireShellExistingPage,
+      requireScriptDigest: !requireShellExistingPage,
+    })
+  ) {
     const hintByKind: Record<string, string> = {
       'warehouse-sql': 'warehouse-sql mapping requires positive integer projectId and non-empty sql.',
-      'ae-report': 'ae-report mapping requires positive integer projectId and nested mapping (reportId, datasetId, scope, titles, columns, keyColumns, 64-hex fingerprint).',
-      'app-table': 'app-table mapping requires sceneId and tableName (optional statusFilter, limit, columnMap).',
+      'ae-report': requireShellExistingPage
+        ? 'ae-report mapping requires positive integer projectId, 64-hex fingerprint, and nested mapping (reportId, datasetId, scope, titles, columns, keyColumns).'
+        : 'ae-report mapping requires positive integer projectId, nested mapping (reportId, datasetId, scope, titles, columns, keyColumns), and optional 64-hex fingerprint (server recomputes/verifies).',
+      'app-table': 'app-table mapping requires sceneId and tableName (optional recordMode, statusFilter, limit, columnMap).',
       asset: 'asset mapping requires workspace-relative .json assetPath.',
-      shell: 'shell mapping requires valid scriptPath and scriptDigest.',
+      shell: requireShellExistingPage
+        ? 'shell mapping requires valid scriptPath (optional sha256:<64-hex> scriptDigest).'
+        : 'shell mapping requires valid scriptPath and scriptDigest (sha256:<64-hex>).',
     };
     throw new CliValidationError(
       'Invalid dataset source: ' +
@@ -189,7 +212,6 @@ export function validateEvidenceInput(query: Obj) {
           `unsupported or incomplete mapping.kind "${String(mapping.kind ?? '')}". Use warehouse-sql, ae-report, app-table, asset, or shell.`),
     );
   }
-  const { basedOn, sourceIds } = query;
   if (
     basedOn !== undefined && (
       mapping.kind !== 'warehouse-sql' || fresh !== undefined || reuse !== undefined ||

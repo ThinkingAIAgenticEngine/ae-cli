@@ -5,7 +5,6 @@ import { postWorkspaceApi } from '../client.js';
 import { workspaceResourcePath } from '../target.js';
 import { CliValidationError } from '../../../core/errors.js';
 import { TeAgentApiError } from '../../../core/te-agent-client.js';
-import { checkTarget } from './session.js';
 import { pageVersion, resolvePageTarget } from './shared.js';
 
 type SourceAction = 'bound' | 'unbound' | 'refreshed';
@@ -30,14 +29,10 @@ export async function postPageSourceChange(
   const target = await resolvePageTarget(ctx);
   const pageId = ctx.str('pageId');
   const sentVersion = pageVersion(ctx);
-  const pinned = await checkTarget(ctx, target.agentSpaceId, { pageId, version: sentVersion });
   const path = workspaceResourcePath(target.agentSpaceId, `/pages/${encodeURIComponent(pageId)}/${suffix}`);
   let result: Record<string, unknown>;
   try {
-    result = await postWorkspaceApi<Record<string, unknown>>(ctx, path, {
-      ...body,
-      ...(pinned && { expectedReader: pinned.expectedReader }),
-    });
+    result = await postWorkspaceApi<Record<string, unknown>>(ctx, path, body);
   } catch (error) {
     if (!(error instanceof TeAgentApiError) || error.status !== 409) throw error;
     const details = error.details && typeof error.details === 'object' ? error.details : {};
@@ -77,7 +72,6 @@ export async function postPageSourceChange(
   return {
     ...result,
     sentVersion,
-    ...pinned?.advance({ pageId, version }),
     pageReceipt: pageReceipt(target.agentSpaceId, pages, result.requestId),
   };
 }

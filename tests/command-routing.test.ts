@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -137,4 +138,80 @@ test('built CLI starts with zero node_modules lookups for version, subcommand he
   assert.match(rootHelp.stdout, /ae-cli/);
   assert.match(rootHelp.stdout, /analysis/);
   assert.match(rootHelp.stdout, /workspace/);
+});
+
+test('built CLI resolves bundled undici dynamic import during startup compat check without node_modules', async (t) => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ae-cli-bundled-undici-'));
+  t.after(() => fs.rmSync(tempDir, { recursive: true, force: true }));
+
+  for (const entry of ['bin', 'dist', 'package.json']) {
+    fs.cpSync(path.join(root, entry), path.join(tempDir, entry), { recursive: true });
+  }
+
+  const binPath = path.join(tempDir, 'bin', 'ae-cli.js');
+  const expectedVersion = JSON.parse(fs.readFileSync(path.join(tempDir, 'package.json'), 'utf8')).version;
+  const fixtureToken = 'cli_bundled_undici_fixture';
+  const requests: Array<{ url?: string; token?: string | string[] }> = [];
+
+  const server = http.createServer((req, res) => {
+    requests.push({ url: req.url, token: req.headers['cli-token'] });
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ data: { versions: { clusterVersion: '6.1', aeCliVersion: expectedVersion } } }));
+  });
+  t.after(async () => {
+    if (server.listening) {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  assert.ok(address && typeof address !== 'string');
+  const host = `http://127.0.0.1:${address.port}`;
+
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    HOME: tempDir,
+    USERPROFILE: tempDir,
+  };
+  for (const key of Object.keys(env)) {
+    if (/^(AE_CLI_|TE_AGENT_|SANDBOX_)/.test(key)) {
+      delete env[key];
+    }
+  }
+  env.AE_CLI_TOKEN = fixtureToken;
+  env.AE_CLI_TOKEN_HOST = host;
+
+  const result = await new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
+    const child = spawn(process.execPath, [binPath, '--host', host, 'config', 'list'], {
+      cwd: tempDir,
+      env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', (chunk) => { stdout += chunk; });
+    child.stderr.on('data', (chunk) => { stderr += chunk; });
+    const guard = setTimeout(() => child.kill(), 15_000);
+    child.once('error', (err) => {
+      clearTimeout(guard);
+      reject(err);
+    });
+    child.once('close', (code) => {
+      clearTimeout(guard);
+      resolve({ code, stdout, stderr });
+    });
+  });
+
+  assert.equal(result.code, 0, `CLI exited with ${result.code}:\n${result.stdout}\n${result.stderr}`);
+  assert.equal(requests.length, 1, 'Expected built CLI startup compat check to call /v1/ta/cli/config');
+  assert.equal(requests[0].url, '/v1/ta/cli/config');
+  assert.equal(requests[0].token, fixtureToken);
+
+  const compatCacheFile = path.join(tempDir, '.ae-cli', 'compat-check.json');
+  assert.equal(fs.existsSync(compatCacheFile), true, 'Expected compat-check.json to be written after bundled undici fetch');
+  const compatStore = JSON.parse(fs.readFileSync(compatCacheFile, 'utf8'));
+  assert.equal(compatStore.hosts[host]?.expectedVersion, expectedVersion);
+  assert.equal(compatStore.hosts[host]?.clusterVersion, '6.1');
 });

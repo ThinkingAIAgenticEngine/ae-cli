@@ -3,8 +3,9 @@ import { isatty } from 'node:tty';
 import { extractLatestUiStreamFence, finalizeStreamedDefinition, getInteractiveViewMaxBytes } from '../../../generated/a2ui-validator.js';
 import { CliValidationError } from '../../../core/errors.js';
 import type { Flag, RuntimeContext } from '../../../framework/types.js';
+import { postWorkspaceApi, resolveWorkspaceApiBaseUrl } from '../client.js';
 import { targetCall, targetDryRun } from '../shared.js';
-import { resolveWorkspaceTarget, workspaceTargetFlags } from '../target.js';
+import { resolveWorkspaceTarget, workspaceResourcePath, workspaceTargetFlags } from '../target.js';
 
 export const pageTargetFlags: Flag[] = [...workspaceTargetFlags];
 
@@ -203,4 +204,106 @@ export function readPageRequest(ctx: RuntimeContext, name: 'query') {
   )
     throw new CliValidationError('--' + name + '-json requires a JSON object of at most 256 KiB.');
   return value;
+}
+
+const invalidLink = () =>
+  new CliValidationError('Invalid page URL or session context for this workspace.');
+
+export function resolvePageLink(base: string, relative: string): string {
+  if (!/^\/(?!\/)/.test(relative) || relative.includes('\\')) throw invalidLink();
+  const url = new URL(base);
+  const prefix = url.pathname.replace(/\/+$/, '');
+  const link = new URL(relative.startsWith(prefix + '/') ? relative : prefix + relative, url);
+  if (
+    !['http:', 'https:'].includes(url.protocol) ||
+    url.username ||
+    url.password ||
+    link.origin !== url.origin ||
+    !link.pathname.startsWith(prefix + '/')
+  )
+    throw invalidLink();
+  return link.href;
+}
+
+/** Build the public page link independently of the host used for API authentication. */
+export function pageBrowserUrl(
+  host: string,
+  spaceId: string,
+  pageId: string,
+  serverPath?: unknown,
+  options: { inTask?: boolean; publicBase?: string } = {
+    inTask: Boolean(process.env.TE_AGENT_CONVERSATION_ID),
+    publicBase: process.env.AE_CLI_PUBLIC_WEB_URL || process.env.AE_CLI_WEB_HOST,
+  },
+): string {
+  const params = new URLSearchParams({ agentSpaceId: spaceId, pageId });
+  const link = '/workspace/resident?' + params;
+  let publicUrl: URL | undefined;
+  if (options.publicBase) {
+    try {
+      const candidate = new URL(options.publicBase);
+      if (
+        ['http:', 'https:'].includes(candidate.protocol) &&
+        !candidate.username &&
+        !candidate.password &&
+        !candidate.search &&
+        !candidate.hash
+      )
+        publicUrl = candidate;
+    } catch {
+      /* An invalid display URL must not turn a committed operation into a failure. */
+    }
+  }
+  const base = resolveWorkspaceApiBaseUrl(host);
+  let path = new URL(resolvePageLink(base, link)).pathname;
+  if (typeof serverPath === 'string' && /^\/(?!\/)/.test(serverPath) && !serverPath.includes('\\')) {
+    const parsed = new URL(serverPath, 'https://portal.invalid');
+    if (
+      /^\/(?:[A-Za-z0-9_-]+\/)*workspace\/resident$/.test(parsed.pathname) &&
+      parsed.searchParams.getAll('agentSpaceId').length === 1 &&
+      parsed.searchParams.getAll('pageId').length === 1 &&
+      parsed.searchParams.get('agentSpaceId') === spaceId &&
+      parsed.searchParams.get('pageId') === pageId
+    ) {
+      path = parsed.pathname;
+      const chats = parsed.searchParams.getAll('reportChat');
+      if (chats.length === 1 && /^[A-Za-z0-9_-]{1,191}$/.test(chats[0])) {
+        params.set('reportChat', chats[0]);
+      }
+    }
+  }
+  const result = path + '?' + params;
+  if (publicUrl) {
+    try {
+      return /^\/+$/u.test(publicUrl.pathname)
+        ? resolvePageLink(publicUrl.origin, result)
+        : resolvePageLink(publicUrl.href, '/workspace/resident?' + params);
+    } catch {
+      return result;
+    }
+  }
+  return options.inTask || options.publicBase ? result : resolvePageLink(new URL(base).origin, result);
+}
+
+export type PageSessionContext = {
+  userId: string;
+  companyId: string | null;
+  spaceId: string;
+  conversationId?: string;
+  selection?: unknown;
+  capabilities?: Record<string, unknown>;
+};
+
+export async function fetchPageSessionContext(
+  ctx: RuntimeContext,
+  spaceId: string,
+  input: { selection?: unknown } = {},
+): Promise<PageSessionContext> {
+  const login = await postWorkspaceApi<PageSessionContext>(
+    ctx,
+    workspaceResourcePath(spaceId, '/pages/session-context'),
+    input,
+  );
+  if (!login?.userId || login.spaceId !== spaceId) throw invalidLink();
+  return login;
 }

@@ -56,10 +56,34 @@ function validRankWeeks(rows                                       , dateKey    
     return Number.isInteger(week) && week < MAX_RANK_WEEKS;
   });
 }
+const formOptionString = z
+  .string()
+  .min(1)
+  .max(4000)
+  .refine((option) => !!option.trim(), "选项文本不能为空白。");
+const formOptionObject = z
+  .object({
+    label,
+    value: formOptionString,
+  })
+  .strict();
+
+
+export function formOptionValue(option                 )         {
+  return typeof option === "string" ? option : option.value;
+}
+
+export function formOptionLabel(option                 )         {
+  return typeof option === "string" ? option : option.label;
+}
+
 const formIdentifier = z
   .string()
   .regex(/^[A-Za-z0-9_-]{1,64}$/)
-  .refine((value) => value !== "prototype" && !Object.hasOwn(Object.prototype, value));
+  .refine(
+    (value) => value !== "prototype" && !Object.hasOwn(Object.prototype, value),
+    "标识符不能使用 prototype 或对象原型保留字。",
+  );
 const formField = z
   .object({
     key: formIdentifier,
@@ -68,38 +92,57 @@ const formField = z
     required: z.boolean().optional(),
     defaultValue: z.union([text, z.number().finite()]).optional(),
     options: z
-      .array(
-        z
-          .string()
-          .min(1)
-          .max(4000)
-          .refine((option) => !!option.trim()),
-      )
-      .min(1)
+      .union([z.array(formOptionString).min(1), z.array(formOptionObject).min(1)])
       .optional(),
     exclusiveMinimum: z.number().finite().optional(),
   })
   .strict()
-  .refine((field) => {
+  .superRefine((field, ctx) => {
     const { type, defaultValue, options, exclusiveMinimum } = field;
-    if (type !== "number" && exclusiveMinimum !== undefined) return false;
-    if (type === "select") {
-      return (
-        !!options &&
-        unique(options) &&
-        (defaultValue === undefined ||
-          (typeof defaultValue === "string" && options.includes(defaultValue)))
-      );
+    const issue = (path          , message        ) =>
+      ctx.addIssue({ code: "custom", path, message });
+    if (type !== "number" && exclusiveMinimum !== undefined) {
+      issue(["exclusiveMinimum"], "只有 number 类型字段才允许设置 exclusiveMinimum。");
     }
-    if (options !== undefined) return false;
-    if (defaultValue === undefined) return true;
-    if (type === "number")
-      return (
-        typeof defaultValue === "number" &&
-        (exclusiveMinimum === undefined || defaultValue > exclusiveMinimum)
-      );
-    if (typeof defaultValue !== "string") return false;
-    return type !== "date" || isViewDate(defaultValue);
+    if (type === "select") {
+      if (!options) {
+        issue(["options"], "select 类型字段必须提供非空的 options 选项数组。");
+        return;
+      }
+      const values = options.map(formOptionValue);
+      if (!unique(values)) {
+        issue(["options"], "select 类型字段的 options 选项值不能重复。");
+      }
+      if (
+        defaultValue !== undefined &&
+        (typeof defaultValue !== "string" || !values.includes(defaultValue))
+      ) {
+        issue(["defaultValue"], "select 类型字段的 defaultValue 必须是 options 中存在的选项值。");
+      }
+      return;
+    }
+    if (options !== undefined) {
+      issue(["options"], "只有 select 类型字段才允许设置 options。");
+    }
+    if (defaultValue === undefined) return;
+    if (type === "number") {
+      if (typeof defaultValue !== "number") {
+        issue(["defaultValue"], "number 类型字段的 defaultValue 必须为有限数字。");
+      } else if (exclusiveMinimum !== undefined && defaultValue <= exclusiveMinimum) {
+        issue(
+          ["defaultValue"],
+          `number 字段的 defaultValue 必须大于 exclusiveMinimum（${exclusiveMinimum}）。`,
+        );
+      }
+      return;
+    }
+    if (typeof defaultValue !== "string") {
+      issue(["defaultValue"], `${type} 类型字段的 defaultValue 必须为字符串。`);
+      return;
+    }
+    if (type === "date" && !isViewDate(defaultValue)) {
+      issue(["defaultValue"], "date 类型字段的 defaultValue 必须为合法的 YYYY-MM-DD 日期。");
+    }
   });
 const recordForm = z
   .object({
@@ -109,11 +152,15 @@ const recordForm = z
     title: label,
     sceneId: formIdentifier,
     tableName: formIdentifier,
+    showRecentRecords: z.boolean().optional(),
     fields: z
       .array(formField)
       .min(1)
       .max(200)
-      .refine((fields) => unique(fields.map((field) => field.key))),
+      .refine(
+        (fields) => unique(fields.map((field) => field.key)),
+        "表单 fields 的字段 key 不能重复。",
+      ),
   })
   .strict();
 
@@ -372,6 +419,7 @@ export const reportComponentSchemas = {
       ]),
       x: id,
       y: id.optional(),
+      seriesField: id.optional(),
       selectionKey: id.optional(),
       bubbleSize: id.optional(),
       pointLabel: z.object({ column: id, show: z.boolean().optional() }).strict().optional(),
@@ -772,91 +820,263 @@ export function isAnalysisChart(type        )          {
 const unique = (values                              )          =>
   new Set(values).size === values.length;
 
+
+
+const noopFail             = () => false;
+
 function validAnalysisChart(
   node                                       ,
   data         ,
   warnings              ,
+  fail             = noopFail,
 )          {
-  if (isAdvancedChart(node.chartType)) return validAdvancedChart(node, data);
-  if (node.bounds || node.series.length !== 1 || node.annotations?.length) return false;
+  if (isAdvancedChart(node.chartType)) {
+    if (!validAdvancedChart(node, data)) {
+      return fail(
+        "",
+        "invalid_advanced_chart",
+        `高级分析图（${node.chartType}）的列映射或行数据不满足结构约束（请检查 bounds、statusColumn、y 或序列取值）。`,
+      );
+    }
+    return true;
+  }
+  if (node.bounds) {
+    return fail(
+      "bounds",
+      "unsupported_analysis_option",
+      `图表类型「${node.chartType}」不支持 bounds 配置。`,
+    );
+  }
+  if (node.series.length !== 1) {
+    return fail(
+      "series",
+      "invalid_series_count",
+      `分析图「${node.chartType}」的 series 必须只包含 1 个指标列。`,
+    );
+  }
+  if (node.annotations?.length) {
+    return fail(
+      "annotations",
+      "unsupported_chart_annotations",
+      `分析图「${node.chartType}」不支持 annotations 标注。`,
+    );
+  }
   const col = (key         ) => data.columns.find((c) => c.key === key);
   const key = node.series[0];
   if (
     node.chartType !== "funnel" &&
     node.chartType !== "retention" &&
     (node.definition || node.window)
-  )
-    return false;
-  if (node.chartType === "retention" && node.window) return false;
+  ) {
+    return fail(
+      node.definition ? "definition" : "window",
+      "unsupported_analysis_option",
+      `仅 funnel 或 retention 图表支持 definition / window 配置。`,
+    );
+  }
+  if (node.chartType === "retention" && node.window) {
+    return fail("window", "unsupported_analysis_option", "retention 图表不支持 window 字段。");
+  }
   if (node.chartType === "scatter") {
-    for (const field of [node.pointLabel?.column, node.pointColorBy]) {
-      if (field && !["string", "date"].includes(col(field)?.type ?? "")) return false;
+    if (
+      node.pointLabel?.column &&
+      !["string", "date"].includes(col(node.pointLabel.column)?.type ?? "")
+    ) {
+      return fail(
+        "pointLabel.column",
+        "invalid_column_type",
+        `散点图 pointLabel 引用的列「${node.pointLabel.column}」必须为 string 或 date 类型。`,
+      );
+    }
+    if (node.pointColorBy && !["string", "date"].includes(col(node.pointColorBy)?.type ?? "")) {
+      return fail(
+        "pointColorBy",
+        "invalid_column_type",
+        `散点图 pointColorBy 引用的列「${node.pointColorBy}」必须为 string 或 date 类型。`,
+      );
     }
     const size = node.bubbleSize;
-    if (
-      size &&
-      (col(size)?.type !== "number" ||
-        col(size)?.format === "percent" ||
-        data.rows.some((row) => Number(row.values[size]) < 0))
-    )
-      return false;
-    return !node.y && !node.statusColumn && !node.cohortSize && !node.definition && !node.window;
+    if (size) {
+      const sizeCol = col(size);
+      if (!sizeCol) {
+        return fail(
+          "bubbleSize",
+          "missing_column",
+          `散点图 bubbleSize 引用的列「${size}」在数据集中不存在。`,
+        );
+      }
+      if (sizeCol.type !== "number" || sizeCol.format === "percent") {
+        return fail(
+          "bubbleSize",
+          "invalid_column_type",
+          `散点图 bubbleSize 列「${size}」必须为非百分比的 number 类型。`,
+        );
+      }
+      if (data.rows.some((row) => Number(row.values[size]) < 0)) {
+        return fail(
+          "bubbleSize",
+          "negative_bubble_size",
+          `散点图 bubbleSize 列「${size}」的值不能为负数。`,
+        );
+      }
+    }
+    if (node.y || node.statusColumn || node.cohortSize || node.definition || node.window) {
+      return fail(
+        "",
+        "unsupported_analysis_option",
+        "散点图（scatter）不支持 y、statusColumn、cohortSize、definition 或 window。",
+      );
+    }
+    return true;
   }
   if (node.chartType === "funnel" || node.chartType === "ranking") {
-    if (node.y || node.statusColumn || node.cohortSize) return false;
+    if (node.y || node.statusColumn || node.cohortSize) {
+      return fail(
+        "",
+        "unsupported_analysis_option",
+        `图表「${node.chartType}」不支持 y、statusColumn 或 cohortSize。`,
+      );
+    }
     if (node.chartType === "funnel") {
-      if (!node.definition?.trim() || !node.window || col(key)?.format === "percent") return false;
+      if (!node.definition?.trim() || !node.window) {
+        return fail(
+          !node.definition?.trim() ? "definition" : "window",
+          "invalid_funnel_chart",
+          "漏斗图（funnel）必须提供非空的 definition 和 window 说明。",
+        );
+      }
+      if (col(key)?.format === "percent") {
+        return fail(
+          "series",
+          "invalid_funnel_chart",
+          `漏斗图（funnel）指标列「${key}」不能使用 format: "percent"，请提供整数计数。`,
+        );
+      }
       const values = data.rows.map((row) => row.values[key]);
       if (
         values.some((v) => v !== null && (typeof v !== "number" || v < 0 || !Number.isInteger(v)))
-      )
-        return false;
+      ) {
+        return fail(
+          "series",
+          "invalid_funnel_chart",
+          `漏斗图（funnel）指标列「${key}」必须为非负整数或 null。`,
+        );
+      }
       const known = values.filter((v)              => typeof v === "number");
       if (known.some((v, i) => i > 0 && v > known[i - 1]))
         warnings?.add(`Funnel chart "${node.id}" has non-monotonic stage counts.`);
     }
     return true;
   }
-  if (
-    !node.y ||
-    !["string", "date"].includes(col(node.y)?.type ?? "") ||
-    data.rows.some((r) => r.values[node.y ] === null)
-  )
-    return false;
+  if (!node.y) {
+    return fail("y", "missing_y_axis", `矩阵图「${node.chartType}」必须指定 y 轴列。`);
+  }
+  const yCol = col(node.y);
+  if (!yCol) {
+    return fail("y", "missing_column", `图表 y 轴引用的列「${node.y}」在数据集中不存在。`);
+  }
+  if (!["string", "date"].includes(yCol.type)) {
+    return fail("y", "invalid_axis_type", `图表 y 轴列「${node.y}」必须为 string 或 date 类型。`);
+  }
+  if (data.rows.some((r) => r.values[node.y ] === null)) {
+    return fail("y", "null_y_value", `图表 y 轴列「${node.y}」不能包含 null 值。`);
+  }
   if (
     new Set(data.rows.map((r) => r.values[node.x])).size *
       new Set(data.rows.map((r) => r.values[node.y ])).size >
     1000
-  )
-    return false;
-  if (!unique(data.rows.map((r) => JSON.stringify([r.values[node.x], r.values[node.y ]]))))
-    return false;
-  if (node.chartType === "heatmap")
-    return !node.statusColumn && !node.cohortSize && !node.definition && !node.window;
-  if (
-    col(key)?.format !== "percent" ||
-    col(node.statusColumn)?.type !== "string" ||
-    col(node.cohortSize)?.type !== "number" ||
-    !node.definition?.trim()
-  )
-    return false;
+  ) {
+    return fail(
+      "",
+      "matrix_grid_too_large",
+      `矩阵图（${node.chartType}）的 (x, y) 网格单元总数不能超过 1000。`,
+    );
+  }
+  if (!unique(data.rows.map((r) => JSON.stringify([r.values[node.x], r.values[node.y ]])))) {
+    return fail(
+      "",
+      "duplicate_matrix_coordinate",
+      `矩阵图（${node.chartType}）存在重复的 (${node.x}, ${node.y}) 坐标组合。`,
+    );
+  }
+  if (node.chartType === "heatmap") {
+    if (node.statusColumn || node.cohortSize || node.definition || node.window) {
+      return fail(
+        "",
+        "unsupported_analysis_option",
+        "热力图（heatmap）不支持 statusColumn、cohortSize、definition 或 window。",
+      );
+    }
+    return true;
+  }
+  if (col(key)?.format !== "percent") {
+    return fail(
+      "series",
+      "invalid_retention_chart",
+      `留存图（retention）的指标列「${key}」必须声明 format: "percent"。`,
+    );
+  }
+  if (col(node.statusColumn)?.type !== "string") {
+    return fail(
+      "statusColumn",
+      "invalid_retention_chart",
+      "留存图（retention）必须提供 string 类型的 statusColumn。",
+    );
+  }
+  if (col(node.cohortSize)?.type !== "number") {
+    return fail(
+      "cohortSize",
+      "invalid_retention_chart",
+      "留存图（retention）必须提供 number 类型的 cohortSize。",
+    );
+  }
+  if (!node.definition?.trim()) {
+    return fail(
+      "definition",
+      "invalid_retention_chart",
+      "留存图（retention）必须提供非空的 definition 说明。",
+    );
+  }
   const sizes = new Map                ();
   for (const row of data.rows) {
     const value = row.values[key],
       status = row.values[node.statusColumn ],
       size = row.values[node.cohortSize ];
-    if (typeof size !== "number" || size < 0 || !Number.isInteger(size)) return false;
+    if (typeof size !== "number" || size < 0 || !Number.isInteger(size)) {
+      return fail(
+        "cohortSize",
+        "invalid_retention_chart",
+        `留存图 cohortSize 列「${node.cohortSize}」必须为非负整数。`,
+      );
+    }
     const cohort = String(row.values[node.x]);
-    if (sizes.has(cohort) && sizes.get(cohort) !== size) return false;
+    if (sizes.has(cohort) && sizes.get(cohort) !== size) {
+      return fail(
+        "cohortSize",
+        "invalid_retention_chart",
+        "留存图同一群组（x）的 cohortSize 必须保持一致。",
+      );
+    }
     sizes.set(cohort, size);
     if (status === "observed") {
-      if (size === 0 || typeof value !== "number" || value < 0 || value > 1) return false;
+      if (size === 0 || typeof value !== "number" || value < 0 || value > 1) {
+        return fail(
+          "series",
+          "invalid_retention_chart",
+          "留存图 observed 状态的样本数必须大于 0，且留存率必须在 [0, 1] 区间内。",
+        );
+      }
     } else if (
       !["pending", "no-cohort", "missing"].includes(String(status)) ||
       value !== null ||
       (status === "no-cohort") !== (size === 0)
-    )
-      return false;
+    ) {
+      return fail(
+        "statusColumn",
+        "invalid_retention_chart",
+        "留存图非 observed 状态的指标值必须为 null，且 status 为 no-cohort 时 cohortSize 须为 0。",
+      );
+    }
   }
   return true;
 }
@@ -894,6 +1114,14 @@ const MARK_LINE_CHARTS = new Set([
 const CARTESIAN_COMBO_CHARTS = new Set(["line", "bar", "area"]);
 const COMPOSITION_CHARTS = new Set(["stacked-bar", "percent-stacked-bar", "donut"]);
 const NON_UNIQUE_X_CHARTS = new Set(["heatmap", "retention", "scatter", "path"]);
+const SERIES_FIELD_CHARTS = new Set([
+  "line",
+  "bar",
+  "area",
+  "horizontal-bar",
+  "stacked-bar",
+  "percent-stacked-bar",
+]);
 
 function validChartBlock(
   node                                       ,
@@ -902,23 +1130,164 @@ function validChartBlock(
   datasets                      ,
   leaves             ,
   warnings              ,
+  fail             = noopFail,
 )          {
+  const xCol = columns.get(node.x);
+  if (!xCol) {
+    return fail("x", "missing_column", `图表 x 轴引用的列「${node.x}」在数据集中不存在。`);
+  }
+  const allowedXTypes = node.chartType === "scatter" ? ["number"] : ["date", "string"];
+  if (!allowedXTypes.includes(xCol.type)) {
+    return fail(
+      "x",
+      "invalid_axis_type",
+      node.chartType === "scatter"
+        ? `散点图（scatter）的 x 轴列「${node.x}」必须为 number 类型。`
+        : `图表「${node.chartType}」的 x 轴列「${node.x}」必须为 date 或 string 类型。`,
+    );
+  }
+  if (!unique(node.series)) {
+    return fail("series", "duplicate_series", "图表 series 列表中存在重复列名。");
+  }
+  for (const key of node.series) {
+    const sCol = columns.get(key);
+    if (!sCol) {
+      return fail("series", "missing_column", `图表 series 引用的列「${key}」在数据集中不存在。`);
+    }
+    if (sCol.type !== "number") {
+      return fail(
+        "series",
+        "invalid_series_type",
+        `图表 series 引用的列「${key}」必须为 number 类型。`,
+      );
+    }
+  }
+  if (node.seriesField !== undefined) {
+    if (!SERIES_FIELD_CHARTS.has(node.chartType)) {
+      return fail(
+        "seriesField",
+        "unsupported_series_field",
+        `图表类型「${node.chartType}」不支持 seriesField，仅支持 line、bar、area、horizontal-bar、stacked-bar、percent-stacked-bar。`,
+      );
+    }
+    if (node.seriesField === node.x) {
+      return fail(
+        "seriesField",
+        "series_field_conflicts_with_x",
+        `seriesField「${node.seriesField}」不能与 x 轴列「${node.x}」相同。`,
+      );
+    }
+    if (node.series.length !== 1) {
+      return fail(
+        "series",
+        "invalid_series_field_cardinality",
+        "使用 seriesField 分组时，series 必须只包含 1 个数值指标列。",
+      );
+    }
+    if (node.series.includes(node.seriesField)) {
+      return fail(
+        "seriesField",
+        "series_field_conflicts_with_series",
+        `seriesField「${node.seriesField}」不能与 series 指标列重复。`,
+      );
+    }
+    const sfCol = columns.get(node.seriesField);
+    if (!sfCol) {
+      return fail(
+        "seriesField",
+        "missing_column",
+        `seriesField 引用的列「${node.seriesField}」在数据集中不存在。`,
+      );
+    }
+    if (!["string", "date"].includes(sfCol.type)) {
+      return fail(
+        "seriesField",
+        "invalid_series_field_type",
+        `seriesField 引用的列「${node.seriesField}」必须为 string 或 date 维度类型。`,
+      );
+    }
+    if (
+      node.rangeBand ||
+      node.metricComparison ||
+      node.horizontalBarDetails ||
+      node.horizontalBarValueLabel ||
+      node.rightSeries ||
+      node.comboTypes
+    ) {
+      return fail(
+        "seriesField",
+        "incompatible_series_field_option",
+        "seriesField 不能与 rangeBand、metricComparison、horizontalBarDetails、horizontalBarValueLabel、rightSeries 或 comboTypes 同时使用。",
+      );
+    }
+    if (data.rows.some((row) => row.values[node.seriesField ] === null)) {
+      return fail(
+        "seriesField",
+        "null_series_field_value",
+        `seriesField 列「${node.seriesField}」的分组值不能包含 null。`,
+      );
+    }
+  }
   const calendar = node.chartType === "calendar-heatmap";
   const rankTrend = node.chartType === "rank-trend";
-  if (
-    (calendar || rankTrend) &&
-    (columns.get(node.x)?.type !== "date" ||
-      data.periodRollup ||
-      node.link ||
-      node.annotations?.length ||
-      (calendar &&
-        (node.series.length !== 1 ||
-          new Set(data.rows.map(({ values }) => String(values[node.x]).slice(0, 7))).size > 12)) ||
-      (rankTrend &&
-        (node.series.length > 4 ||
-          node.unit ||
-          !validRankWeeks(data.rows, node.x) ||
-          node.series.some((key) => columns.get(key)?.format === "percent"))) ||
+  if (calendar || rankTrend) {
+    if (xCol.type !== "date") {
+      return fail(
+        "x",
+        "invalid_axis_type",
+        `图表「${node.chartType}」的 x 轴列「${node.x}」必须为 date 类型。`,
+      );
+    }
+    if (data.periodRollup || node.link || node.annotations?.length) {
+      return fail(
+        node.link ? "link" : node.annotations?.length ? "annotations" : "",
+        calendar ? "invalid_calendar_heatmap" : "invalid_rank_trend",
+        `图表「${node.chartType}」不支持 periodRollup、link 或 annotations。`,
+      );
+    }
+    if (calendar) {
+      if (node.series.length !== 1) {
+        return fail(
+          "series",
+          "invalid_calendar_heatmap",
+          "日历热力图（calendar-heatmap）的 series 必须只包含 1 个指标列。",
+        );
+      }
+      if (new Set(data.rows.map(({ values }) => String(values[node.x]).slice(0, 7))).size > 12) {
+        return fail(
+          "x",
+          "invalid_calendar_heatmap",
+          "日历热力图（calendar-heatmap）最多展示 12 个自然月的数据。",
+        );
+      }
+    }
+    if (rankTrend) {
+      if (node.series.length > 4) {
+        return fail(
+          "series",
+          "invalid_rank_trend",
+          "排名趋势图（rank-trend）最多支持 4 个 series。",
+        );
+      }
+      if (node.unit) {
+        return fail("unit", "invalid_rank_trend", "排名趋势图（rank-trend）不支持设置 unit。");
+      }
+      if (!validRankWeeks(data.rows, node.x)) {
+        return fail(
+          "x",
+          "invalid_rank_trend",
+          "排名趋势图（rank-trend）的日期间隔必须为整周且跨度不超过 104 周。",
+        );
+      }
+      if (node.series.some((key) => columns.get(key)?.format === "percent")) {
+        return fail(
+          "series",
+          "invalid_rank_trend",
+          '排名趋势图（rank-trend）不支持 format: "percent" 指标。',
+        );
+      }
+    }
+    if (
       data.rows.some(({ values }) =>
         node.series.some((key) => {
           const value = values[key];
@@ -927,9 +1296,17 @@ function validChartBlock(
             (calendar ? value < 0 : !Number.isSafeInteger(value) || value < 1)
           );
         }),
-      ))
-  )
-    return false;
+      )
+    ) {
+      return fail(
+        "series",
+        calendar ? "invalid_calendar_heatmap" : "invalid_rank_trend",
+        calendar
+          ? "日历热力图（calendar-heatmap）指标值不能为负数。"
+          : "排名趋势图（rank-trend）名次必须为大于等于 1 的安全整数。",
+      );
+    }
+  }
   if (node.rangeBand) {
     const { lower, upper } = node.rangeBand;
     const [actual] = node.series;
@@ -937,101 +1314,265 @@ function validChartBlock(
     if (
       node.chartType !== "line" ||
       node.series.length !== 1 ||
-      columns.get(node.x)?.type !== "date" ||
+      xCol.type !== "date" ||
       node.metricComparison ||
-      data.periodRollup ||
-      !unique([actual, lower, upper]) ||
-      [lower, upper].some((key) => {
-        const column = columns.get(key);
-        return column?.type !== "number" || (column.format ?? "number") !== format;
-      }) ||
+      data.periodRollup
+    ) {
+      return fail(
+        "rangeBand",
+        "invalid_range_band",
+        "rangeBand 仅支持单序列日期折线图（line），且不可与 metricComparison 或 periodRollup 共用。",
+      );
+    }
+    if (!unique([actual, lower, upper])) {
+      return fail(
+        "rangeBand",
+        "invalid_range_band",
+        "rangeBand 的 lower、upper 与主指标列不能重复。",
+      );
+    }
+    for (const key of [lower, upper]) {
+      const col = columns.get(key);
+      if (!col) {
+        return fail(
+          "rangeBand",
+          "missing_column",
+          `rangeBand 引用的列「${key}」在数据集中不存在。`,
+        );
+      }
+      if (col.type !== "number" || (col.format ?? "number") !== format) {
+        return fail(
+          "rangeBand",
+          "invalid_range_band",
+          `rangeBand 列「${key}」必须为 number 类型且 format 与主指标一致。`,
+        );
+      }
+    }
+    if (
       data.rows.some(({ values }) => {
         const low = values[lower];
         const high = values[upper];
         return typeof low === "number" && typeof high === "number" && low > high;
       })
-    )
-      return false;
+    ) {
+      return fail(
+        "rangeBand",
+        "invalid_range_band",
+        "rangeBand 数据行中下界（lower）不能大于上界（upper）。",
+      );
+    }
   }
-  if (
-    node.chartType === "dumbbell" &&
-    (node.series.length !== 2 || node.annotations?.length || node.link)
-  )
-    return false;
-  if (node.chartType === "target-bar" && (node.series.length !== 2 || node.annotations?.length))
-    return false;
+  if (node.chartType === "dumbbell") {
+    if (node.series.length !== 2) {
+      return fail(
+        "series",
+        "invalid_series_count",
+        "哑铃图（dumbbell）的 series 必须恰好包含 2 个对比指标列。",
+      );
+    }
+    if (node.annotations?.length || node.link) {
+      return fail(
+        node.link ? "link" : "annotations",
+        "unsupported_analysis_option",
+        "哑铃图（dumbbell）不支持 link 或 annotations。",
+      );
+    }
+  }
+  if (node.chartType === "target-bar") {
+    if (node.series.length !== 2) {
+      return fail(
+        "series",
+        "invalid_series_count",
+        "目标对比柱图（target-bar）的 series 必须恰好包含 [实际值, 目标值] 2 个列。",
+      );
+    }
+    if (node.annotations?.length) {
+      return fail(
+        "annotations",
+        "unsupported_chart_annotations",
+        "目标对比柱图（target-bar）不支持 annotations。",
+      );
+    }
+  }
   if (node.chartType === "dual-axis-combo") {
     const units = node.axisUnits;
+    if (!units) {
+      return fail(
+        "axisUnits",
+        "invalid_dual_axis_combo",
+        "双轴图（dual-axis-combo）必须配置 axisUnits 左右轴单位二元组。",
+      );
+    }
+    if (node.series.length !== 2) {
+      return fail(
+        "series",
+        "invalid_dual_axis_combo",
+        "双轴图（dual-axis-combo）的 series 必须恰好包含 2 个列。",
+      );
+    }
+    if (units[0].trim().toLowerCase() === units[1].trim().toLowerCase()) {
+      return fail(
+        "axisUnits",
+        "invalid_dual_axis_combo",
+        "双轴图（dual-axis-combo）左右轴单位不能相同。",
+      );
+    }
+    if (node.unit || node.annotations?.length) {
+      return fail(
+        node.unit ? "unit" : "annotations",
+        "invalid_dual_axis_combo",
+        "双轴图（dual-axis-combo）不支持全局 unit 或 annotations。",
+      );
+    }
     if (
-      !units ||
-      node.series.length !== 2 ||
-      units[0].trim().toLowerCase() === units[1].trim().toLowerCase() ||
-      node.unit ||
-      node.annotations?.length ||
       node.series.some(
         (key, index) => (columns.get(key)?.format === "percent") !== (units[index] === "%"),
       )
-    )
-      return false;
+    ) {
+      return fail(
+        "axisUnits",
+        "invalid_dual_axis_combo",
+        '双轴图 format 为 "percent" 的序列必须对应 "%" 轴单位，反之亦然。',
+      );
+    }
   } else if (node.axisUnits) {
-    return false;
+    return fail(
+      "axisUnits",
+      "unsupported_chart_option",
+      `仅 dual-axis-combo 图表支持 axisUnits 配置。`,
+    );
   }
   if (node.chartType === "combo") {
-    if (
-      !node.lineSeries ||
-      node.series.length > 4 ||
-      node.lineSeries.length >= node.series.length ||
-      !unique(node.lineSeries) ||
-      node.lineSeries.some((key) => !node.series.includes(key))
-    )
-      return false;
+    if (!node.lineSeries) {
+      return fail(
+        "lineSeries",
+        "invalid_combo_series",
+        "柱线组合图（combo）必须指定 lineSeries 折线列名数组。",
+      );
+    }
+    if (node.series.length > 4) {
+      return fail("series", "invalid_combo_series", "柱线组合图（combo）最多支持 4 个 series。");
+    }
+    if (node.lineSeries.length >= node.series.length) {
+      return fail(
+        "lineSeries",
+        "invalid_combo_series",
+        "柱线组合图（combo）的 lineSeries 数量必须少于 series 总数（至少保留 1 个柱状序列）。",
+      );
+    }
+    if (!unique(node.lineSeries) || node.lineSeries.some((key) => !node.series.includes(key))) {
+      return fail(
+        "lineSeries",
+        "invalid_combo_series",
+        "lineSeries 中的列名必须去重且全部包含在 series 中。",
+      );
+    }
   } else if (node.lineSeries) {
-    return false;
+    return fail("lineSeries", "unsupported_chart_option", "仅 combo 图表支持 lineSeries 配置。");
   }
-  if (
-    node.horizontalBarValueLabel &&
-    (node.chartType !== "horizontal-bar" ||
+  if (node.horizontalBarValueLabel) {
+    const labelCol = columns.get(node.horizontalBarValueLabel.column);
+    if (
+      node.chartType !== "horizontal-bar" ||
       node.horizontalBarDetails ||
       node.series.length !== 1 ||
       node.horizontalBarValueLabel.column === node.series[0] ||
-      columns.get(node.horizontalBarValueLabel.column)?.type !== "number")
-  )
-    return false;
+      labelCol?.type !== "number"
+    ) {
+      return fail(
+        "horizontalBarValueLabel",
+        "invalid_horizontal_bar_label",
+        "horizontalBarValueLabel 仅支持单序列 horizontal-bar（不可与 horizontalBarDetails 共用），且引用列必须为不同于主指标的 number 列。",
+      );
+    }
+  }
   if (node.chartType === "treemap" || node.chartType === "pareto") {
+    if (node.series.length !== 1) {
+      return fail(
+        "series",
+        "invalid_series_count",
+        `图表「${node.chartType}」的 series 必须只包含 1 个指标列。`,
+      );
+    }
     const [series] = node.series;
-    const column = columns.get(series);
+    const col = columns.get(series);
+    if (col?.additive !== true) {
+      return fail(
+        "series",
+        "non_additive_column",
+        `图表「${node.chartType}」要求指标列「${series}」在数据集中声明 additive: true。`,
+      );
+    }
+    if (col.format === "percent") {
+      return fail(
+        "series",
+        "percent_not_allowed_in_composition",
+        `图表「${node.chartType}」不支持 format: "percent" 列「${series}」，请提供可累加数值列。`,
+      );
+    }
+    if (node.annotations?.length) {
+      return fail(
+        "annotations",
+        "unsupported_chart_annotations",
+        `图表「${node.chartType}」不支持 annotations。`,
+      );
+    }
     const known = data.rows.flatMap(({ values }) =>
       typeof values[series] === "number" ? [values[series]] : [],
     );
-    if (
-      node.series.length !== 1 ||
-      column?.additive !== true ||
-      column.format === "percent" ||
-      node.annotations?.length ||
-      known.some((value) => value < 0) ||
-      (node.chartType === "treemap" && known.filter((value) => value > 0).length > 24) ||
-      !Number.isFinite(known.reduce((sum, value) => sum + value, 0))
-    )
-      return false;
+    if (known.some((value) => value < 0)) {
+      return fail(
+        "series",
+        "negative_value_not_allowed",
+        `图表「${node.chartType}」指标列「${series}」不能包含负数。`,
+      );
+    }
+    if (node.chartType === "treemap" && known.filter((value) => value > 0).length > 24) {
+      return fail("series", "treemap_too_many_items", "矩形树图（treemap）正数项不能超过 24 条。");
+    }
+    if (!Number.isFinite(known.reduce((sum, value) => sum + value, 0))) {
+      return fail(
+        "series",
+        "invalid_numeric_sum",
+        `图表「${node.chartType}」指标列「${series}」累加结果溢出。`,
+      );
+    }
   }
   if (node.metricComparison) {
     const { options, defaults } = node.metricComparison;
     const ids = options.map((m) => m.id);
+    if (node.chartType !== "line" || node.link || node.annotations?.length) {
+      return fail(
+        "metricComparison",
+        "invalid_metric_comparison",
+        "metricComparison 仅支持无 link / annotations 的折线图（line）。",
+      );
+    }
     if (
-      node.chartType !== "line" ||
-      node.link ||
-      node.annotations?.length ||
       ids.includes(node.x) ||
       !unique(ids) ||
       !unique(defaults) ||
-      defaults.some((key) => !ids.includes(key)) ||
+      defaults.some((key) => !ids.includes(key))
+    ) {
+      return fail(
+        "metricComparison",
+        "invalid_metric_comparison",
+        "metricComparison 的 options[].id 不可重复且不能与 x 轴冲突，defaults 必须指向两个不同的 option id。",
+      );
+    }
+    if (
       options.some((m) =>
         (m.operation === "value" ? [m.column] : [m.numerator, m.denominator]).some(
           (key) => columns.get(key)?.type !== "number",
         ),
       )
-    )
-      return false;
+    ) {
+      return fail(
+        "metricComparison.options",
+        "invalid_column_type",
+        "metricComparison 引用的指标列必须在数据集中存在且为 number 类型。",
+      );
+    }
   }
   if (node.horizontalBarDetails) {
     const { thresholds, toneColumn, projectedColumn, labelColumn, valueLabel } =
@@ -1041,16 +1582,56 @@ function validChartBlock(
       node.chartType !== "horizontal-bar" ||
       data.periodRollup ||
       node.series.length !== 1 ||
-      node.annotations?.length ||
-      !unique((thresholds ?? []).map(({ value }) => value)) ||
-      (valueLabel && columns.get(valueLabel.column)?.type !== "number") ||
-      (toneColumn && columns.get(toneColumn)?.type !== "string") ||
-      (labelColumn && columns.get(labelColumn)?.type !== "string") ||
-      (projectedColumn &&
-        (columns.get(projectedColumn)?.type !== "number" ||
-          (columns.get(projectedColumn)?.format ?? "number") !==
-            (columns.get(mKey)?.format ?? "number") ||
-          projectedColumn === mKey)) ||
+      node.annotations?.length
+    ) {
+      return fail(
+        "horizontalBarDetails",
+        "invalid_horizontal_bar_details",
+        "horizontalBarDetails 仅支持无 periodRollup / annotations 的单序列 horizontal-bar。",
+      );
+    }
+    if (!unique((thresholds ?? []).map(({ value }) => value))) {
+      return fail(
+        "horizontalBarDetails.thresholds",
+        "invalid_horizontal_bar_details",
+        "horizontalBarDetails.thresholds 的阈值不能重复。",
+      );
+    }
+    if (valueLabel && columns.get(valueLabel.column)?.type !== "number") {
+      return fail(
+        "horizontalBarDetails.valueLabel",
+        "invalid_column_type",
+        `horizontalBarDetails.valueLabel 列「${valueLabel.column}」必须为 number 类型。`,
+      );
+    }
+    if (toneColumn && columns.get(toneColumn)?.type !== "string") {
+      return fail(
+        "horizontalBarDetails.toneColumn",
+        "invalid_column_type",
+        `horizontalBarDetails.toneColumn 列「${toneColumn}」必须为 string 类型。`,
+      );
+    }
+    if (labelColumn && columns.get(labelColumn)?.type !== "string") {
+      return fail(
+        "horizontalBarDetails.labelColumn",
+        "invalid_column_type",
+        `horizontalBarDetails.labelColumn 列「${labelColumn}」必须为 string 类型。`,
+      );
+    }
+    if (
+      projectedColumn &&
+      (columns.get(projectedColumn)?.type !== "number" ||
+        (columns.get(projectedColumn)?.format ?? "number") !==
+          (columns.get(mKey)?.format ?? "number") ||
+        projectedColumn === mKey)
+    ) {
+      return fail(
+        "horizontalBarDetails.projectedColumn",
+        "invalid_horizontal_bar_details",
+        `projectedColumn「${projectedColumn}」必须为不同于主指标的 number 列且 format 一致。`,
+      );
+    }
+    if (
       data.rows.some(({ values }) => {
         const current = values[mKey];
         const projected = projectedColumn ? values[projectedColumn] : null;
@@ -1063,15 +1644,31 @@ function validChartBlock(
             (!barTone.safeParse(tone).success || typeof note !== "string" || !note.trim()))
         );
       })
-    )
-      return false;
+    ) {
+      return fail(
+        "horizontalBarDetails",
+        "invalid_horizontal_bar_details",
+        "horizontalBarDetails 数据行须满足当前值非负、预测值不低于当前值，且存在 tone 时必须有非空说明标签。",
+      );
+    }
   }
-  if (node.selectionKey && (node.chartType !== "scatter" || !node.link)) return false;
+  if (node.selectionKey && (node.chartType !== "scatter" || !node.link)) {
+    return fail(
+      "selectionKey",
+      "unsupported_scatter_option",
+      "selectionKey 仅支持配合 link 的散点图（scatter）使用。",
+    );
+  }
   if (
     (node.bubbleSize || node.referenceLines || node.pointLabel || node.pointColorBy) &&
     node.chartType !== "scatter"
-  )
-    return false;
+  ) {
+    return fail(
+      "",
+      "unsupported_scatter_option",
+      "bubbleSize、referenceLines、pointLabel 和 pointColorBy 仅支持散点图（scatter）。",
+    );
+  }
   if (
     !isAnalysisChart(node.chartType) &&
     (node.bounds ||
@@ -1080,62 +1677,134 @@ function validChartBlock(
       node.cohortSize ||
       node.definition ||
       node.window)
-  )
+  ) {
+    return fail(
+      "",
+      "unsupported_analysis_option",
+      `普通图表「${node.chartType}」不支持 bounds、y、statusColumn、cohortSize、definition 或 window。`,
+    );
+  }
+  if (isAnalysisChart(node.chartType) && !validAnalysisChart(node, data, warnings, fail)) {
     return false;
-  if (isAnalysisChart(node.chartType) && !validAnalysisChart(node, data, warnings)) return false;
+  }
   const rightSet = node.rightSeries ? new Set(node.rightSeries) : undefined;
   const leftSeries = rightSet ? node.series.filter((key) => !rightSet.has(key)) : node.series;
-  if (
-    node.rightSeries &&
-    (!CARTESIAN_COMBO_CHARTS.has(node.chartType) ||
-      node.metricComparison ||
+  if (node.rightSeries) {
+    if (!CARTESIAN_COMBO_CHARTS.has(node.chartType) || node.metricComparison) {
+      return fail(
+        "rightSeries",
+        "invalid_combo_axis",
+        "rightSeries 仅支持无 metricComparison 的 line、bar 或 area 图表。",
+      );
+    }
+    if (
       !unique(node.rightSeries) ||
       node.rightSeries.some((key) => !node.series.includes(key)) ||
-      leftSeries.length === 0)
-  )
-    return false;
-  if (
-    node.comboTypes &&
-    (!CARTESIAN_COMBO_CHARTS.has(node.chartType) ||
-      node.metricComparison ||
-      Object.keys(node.comboTypes).some((key) => !node.series.includes(key)))
-  )
-    return false;
+      leftSeries.length === 0
+    ) {
+      return fail(
+        "rightSeries",
+        "invalid_combo_axis",
+        "rightSeries 必须去重、全部包含在 series 中，且至少为左轴保留 1 个序列。",
+      );
+    }
+  }
+  if (node.comboTypes) {
+    if (!CARTESIAN_COMBO_CHARTS.has(node.chartType) || node.metricComparison) {
+      return fail(
+        "comboTypes",
+        "invalid_combo_types",
+        "comboTypes 仅支持无 metricComparison 的 line、bar 或 area 图表。",
+      );
+    }
+    if (Object.keys(node.comboTypes).some((key) => !node.series.includes(key))) {
+      return fail(
+        "comboTypes",
+        "invalid_combo_types",
+        "comboTypes 中的列名必须全部属于图表 series。",
+      );
+    }
+  }
   if (node.markLines) {
-    if (!MARK_LINE_CHARTS.has(node.chartType)) return false;
-    const xCol = columns.get(node.x);
+    if (!MARK_LINE_CHARTS.has(node.chartType)) {
+      return fail(
+        "markLines",
+        "unsupported_mark_lines",
+        `图表类型「${node.chartType}」不支持 markLines 参考线。`,
+      );
+    }
     for (const ml of node.markLines) {
       if (ml.kind === "value") {
-        if (ml.yAxis === "right" && !node.rightSeries?.length) return false;
-      } else if (
-        !xCol ||
-        (xCol.type !== "string" && (xCol.type !== "date" || !isViewDate(ml.category)))
-      )
-        return false;
+        if (ml.yAxis === "right" && !node.rightSeries?.length) {
+          return fail(
+            "markLines",
+            "invalid_mark_lines",
+            'markLines 设置 yAxis: "right" 时必须同时配置 rightSeries。',
+          );
+        }
+      } else if (xCol.type !== "string" && (xCol.type !== "date" || !isViewDate(ml.category))) {
+        return fail(
+          "markLines",
+          "invalid_mark_lines",
+          "category 类型参考线在 date 坐标轴上必须使用合法的 YYYY-MM-DD 日期。",
+        );
+      }
     }
   }
   if (COMPOSITION_CHARTS.has(node.chartType)) {
+    for (const key of node.series) {
+      const col = columns.get(key);
+      if (col?.additive !== true) {
+        return fail(
+          "series",
+          "non_additive_column",
+          `构成图「${node.chartType}」要求指标列「${key}」在数据集中声明 additive: true。`,
+        );
+      }
+      if (col.format === "percent") {
+        return fail(
+          "series",
+          "percent_not_allowed_in_composition",
+          `构成图「${node.chartType}」不允许直接使用 format: "percent" 的列「${key}」，请传入非负可累加原始数值。`,
+        );
+      }
+    }
+    if (node.annotations?.length) {
+      return fail(
+        "annotations",
+        "unsupported_chart_annotations",
+        `构成图「${node.chartType}」不支持 annotations 标注。`,
+      );
+    }
     if (
-      node.series.some(
-        (key) => columns.get(key)?.additive !== true || columns.get(key)?.format === "percent",
-      ) ||
-      node.annotations?.length ||
       data.rows.some(
         (row) =>
           node.series.some(
             (key) => typeof row.values[key] !== "number" || Number(row.values[key]) < 0,
           ) || !Number.isFinite(node.series.reduce((sum, key) => sum + Number(row.values[key]), 0)),
       )
-    )
-      return false;
+    ) {
+      return fail(
+        "series",
+        "negative_or_null_composition_value",
+        `构成图「${node.chartType}」要求所有指标行均为非负有限数值（不可为负数或 null）。`,
+      );
+    }
     if (node.chartType === "donut") {
+      if (node.series.length !== 1) {
+        return fail(
+          "series",
+          "invalid_series_count",
+          "环形图（donut）的 series 必须只包含 1 个指标列。",
+        );
+      }
       if (
-        node.series.length !== 1 ||
         !Number.isFinite(
           data.rows.reduce((sum, row) => sum + Number(row.values[node.series[0]]), 0),
         )
-      )
-        return false;
+      ) {
+        return fail("series", "invalid_numeric_sum", "环形图（donut）指标累加结果溢出。");
+      }
       if (data.rows.length > 5)
         warnings?.add(
           `Donut chart "${node.id}" has ${data.rows.length} rows (>5); consider horizontal-bar for readability.`,
@@ -1147,34 +1816,74 @@ function validChartBlock(
   if (
     (node.chartType !== "dual-axis-combo" && fmtCount(leftSeries) > 1) ||
     (node.rightSeries && fmtCount(node.rightSeries) > 1)
-  )
-    return false;
-  if (
-    !(node.chartType === "scatter" ? ["number"] : ["date", "string"]).includes(
-      columns.get(node.x)?.type ?? "",
-    ) ||
-    !unique(node.series) ||
-    node.series.some((key) => columns.get(key)?.type !== "number")
-  )
-    return false;
+  ) {
+    return fail(
+      "series",
+      "mixed_axis_formats",
+      "同一坐标轴上的 series 列必须使用一致的 format（不可混用 number 与 percent）。",
+    );
+  }
   if (node.link) {
-    if (
-      node.chartType === "scatter" &&
-      (!node.selectionKey ||
-        !["string", "date"].includes(columns.get(node.selectionKey)?.type ?? "") ||
+    if (node.chartType === "scatter") {
+      if (!node.selectionKey) {
+        return fail("link", "invalid_chart_link", "散点图配置 link 时必须同时指定 selectionKey。");
+      }
+      const selCol = columns.get(node.selectionKey);
+      if (!selCol || !["string", "date"].includes(selCol.type)) {
+        return fail(
+          "selectionKey",
+          "invalid_chart_link",
+          `散点图 selectionKey 列「${node.selectionKey}」必须为 string 或 date 类型。`,
+        );
+      }
+      if (
         data.rows.some((r) => r.values[node.selectionKey ] === null) ||
-        !unique(data.rows.map((r) => String(r.values[node.selectionKey ]))))
-    )
-      return false;
+        !unique(data.rows.map((r) => String(r.values[node.selectionKey ])))
+      ) {
+        return fail(
+          "selectionKey",
+          "invalid_chart_link",
+          `散点图 selectionKey 列「${node.selectionKey}」的值不能包含 null 或重复。`,
+        );
+      }
+    }
     const target = datasets.get(node.link.datasetId);
     const targetCol = target?.columns.find((c) => c.key === node.link .column);
-    if (
-      !targetCol ||
-      targetCol.type !== columns.get(node.selectionKey ?? node.x)?.type ||
-      (node.link.datasetId === data.id && node.link.column !== (node.selectionKey ?? node.x)) ||
-      !leaves.some((l) => l.type === "Table" && l.datasetId === node.link .datasetId)
-    )
-      return false;
+    if (!target) {
+      return fail(
+        "link.datasetId",
+        "invalid_chart_link",
+        `图表 link 目标数据集「${node.link.datasetId}」不存在。`,
+      );
+    }
+    if (!targetCol) {
+      return fail(
+        "link.column",
+        "missing_column",
+        `图表 link 目标列「${node.link.column}」在数据集「${node.link.datasetId}」中不存在。`,
+      );
+    }
+    if (targetCol.type !== columns.get(node.selectionKey ?? node.x)?.type) {
+      return fail(
+        "link.column",
+        "invalid_chart_link",
+        `图表 link 目标列「${node.link.column}」的类型必须与源列「${node.selectionKey ?? node.x}」一致。`,
+      );
+    }
+    if (node.link.datasetId === data.id && node.link.column !== (node.selectionKey ?? node.x)) {
+      return fail(
+        "link.column",
+        "invalid_chart_link",
+        "图表 link 指向同一数据集时，link.column 必须与 x（或 selectionKey）一致。",
+      );
+    }
+    if (!leaves.some((l) => l.type === "Table" && l.datasetId === node.link .datasetId)) {
+      return fail(
+        "link.datasetId",
+        "invalid_chart_link",
+        `图表 link 目标数据集「${node.link.datasetId}」必须在页面中绑定至少一个 Table 组件。`,
+      );
+    }
   }
   if (
     node.annotations?.some(
@@ -1182,13 +1891,44 @@ function validChartBlock(
         !node.series.includes(a.series) ||
         typeof data.rows.find((row) => row.rowId === a.rowId)?.values[a.series] !== "number",
     )
-  )
-    return false;
-  return !(
-    (node.chartType !== "scatter" && data.rows.some((row) => row.values[node.x] === null)) ||
-    (!NON_UNIQUE_X_CHARTS.has(node.chartType) &&
-      !unique(data.rows.map((row) => String(row.values[node.x]))))
-  );
+  ) {
+    return fail(
+      "annotations",
+      "invalid_chart_annotation",
+      "图表 annotations 必须引用 series 中存在的列，且目标 rowId 对应值为有效数字。",
+    );
+  }
+  if (node.chartType !== "scatter" && data.rows.some((row) => row.values[node.x] === null)) {
+    return fail(
+      "x",
+      "null_x_value",
+      `图表「${node.chartType}」的 x 轴列「${node.x}」不能包含 null 值。`,
+    );
+  }
+  if (!NON_UNIQUE_X_CHARTS.has(node.chartType)) {
+    if (node.seriesField) {
+      if (
+        !unique(
+          data.rows.map((row) =>
+            JSON.stringify([row.values[node.x], row.values[node.seriesField ]]),
+          ),
+        )
+      ) {
+        return fail(
+          "seriesField",
+          "duplicate_x_series_pair",
+          `图表存在重复的 (${node.x}, ${node.seriesField}) 组合键，每个维度分组在同一 x 轴值下最多只能有一行。`,
+        );
+      }
+    } else if (!unique(data.rows.map((row) => String(row.values[node.x])))) {
+      return fail(
+        "x",
+        "duplicate_x_value",
+        `x 轴列「${node.x}」存在重复值但未设置 seriesField 分组列。若为多维度窄表，请设置 seriesField；否则请先按 ${node.x} 聚合去重。`,
+      );
+    }
+  }
+  return true;
 }
 
 function validDataLeaf(
@@ -1198,28 +1938,110 @@ function validDataLeaf(
   leavesById                        ,
   leaves             ,
   warnings              ,
+  fail             = noopFail,
 )          {
   if (data.periodRollup) {
     const [group, ...otherGroups] = data.periodRollup.groupBy;
-    if (
-      node.type === "Chart" &&
-      (!["line", "horizontal-bar"].includes(node.chartType) ||
-        group !== node.x ||
-        otherGroups.length ||
-        node.annotations?.length)
-    )
-      return false;
-    if (node.type === "Table" && node.presentation) return false;
-    if (node.type === "Metrics" && group) return false;
+    if (node.type === "Chart") {
+      if (!["line", "horizontal-bar"].includes(node.chartType)) {
+        return fail(
+          "chartType",
+          "invalid_period_rollup_chart",
+          "使用 periodRollup 的数据集仅支持折线图（line）或横向柱图（horizontal-bar）。",
+        );
+      }
+      if (group !== node.x || otherGroups.length > 0) {
+        return fail(
+          "x",
+          "invalid_period_rollup_axis",
+          "使用 periodRollup 的图表 x 轴必须与唯一的 groupBy 列一致。",
+        );
+      }
+      if (node.annotations?.length) {
+        return fail(
+          "annotations",
+          "unsupported_chart_annotations",
+          "使用 periodRollup 的图表不支持 annotations 标注。",
+        );
+      }
+      if (node.seriesField) {
+        return fail(
+          "seriesField",
+          "unsupported_series_field",
+          "使用 periodRollup 的图表不支持 seriesField 分组。",
+        );
+      }
+    }
+    if (node.type === "Table" && node.presentation) {
+      return fail(
+        "presentation",
+        "invalid_period_rollup_table",
+        "使用 periodRollup 的数据集不支持设置表格 presentation 形态。",
+      );
+    }
+    if (node.type === "Metrics" && group) {
+      return fail(
+        "items",
+        "invalid_period_rollup_metrics",
+        "分组汇总（periodRollup.groupBy 非空）数据集不支持直接绑定 Metrics 指标块。",
+      );
+    }
   }
   const columns = new Map(data.columns.map((col) => [col.key, col]));
   if (node.type === "Table") {
     const displayedColumns = new Set(node.columns);
-    if (node.groupBy && (node.presentation || columns.get(node.groupBy)?.type !== "string"))
-      return false;
+    if (displayedColumns.size !== node.columns.length) {
+      return fail("columns", "duplicate_column_reference", "表格 columns 列表中存在重复列名。");
+    }
+    for (const key of node.columns) {
+      if (!columns.has(key)) {
+        return fail(
+          "columns",
+          "missing_column",
+          `表格 columns 引用的列「${key}」在数据集中不存在。`,
+        );
+      }
+    }
+    if (node.groupBy) {
+      if (node.presentation) {
+        return fail(
+          "groupBy",
+          "invalid_table_group_by",
+          "设置 presentation 的表格不支持同时使用 groupBy。",
+        );
+      }
+      const groupCol = columns.get(node.groupBy);
+      if (!groupCol) {
+        return fail(
+          "groupBy",
+          "missing_column",
+          `表格 groupBy 引用的列「${node.groupBy}」在数据集中不存在。`,
+        );
+      }
+      if (groupCol.type !== "string") {
+        return fail(
+          "groupBy",
+          "invalid_column_type",
+          `表格 groupBy 列「${node.groupBy}」必须为 string 类型。`,
+        );
+      }
+    }
     if (node.presentation === "articles") {
       const config = node.cardConfig;
-      if (!config || node.selection !== "none") return false;
+      if (!config) {
+        return fail(
+          "cardConfig",
+          "missing_card_config",
+          "presentation 为 articles 的表格必须提供 cardConfig 配置。",
+        );
+      }
+      if (node.selection !== "none") {
+        return fail(
+          "selection",
+          "invalid_table_selection",
+          '文章卡片（articles）表格不支持行选择，请将 selection 设为 "none"。',
+        );
+      }
       const fields = [
         config.title,
         config.source,
@@ -1237,59 +2059,134 @@ function validDataLeaf(
             (type !== "string" && !(key === config.time && type === "date"))
           );
         })
-      )
-        return false;
-    } else if (node.cardConfig) return false;
-    if (node.columnSettings && (node.presentation || node.columns.length < 2)) return false;
-    if (
-      displayedColumns.size !== node.columns.length ||
-      node.columns.some((key) => !columns.has(key))
-    )
-      return false;
+      ) {
+        return fail(
+          "cardConfig",
+          "invalid_card_config",
+          "cardConfig 引用的字段必须与表格 columns 1:1 对应且去重，其中 time 列可为 string/date，其余列必须为 string 类型。",
+        );
+      }
+    } else if (node.cardConfig) {
+      return fail(
+        "cardConfig",
+        "unexpected_card_config",
+        "仅 presentation 为 articles 的表格允许配置 cardConfig。",
+      );
+    }
+    if (node.columnSettings && (node.presentation || node.columns.length < 2)) {
+      return fail(
+        "columnSettings",
+        "invalid_column_settings",
+        "columnSettings 仅支持无 presentation 且至少包含 2 列的表格。",
+      );
+    }
     if (
       node.columnLabels &&
       (node.presentation ||
         Object.keys(node.columnLabels).some((key) => !displayedColumns.has(key)))
-    )
-      return false;
+    ) {
+      return fail(
+        "columnLabels",
+        "invalid_column_labels",
+        "columnLabels 仅支持无 presentation 的表格，且所有键必须属于表格 columns。",
+      );
+    }
     if (node.shareColumns) {
-      if (node.presentation || !unique(node.shareColumns)) return false;
+      if (node.presentation) {
+        return fail(
+          "shareColumns",
+          "invalid_share_columns",
+          "设置 presentation 的表格不支持 shareColumns。",
+        );
+      }
+      if (!unique(node.shareColumns)) {
+        return fail("shareColumns", "duplicate_column_reference", "shareColumns 存在重复列名。");
+      }
       for (const key of node.shareColumns) {
         const col = columns.get(key);
-        if (!displayedColumns.has(key) || col?.type !== "number" || col.format === "percent")
-          return false;
+        if (!displayedColumns.has(key)) {
+          return fail(
+            "shareColumns",
+            "invalid_column_reference",
+            `shareColumns 引用的列「${key}」必须在表格 columns 中展示。`,
+          );
+        }
+        if (col?.type !== "number" || col.format === "percent") {
+          return fail(
+            "shareColumns",
+            "invalid_column_type",
+            `shareColumns 引用的列「${key}」必须为非百分比的 number 类型。`,
+          );
+        }
       }
     }
     if (
       node.badgeColumns &&
       Object.keys(node.badgeColumns).some((key) => !displayedColumns.has(key) || !columns.has(key))
-    )
-      return false;
-    if (node.linkColumns && node.presentation) return false;
+    ) {
+      return fail(
+        "badgeColumns",
+        "invalid_column_reference",
+        "badgeColumns 引用的列必须在表格 columns 中展示且存在于数据集。",
+      );
+    }
+    if (node.linkColumns && node.presentation) {
+      return fail(
+        "linkColumns",
+        "invalid_link_columns",
+        "设置 presentation 的表格不支持 linkColumns。",
+      );
+    }
     if (node.linkColumns && !Array.isArray(node.linkColumns)) {
       if (
         Object.keys(node.linkColumns).some(
           (key) => !displayedColumns.has(key) || columns.get(key)?.type !== "string",
         )
-      )
-        return false;
+      ) {
+        return fail(
+          "linkColumns",
+          "invalid_link_columns",
+          "linkColumns 引用的列必须在表格 columns 中展示且为 string 类型。",
+        );
+      }
     } else if (node.linkColumns) {
-      if (!unique(node.linkColumns.map((item) => item.column))) return false;
+      if (!unique(node.linkColumns.map((item) => item.column))) {
+        return fail(
+          "linkColumns",
+          "duplicate_column_reference",
+          "linkColumns 存在重复的 column 配置。",
+        );
+      }
       for (const item of node.linkColumns) {
-        if (!displayedColumns.has(item.column) || columns.get(item.column)?.type !== "string")
-          return false;
+        if (!displayedColumns.has(item.column) || columns.get(item.column)?.type !== "string") {
+          return fail(
+            "linkColumns",
+            "invalid_link_columns",
+            `linkColumns 列「${item.column}」必须在表格 columns 中展示且为 string 类型。`,
+          );
+        }
         if (
           item.labelColumn !== undefined &&
           (!columns.has(item.labelColumn) || item.labelColumn === item.column)
-        )
-          return false;
+        ) {
+          return fail(
+            "linkColumns",
+            "invalid_column_reference",
+            `linkColumns.labelColumn「${item.labelColumn}」必须存在于数据集且不能与 column 相同。`,
+          );
+        }
         if (
           data.rows.some((row) => {
             const value = row.values[item.column];
             return value !== null && (typeof value !== "string" || !isSafeHttpUrl(value));
           })
-        )
-          return false;
+        ) {
+          return fail(
+            "linkColumns",
+            "unsafe_link_url",
+            `linkColumns 列「${item.column}」的数据行包含不安全的非 http(s) 链接或含凭证 URL。`,
+          );
+        }
       }
     }
     if (node.detailOf) {
@@ -1303,8 +2200,13 @@ function validDataLeaf(
         parent.datasetId === node.datasetId ||
         !unique(keys.map(({ source }) => source)) ||
         !unique(keys.map(({ target }) => target))
-      )
-        return false;
+      ) {
+        return fail(
+          "detailOf",
+          "invalid_detail_table",
+          "detailOf 仅支持关联其他数据集的普通明细 Table，且 source/target 映射键不可重复。",
+        );
+      }
       const parentData = datasets.get(parent.datasetId);
       if (
         keys.some(
@@ -1312,14 +2214,21 @@ function validDataLeaf(
             parentData?.columns.find(({ key }) => key === source)?.type !== "string" ||
             columns.get(target)?.type !== "string",
         )
-      )
-        return false;
+      ) {
+        return fail(
+          "detailOf.keys",
+          "invalid_column_type",
+          "detailOf 关联的 source 与 target 列均须在各自数据集中存在且为 string 类型。",
+        );
+      }
     }
     return true;
   }
   if (node.type === "Chart")
-    return validChartBlock(node, data, columns, datasets, leaves, warnings);
-  if (!unique(node.items.map((item) => item.id))) return false;
+    return validChartBlock(node, data, columns, datasets, leaves, warnings, fail);
+  if (!unique(node.items.map((item) => item.id))) {
+    return fail("items", "duplicate_metric_id", "Metrics 的 items 中存在重复指标 id。");
+  }
   if (
     node.items.some(
       (item) =>
@@ -1329,28 +2238,57 @@ function validDataLeaf(
           ("format" in item ? item.format : undefined) !==
             ("format" in item.comparison ? item.comparison.format : undefined)),
     )
-  )
-    return false;
+  ) {
+    return fail(
+      "items",
+      "invalid_metric_comparison",
+      '指标 comparison 不能用于 operation 为 "value" 的指标，且主指标与对比指标的 operation 与 format 必须一致。',
+    );
+  }
   for (const item of node.items) {
     if (!item.sparkline) continue;
     const { date, column } = item.sparkline;
     const series = columns.get(column);
     const percent = "format" in item && item.format === "percent";
+    if (data.periodRollup || item.operation === "countRows") {
+      return fail(
+        "items",
+        "invalid_metric_sparkline",
+        "countRows 指标或 periodRollup 数据集不支持 sparkline。",
+      );
+    }
     if (
-      data.periodRollup ||
-      item.operation === "countRows" ||
       columns.get(date)?.type !== "date" ||
       series?.type !== "number" ||
       (series.format === "percent") !== percent ||
-      (item.operation === "sum" && column !== item.column) ||
+      (item.operation === "sum" && column !== item.column)
+    ) {
+      return fail(
+        "items",
+        "invalid_metric_sparkline",
+        "sparkline 的 date 必须为 date 列、column 必须为同 format 的 number 列，且 sum 指标的 sparkline.column 须与指标 column 一致。",
+      );
+    }
+    if (
       data.rows.some(({ values }) => values[date] === null) ||
       !unique(data.rows.map(({ values }) => String(values[date])))
-    )
-      return false;
+    ) {
+      return fail(
+        "items",
+        "duplicate_sparkline_date",
+        "sparkline 数据集的日期列不可包含 null 或重复日期。",
+      );
+    }
   }
   for (const item of node.items.flatMap((i) => (i.comparison ? [i, i.comparison] : [i]))) {
     if (item.operation === "value") {
-      if (groupValue(item, data).status === "error") return false;
+      if (groupValue(item, data).status === "error") {
+        return fail(
+          "items",
+          "invalid_metric_group",
+          `指标「${item.id}」的分组筛选与数据集列不匹配或命中多行。`,
+        );
+      }
       continue;
     }
     const keys =
@@ -1359,8 +2297,30 @@ function validDataLeaf(
         : item.operation === "ratioOfSums"
           ? [item.numerator, item.denominator]
           : [];
-    if (keys.some((k) => columns.get(k)?.type !== "number" || columns.get(k)?.additive !== true))
-      return false;
+    for (const k of keys) {
+      const col = columns.get(k);
+      if (!col) {
+        return fail(
+          "items",
+          "missing_column",
+          `指标「${item.id}」引用的列「${k}」在数据集中不存在。`,
+        );
+      }
+      if (col.type !== "number") {
+        return fail(
+          "items",
+          "invalid_column_type",
+          `指标「${item.id}」引用的列「${k}」必须为 number 类型。`,
+        );
+      }
+      if (col.additive !== true) {
+        return fail(
+          "items",
+          "non_additive_column",
+          `指标「${item.id}」对列「${k}」执行求和或比值聚合时，该列必须在数据集中声明 additive: true。`,
+        );
+      }
+    }
   }
   return true;
 }
@@ -1661,13 +2621,12 @@ function validReferences(
     !unique(nodes.map((n) => n.id)) ||
     datasets.size !== view.datasets.length ||
     !unique(view.controls.map((c) => c.id)) ||
-    !unique(view.actions.map((a) => a.id)) ||
-    view.datasets.reduce((sum, d) => sum + d.rows.length, 0) > getInteractiveViewMaxRows()
+    !unique(view.actions.map((a) => a.id))
   )
     return fail(
       "$",
       "invalid_collection_bounds",
-      `IDs across blocks, datasets, controls, and actions must be unique within each collection, total UI nodes must not exceed 30, and total rows across all datasets must not exceed ${getInteractiveViewMaxRows()}.`,
+      "IDs must be unique within each collection of blocks, datasets, controls, and actions. Total UI nodes must not exceed 30.",
     );
   for (const node of leaves) {
     if (node.failedData && node.pendingData)
@@ -1776,12 +2735,6 @@ function validReferences(
             "invalid_cell_type",
             "Row cell value does not match the declared column type or YYYY-MM-DD date format.",
           );
-        if (col.format === "percent" && (typeof value !== "number" || value < 0 || value > 1))
-          return fail(
-            `datasets.${dIndex}.rows.${rIndex}.values`,
-            "invalid_percent_range",
-            "Column with format 'percent' requires numeric ratio values between 0 and 1 inclusive.",
-          );
       }
     }
   }
@@ -1794,12 +2747,13 @@ function validReferences(
         "missing_dataset",
         "Block datasetId does not match any declared dataset.",
       );
-    if (!validDataLeaf(node, data, datasets, leavesById, leaves, warnings))
-      return fail(
-        blockNodePath(view, node),
-        "invalid_data_binding",
-        "Block columns, chart axes/series rules, or metric operations are incompatible with the referenced dataset.",
-      );
+    const basePath = blockNodePath(view, node);
+    if (
+      !validDataLeaf(node, data, datasets, leavesById, leaves, warnings, (subPath, code, message) =>
+        fail(subPath ? `${basePath}.${subPath}` : basePath, code, message),
+      )
+    )
+      return false;
   }
   const dimensions = view.controls.filter((item) => item.kind === "dimension");
   if (dimensions.length > 1)
@@ -1859,11 +2813,30 @@ function validReferences(
       const swapped          = { ...alt, id: target.id };
       const swappedDatasets = new Map(datasets).set(target.id, swapped);
       for (const node of affectedLeaves) {
-        if (!validDataLeaf(node, swapped, swappedDatasets, leavesById, leaves, warnings))
+        const basePath = blockNodePath(view, node);
+        let detail                             ;
+        if (
+          !validDataLeaf(
+            node,
+            swapped,
+            swappedDatasets,
+            leavesById,
+            leaves,
+            warnings,
+            (subPath, code, message) => {
+              detail = {
+                path: subPath ? `${basePath}.${subPath}` : basePath,
+                code,
+                message,
+              };
+              return false;
+            },
+          )
+        )
           return fail(
-            blockNodePath(view, node),
+            detail?.path ?? basePath,
             "invalid_dimension_control",
-            "Alternative dimension option dataset failed block data constraints.",
+            detail?.message ?? "维度切换备选数据集未通过组件的数据约束校验。",
           );
       }
       for (const filter of affectedFilters) {
@@ -2075,61 +3048,136 @@ const SAFE_EXPECTED_TYPES = new Set([
   "record",
   "tuple",
   "null",
+  "never",
 ]);
+
+function safeLastPathField(path               )                     {
+  for (let i = 0; i < path.length; i++) {
+    const part = path[i];
+    if (typeof part === "string" && dictionaryFields.has(part) && i + 1 < path.length) {
+      return undefined;
+    }
+  }
+  const last = path.at(-1);
+  return typeof last === "string" && !dictionaryFields.has(last) ? last : undefined;
+}
+
+function formatStaticOptions(candidates           )           {
+  return candidates
+    .filter(
+      (v)                                 =>
+        typeof v === "string" || typeof v === "number" || typeof v === "boolean",
+    )
+    .slice(0, 30)
+    .map((v) => JSON.stringify(v));
+}
 
 function staticZodIssueMessage(issue                  )         {
   const meta = issue                                      ;
-  switch (issue.code) {
+  switch (issue.code          ) {
     case "invalid_type": {
       const expected = typeof meta.expected === "string" ? meta.expected : "";
+      const expectedLabel = SAFE_EXPECTED_TYPES.has(expected) ? expected : "有效值";
+      if (expected === "never") return "该字段在当前组件中禁止传入。";
+      const isMissing =
+        typeof issue.message === "string" && issue.message.endsWith("received undefined");
+      const fieldName = safeLastPathField(issue.path);
+      if (isMissing) {
+        return fieldName
+          ? `缺少必填字段「${fieldName}」，期望类型：${expectedLabel}。`
+          : `缺少必填字段，期望类型：${expectedLabel}。`;
+      }
       return SAFE_EXPECTED_TYPES.has(expected)
-        ? `Expected ${expected} value.`
-        : "Value type does not match the schema.";
+        ? `字段类型不匹配，期望 ${expected}。`
+        : "字段类型与 Schema 要求不匹配。";
     }
-    case "unrecognized_keys":
-      return "Object contains unrecognized properties not allowed by the strict schema.";
-    case "invalid_union":
+    case "unrecognized_keys": {
+      const keys = Array.isArray(meta.keys)
+        ? meta.keys
+            .filter((k)              => typeof k === "string" && k.length <= 120)
+            .slice(0, 10)
+        : [];
+      return keys.length
+        ? `存在未知字段：${keys.join("、")}（严格模式不允许未声明的字段）。`
+        : "对象包含严格模式不允许的未知字段。";
+    }
+    case "invalid_union": {
       if (issue.path.at(-1) === "_type") {
         const nodes = issue.path.includes("children") ? reportNodeSchemas : reportComponentSchemas;
-        return "Choose a component _type: " + Object.keys(nodes).join(", ") + ".";
+        return "请选择有效的组件 _type：" + Object.keys(nodes).join("、") + "。";
       }
-      return "Value does not match any allowed component or variant schema.";
-    case "invalid_value":
+      if (Array.isArray(meta.options) && meta.options.length) {
+        const formatted = formatStaticOptions(meta.options);
+        const discriminator =
+          typeof meta.discriminator === "string" ? meta.discriminator : undefined;
+        if (formatted.length) {
+          return discriminator
+            ? `字段「${discriminator}」取值无效或缺失，可选值：${formatted.join("、")}。`
+            : `取值不匹配允许的联合选项：${formatted.join("、")}。`;
+        }
+      }
+      if (issue.path.at(-1) === "options" && issue.path[0] === "ui") {
+        return "select 的 options 必须为非空字符串数组（string[]）或 { label, value } 对象数组。";
+      }
+      if (issue.path.includes("rows") && issue.path.includes("values")) {
+        return "单元格值必须为有限数字、字符串、布尔值或 null。";
+      }
+      return "取值不匹配任一允许的组件或联合结构。";
+    }
+    case "invalid_enum_value":
+    case "invalid_value": {
       if (issue.path.length === 1 && issue.path[0] === "kind")
-        return 'Use "kind":"interactive" on the page root. Data origins belong in sources.';
+        return '根节点的 kind 必须为 "interactive"，数据来源请写在 sources 中。';
       if (issue.path[0] === "sources" && issue.path.length === 3 && issue.path[2] === "kind")
-        return "Use the original signed query source, user for user-supplied data, or suggestion for an example. For pending data use datasets[].query.mapping.";
-      return "Value is not one of the allowed enum or literal options.";
+        return 'sources[].kind 必须为 "query"、"user" 或 "suggestion"。';
+      const rawCandidates = Array.isArray(meta.values)
+        ? meta.values
+        : Array.isArray(meta.options)
+          ? meta.options
+          : [];
+      const formatted = formatStaticOptions(rawCandidates);
+      return formatted.length
+        ? `取值不在允许的枚举范围内，可选值：${formatted.join("、")}。`
+        : "取值不在允许的枚举或字面量候选范围内。";
+    }
     case "too_small": {
       const min =
         typeof meta.minimum === "number" && Number.isFinite(meta.minimum) ? meta.minimum : null;
       if (min !== null) {
-        if (meta.origin === "array") return `Array must contain at least ${min} item(s).`;
-        if (meta.origin === "string") return `String length must be at least ${min} character(s).`;
+        const inclusive = meta.inclusive !== false;
+        if (meta.origin === "array") return `数组元素不能少于 ${min} 个。`;
+        if (meta.origin === "string") return `字符串长度不能少于 ${min} 个字符。`;
         if (meta.origin === "number" || meta.origin === "int")
-          return `Number must be greater than or equal to ${min}.`;
+          return `数值必须${inclusive ? "大于或等于" : "大于"} ${min}。`;
       }
-      return "Value is below the minimum allowed threshold.";
+      return "取值低于允许的最小限制。";
     }
     case "too_big": {
       const max =
         typeof meta.maximum === "number" && Number.isFinite(meta.maximum) ? meta.maximum : null;
       if (max !== null) {
-        if (meta.origin === "array") return `Array must contain at most ${max} item(s).`;
-        if (meta.origin === "string") return `String length must be at most ${max} character(s).`;
+        const inclusive = meta.inclusive !== false;
+        if (meta.origin === "array") return `数组元素不能超过 ${max} 个。`;
+        if (meta.origin === "string") return `字符串长度不能超过 ${max} 个字符。`;
         if (meta.origin === "number" || meta.origin === "int")
-          return `Number must be less than or equal to ${max}.`;
+          return `数值必须${inclusive ? "小于或等于" : "小于"} ${max}。`;
       }
-      return "Value exceeds the maximum allowed limit.";
+      return "取值超出允许的最大限制。";
     }
     case "invalid_format":
-      return "String does not match the required identifier, date, or format pattern.";
+      return typeof meta.pattern === "string"
+        ? `字符串格式不匹配要求（正则：${meta.pattern}）。`
+        : "字符串格式不符合标识符、日期或协议格式要求。";
     case "not_multiple_of":
-      return "Number does not satisfy the required step constraint.";
+      return typeof meta.divisor === "number"
+        ? `数值必须是 ${meta.divisor} 的整数倍。`
+        : "数值不满足步长约束。";
     case "custom":
-      return "Value failed a custom schema constraint (check identifier syntax, URL safety, or field rules).";
+      return typeof issue.message === "string" && issue.message && issue.message !== "Invalid input"
+        ? issue.message
+        : "取值未通过自定义 Schema 校验（请检查标识符、日期、URL 安全性或字段规则）。";
     default:
-      return "Field failed A2UI v3 schema validation.";
+      return "字段未通过 A2UI v3 Schema 校验。";
   }
 }
 

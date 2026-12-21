@@ -1,3 +1,13 @@
+### 6.1.56
+**日期：** 2026-12-21
+
+**更新内容：**
+
+* 修复打包后的 CLI 启动时可能无法检查当前环境所需版本的问题。
+* 在支持的环境中，`workspace page create` 可在一次请求中执行页面声明的查询、绑定数据源并保存页面。用 `workspace page patch` 可单独修改控件、数据集或页面元素。离线校验会更具体地指出数据集配置错误。
+* **升级前请检查脚本**。已移除 `workspace page check-evidence`。可用 `workspace view validate --ui @page.json` 在本地检查结构，此命令不校验权限。编辑已有页面前，用 `workspace page get` 核对权限和当前版本。
+* `workspace page context` 不再返回 `targetKey` 和 `sessionAvailable`。请从 `update`、`patch-card` 和 `datasource-*` 调用中移除 `--target-key`，核对目标页面后传入 `--page-id` 和 `--version`。仍依赖旧接口的脚本可在兼容环境中暂时固定使用 `6.1.55`，完成迁移后再升级。
+
 ### 6.1.55
 **日期：** 2026-12-17
 

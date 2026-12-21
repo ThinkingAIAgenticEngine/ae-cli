@@ -45,8 +45,9 @@ test('authenticated page evidence and mutations carry the current run only to th
     }
     const base = '/api/cli/workspace/v1/agent-spaces/space-a/pages';
     for (const [method, suffix, expected] of [
-      ['POST', '/read-evidence', 'signed.task'], ['POST', '/check-evidence', 'signed.task'], ['GET', '/check-evidence', undefined], ['POST', '', 'signed.task'],
-      ['PATCH', '/page-a', 'signed.task'], ['POST', '/page-a/patch-card', 'signed.task'],
+      ['POST', '/read-evidence', 'signed.task'], ['POST', '', 'signed.task'],
+      ['PATCH', '/page-a', 'signed.task'], ['POST', '/page-a/patch', 'signed.task'], ['GET', '/page-a/patch', undefined],
+      ['POST', '/page-a/patch-card', 'signed.task'],
       ['POST', '/page-a/confirm', 'signed.task'], ['GET', '/page-a/confirm', undefined],
       ['POST', '/page-a/clone', 'signed.task'], ['GET', '/page-a/clone', undefined],
       ['POST', '/page-a/publish-reference', 'signed.task'], ['GET', '/page-a/publish-reference', undefined],
@@ -109,8 +110,8 @@ test('authenticated page evidence and mutations carry the current run only to th
       process.env.TE_AGENT_CONVERSATION_ID = 'test-ordinary-chat';
       const before = requests.length;
       for (const [method, suffix] of [
-        ['POST', '/check-evidence'], ['POST', '/read-evidence'], ['POST', ''], ['PATCH', '/page-a'],
-        ['POST', '/page-a/patch-card'],
+        ['POST', '/read-evidence'], ['POST', ''], ['PATCH', '/page-a'],
+        ['POST', '/page-a/patch'], ['POST', '/page-a/patch-card'],
         ['POST', '/page-a/confirm'], ['POST', '/page-a/clone'], ['POST', '/page-a/publish-reference'],
         ['POST', '/page-a/datasources/bind'], ['POST', '/page-a/datasources/unbind'], ['POST', '/page-a/datasources/run'],
         ['PUT', '/page-a/schedule'], ['POST', '/page-a/datasources/schedule'],
@@ -145,12 +146,14 @@ test('authenticated page evidence and mutations carry the current run only to th
   }
 });
 
-test('Agent create and update write directly with signed headers while check-evidence runs manually', async () => {
-  const { createWorkspacePage, updateWorkspacePage, checkWorkspacePageEvidence } = await import('../src/commands/workspace/index.ts');
+test('Agent create, update, and patch write directly with signed headers', async () => {
+  const { createWorkspacePage, updateWorkspacePage, patchWorkspacePage } = await import('../src/commands/workspace/index.ts');
   const dir = await mkdtemp(path.join(tmpdir(), 'preflight-'));
   const file = path.join(dir, 'token.json');
   const ui = path.join(dir, 'page.json');
+  const patchFile = path.join(dir, 'patch.json');
   const report = { schemaVersion: 3, kind: 'interactive', sources: [{ kind: 'suggestion', description: 'Example' }], actions: [], datasets: [], title: 'Original', ui: [{ id: 'claim', _type: 'Text', text: 'Example' }] };
+  const patchDoc = { nodes: { replace: [{ blockId: 'claim', node: { id: 'claim', _type: 'Text', text: 'Updated' } }] } };
   const calls: Array<{ method: string; path: string; body: unknown; grant: unknown }> = [];
   let mode = 'failure';
   const server = createServer(async (req, res) => {
@@ -205,8 +208,9 @@ test('Agent create and update write directly with signed headers while check-evi
       }),
     );
     await writeFile(ui, JSON.stringify(report));
+    await writeFile(patchFile, JSON.stringify(patchDoc));
     setExternalCliTokenFile(file);
-    const values: Record<string, string | number> = { workspaceId: 'space-a', ui, pageId: 'a', version: 7 };
+    const values: Record<string, string | number> = { workspaceId: 'space-a', ui, patch: patchFile, pageId: 'a', version: 7 };
     const ctx = {
       str: (key: string) => typeof values[key] === 'string' ? values[key] as string : '',
       bool: () => false,
@@ -215,26 +219,28 @@ test('Agent create and update write directly with signed headers while check-evi
       has: (key: string) => key in values,
     } as unknown as Parameters<typeof createWorkspacePage.execute>[0];
 
-    await assert.rejects(() => checkWorkspacePageEvidence.execute(ctx), /claim needs evidence/);
-    assert.equal(calls.length, 1);
-    assert.ok(calls[0].path.endsWith('/pages/check-evidence'));
-
     await assert.rejects(() => createWorkspacePage.execute(ctx), /claim needs evidence/);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].method, 'POST');
+    assert.ok(calls[0].path.endsWith('/pages'));
+
+    mode = 'ok';
+    await createWorkspacePage.execute(ctx);
     assert.equal(calls.length, 2);
     assert.equal(calls[1].method, 'POST');
     assert.ok(calls[1].path.endsWith('/pages'));
 
-    mode = 'ok';
-    await createWorkspacePage.execute(ctx);
-    assert.equal(calls.length, 3);
-    assert.equal(calls[2].method, 'POST');
-    assert.ok(calls[2].path.endsWith('/pages'));
-
     await updateWorkspacePage.execute(ctx);
+    assert.equal(calls.length, 3);
+    assert.equal(calls[2].method, 'PATCH');
+    assert.ok(calls[2].path.endsWith('/pages/a'));
+    assert.deepEqual(calls[2].body, { version: 7, ui: report });
+
+    await patchWorkspacePage.execute(ctx);
     assert.equal(calls.length, 4);
-    assert.equal(calls[3].method, 'PATCH');
-    assert.ok(calls[3].path.endsWith('/pages/a'));
-    assert.deepEqual(calls[3].body, { version: 7, ui: report });
+    assert.equal(calls[3].method, 'POST');
+    assert.ok(calls[3].path.endsWith('/pages/a/patch'));
+    assert.deepEqual(calls[3].body, { version: 7, ...patchDoc });
     assert.ok(calls.every((c) => c.grant === 'signed.task'));
   } finally {
     setExternalCliTokenFile(undefined);

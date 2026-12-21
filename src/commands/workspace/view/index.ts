@@ -2,13 +2,14 @@ import { getInteractiveViewMaxBytes, parseInteractiveView } from '../../../gener
 
 import provenance from '../../../generated/a2ui-validator.source.json' with { type: 'json' };
 import type { Command, RuntimeContext } from '../../../framework/types.js';
-import { preparePageDefinition } from '../page/progressive.js';
+import { extractParameterBindings, preparePageDefinition } from '../page/progressive.js';
 import { readPageJson, requirePageUi } from '../page/shared.js';
 import { invalidViewError } from './validation-error.js';
 export { invalidViewError };
 function validate(ctx: RuntimeContext) {
   const input = requirePageUi(readPageJson(ctx, 'ui'));
-  const parsed = preparePageDefinition(input)?.parsed ?? parseInteractiveView(input);
+  const { ui } = extractParameterBindings(input);
+  const parsed = preparePageDefinition(input)?.parsed ?? parseInteractiveView(ui);
   if (!parsed.ok) throw invalidViewError(`The A2UI view is ${parsed.reason}.`, parsed);
   return {
     valid: true,
@@ -33,7 +34,7 @@ export const validateWorkspaceView: Command = {
       type: 'string',
       desc: `Regular UTF-8 JSON file or ae-ui-stream JSONL file, optionally prefixed with @; maximum ${getInteractiveViewMaxBytes()} bytes`,
     },
-    { name: 'stdin', type: 'boolean', desc: 'Read bounded UTF-8 JSON or ae-ui-stream JSONL from stdin instead of --ui' },
+    { name: 'stdin', type: 'boolean', desc: 'Standalone local CLI only: read bounded UTF-8 JSON or ae-ui-stream JSONL from stdin (prefer --ui @file.json in managed runs)' },
   ],
   validate: (ctx) => {
     validate(ctx);

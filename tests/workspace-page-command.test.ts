@@ -109,10 +109,9 @@ test('UI files must be regular files within the configured byte limit before rea
 });
 
 test('page authoring rejects blocks in place of the current UI before transport', async () => {
-  const check = workspaceCommands.find((c) => c.resource === 'page' && c.command === 'check-evidence')!;
   const { ui, ...rest } = report;
   const blocks = ui.map(({ _type, ...block }: Record<string, unknown>) => ({ ...block, type: _type }));
-  for (const command of [updateWorkspacePage, check, createWorkspacePage]) {
+  for (const command of [updateWorkspacePage, createWorkspacePage]) {
     for (const schemaVersion of [2, 3]) {
       const input = ctx({ ui: JSON.stringify({ ...rest, schemaVersion, blocks }) });
       assert.throws(() => command.dryRun!(input), /A2UI v3/, command.command);

@@ -2,7 +2,6 @@ import { CliValidationError } from '../../../core/errors.js';
 import type { Command, RuntimeContext } from '../../../framework/types.js';
 import { allowedDatasourceKinds, bindingPreview, normalizeBinding, isSafeDatasourceKey, validateParameterBindings } from '../shared.js';
 import { validAppTable } from './evidence-input.js';
-import { targetKeyFlag } from './session.js';
 import { postPageSourceChange } from './receipt.js';
 import {
   pageIdFlag,
@@ -14,7 +13,7 @@ import {
   versionFlag,
 } from './shared.js';
 
-const flags = [...pageTargetFlags, pageIdFlag, versionFlag, targetKeyFlag];
+const flags = [...pageTargetFlags, pageIdFlag, versionFlag];
 const keyFlag = { name: 'key', type: 'string' as const, desc: 'Exact datasource key on the saved page' };
 function sourceKey(ctx: RuntimeContext) {
   const key = ctx.str('key');

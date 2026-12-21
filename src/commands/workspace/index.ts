@@ -36,13 +36,14 @@ import { transferWorkspaceOwner } from './member/transfer-owner.js';
 import { removeWorkspaceMember } from './member/remove.js';
 import { listWorkspaceActivities } from './activity/list.js';
 import {
-  readPageEvidence, pageContextCommand, checkWorkspacePageEvidence,
+  readPageEvidence, pageContextCommand,
   getWorkspacePageSchedule, setWorkspacePageSchedule,
   publishWorkspacePageReference, exportWorkspacePageSnapshot,
   listWorkspacePages,
   getWorkspacePage,
   createWorkspacePage,
   updateWorkspacePage,
+  patchWorkspacePage,
   archiveWorkspacePage,
   workspacePageCommands,
 } from './page/index.js';
@@ -75,13 +76,14 @@ export {
   transferWorkspaceOwner,
   removeWorkspaceMember,
   listWorkspaceActivities,
-  readPageEvidence, pageContextCommand, checkWorkspacePageEvidence,
+  readPageEvidence, pageContextCommand,
   getWorkspacePageSchedule, setWorkspacePageSchedule,
   publishWorkspacePageReference, exportWorkspacePageSnapshot,
   listWorkspacePages,
   getWorkspacePage,
   createWorkspacePage,
   updateWorkspacePage,
+  patchWorkspacePage,
   archiveWorkspacePage,
   copyWorkspace, showWorkspaceMigration, retryWorkspaceMigration, retryWorkspaceProvision,
 };

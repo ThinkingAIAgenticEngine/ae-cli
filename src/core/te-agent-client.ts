@@ -131,6 +131,7 @@ function teClaudeBaseFromActiveHost(hostOverride?: string): string | undefined {
 }
 
 const pageRunActionEndpoints = new Set([
+  'patch',
   'patch-card',
   'confirm',
   'clone',
@@ -150,7 +151,7 @@ function isRunScopedWorkspaceRequest(method: TeAgentHttpMethod, pathname: string
   const match = /^\/api\/cli\/workspace\/v1\/agent-spaces\/[A-Za-z0-9_-]{1,191}\/pages(?:\/([A-Za-z0-9_-]{1,191})(?:\/([A-Za-z0-9_-]{1,191})(?:\/(bind|unbind|run|schedule))?)?)?$/.exec(pathname);
   if (!match) return false;
   const [, resource, action, child] = match;
-  if (resource === 'read-evidence' || resource === 'check-evidence' || resource === 'session-context') return !action && method === 'POST';
+  if (resource === 'read-evidence' || resource === 'session-context') return !action && method === 'POST';
   // The streamed draft belongs to the signed run, so the read must carry the run grant.
   if (resource === 'stream-draft') return !action && method === 'GET';
   if (!resource) return method === 'POST';

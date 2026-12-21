@@ -3,7 +3,7 @@ import { basename, resolve } from 'node:path';
 import { CliValidationError } from '../../core/errors.js';
 import type { Command, RuntimeContext } from '../../framework/types.js';
 import { postWorkspaceApi } from './client.js';
-import { pageSession } from './page/session.js';
+import { fetchPageSessionContext } from './page/shared.js';
 import { pageReceipt } from './page/receipt.js';
 import { optional, readBoundedRegularText, targetDryRun, WORKSPACE_SERVICE } from './shared.js';
 import { resolveWorkspaceTarget, workspaceResourcePath, workspaceTargetFlags } from './target.js';
@@ -219,7 +219,7 @@ function buildPublishPayload(ctx: RuntimeContext) {
 // Preflight the active runtime before sending script content or writing a
 // manifest. Space type and ownership alone cannot prove scripts can run.
 export async function requireScriptRuntime(ctx: RuntimeContext, spaceId: string) {
-  const { login } = await pageSession(ctx, spaceId);
+  const login = await fetchPageSessionContext(ctx, spaceId);
   if (login.capabilities?.scriptPublish !== true) {
     throw new CliValidationError(
       'Scripts are unavailable for this account and workspace. No script was published. Check the available data sources before choosing a different input.',

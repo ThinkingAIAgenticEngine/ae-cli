@@ -4,8 +4,14 @@ import type { Command, RuntimeContext } from '../../../framework/types.js';
 import { WORKSPACE_SERVICE } from '../shared.js';
 import { getWorkspaceApi } from '../client.js';
 import { workspaceResourcePath } from '../target.js';
-import { pageSession, pageBrowserUrl, selectedPage } from './session.js';
-import { pageTargetFlags, pageTargetDryRun, readPageJson, resolvePageTarget } from './shared.js';
+import {
+  fetchPageSessionContext,
+  pageBrowserUrl,
+  pageTargetDryRun,
+  pageTargetFlags,
+  readPageJson,
+  resolvePageTarget,
+} from './shared.js';
 
 function selection(ctx: RuntimeContext) {
   if (!ctx.str('selection')) return;
@@ -19,20 +25,28 @@ function selection(ctx: RuntimeContext) {
   return value;
 }
 
+function targetPageId(target: unknown): string | undefined {
+  const item = Array.isArray(target) ? target[0] : target;
+  if (item && typeof item === 'object' && 'pageId' in item && typeof item.pageId === 'string') {
+    return item.pageId;
+  }
+  return undefined;
+}
+
 export const pageContextCommand: Command = {
   service: WORKSPACE_SERVICE,
   resource: 'page',
   command: 'context',
   risk: 'read',
   sensitiveOutput: true,
-  description: 'Verify the current workspace or pin an explicitly selected page for one edit.',
+  description: 'Verify workspace capabilities or resolve an explicitly selected page target.',
   flags: [
     ...pageTargetFlags,
     {
       name: 'selection',
       type: 'string',
       sensitive: true,
-      desc: 'Browser selection JSON file (up to 4 KiB): one target or a nonempty array from the same page and version.',
+      desc: 'Browser selection JSON object or @file (up to 4 KiB): one target or a nonempty array from the same page and version.',
     },
     {
       name: 'page-id',
@@ -45,27 +59,28 @@ export const pageContextCommand: Command = {
   execute: async (ctx) => {
     const input = { selection: selection(ctx) };
     const { agentSpaceId } = await resolvePageTarget(ctx);
-    const { login, store, turn } = await pageSession(ctx, agentSpaceId, input);
+    const login = await fetchPageSessionContext(ctx, agentSpaceId, input);
     let target = login.selection;
-    if (input.selection && !isDeepStrictEqual(input.selection, target))
+    if (input.selection && !isDeepStrictEqual(input.selection, target)) {
       throw new CliValidationError('The platform did not verify the complete browser selection.');
+    }
     if (ctx.str('pageId')) {
       const id = ctx.str('pageId');
       const page = await getWorkspaceApi<{ id: string; version: number }>(
         ctx,
         workspaceResourcePath(agentSpaceId, '/pages/' + encodeURIComponent(id)),
       );
-      if (page.id !== id || !Number.isSafeInteger(page.version) || page.version < 1)
+      if (page.id !== id || !Number.isSafeInteger(page.version) || page.version < 1) {
         throw new CliValidationError('Page not verified.');
+      }
       target = { pageId: id, version: page.version };
     }
-    const url = target && pageBrowserUrl(ctx.host(), agentSpaceId, selectedPage(target).pageId);
+    const pageId = targetPageId(target);
+    const url = pageId ? pageBrowserUrl(ctx.host(), agentSpaceId, pageId) : undefined;
     return {
       workspaceId: agentSpaceId,
-      sessionAvailable: Boolean(store),
       capabilities: login.capabilities,
       target: target ?? null,
-      targetKey: target && store?.pin(target, turn),
       url,
     };
   },

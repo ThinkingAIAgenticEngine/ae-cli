@@ -1,3 +1,13 @@
+### 6.1.56
+**Date:** 2026-12-21
+
+**Changes:**
+
+* Fix a startup issue that could prevent the packaged CLI from checking the version required by the connected environment.
+* On supported hosts, `workspace page create` now runs declared queries, binds data sources and saves the page in one request. Use `workspace page patch` to update individual controls, datasets or page elements. Offline validation now gives more specific errors for invalid dataset definitions.
+* **Check your scripts before upgrading.** `workspace page check-evidence` has been removed. Use `workspace view validate --ui @page.json` to check the structure locally. It does not check permissions. For an existing page, use `workspace page get` to check access and read the current version.
+* `workspace page context` no longer returns `targetKey` or `sessionAvailable`. Remove `--target-key` from `update`, `patch-card` and `datasource-*` calls. Verify the page and pass `--page-id` and `--version`. If your scripts still need the old interfaces, pin the CLI to `6.1.55` on a compatible host until migration is complete.
+
 ### 6.1.55
 **Date:** 2026-12-17
 
