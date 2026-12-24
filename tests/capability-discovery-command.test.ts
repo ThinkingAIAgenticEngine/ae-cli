@@ -13,6 +13,7 @@ import { join } from 'node:path';
 import { Command } from 'commander';
 import { registerCapability } from '../src/commands/capability/index.ts';
 import '../src/commands/te-analysis/index.ts';
+import '../src/commands/te-engage/index.ts';
 import {
   CapabilityCommandValidationError,
   assertCapabilityIsNotRetired,
@@ -75,6 +76,23 @@ await test('system and project namespaces default to the analysis gateway', () =
     assert.equal(resolveCapabilityGatewayDomain(capabilityId), 'analysis');
   }
   assert.equal(resolveCapabilityGatewayDomain('project.info.list'), 'analysis');
+});
+
+await test('Engage channel capabilities use the Hermes gateway across both namespaces', () => {
+  const testSend = { id: 'engage-setting.channel.test-send' };
+  const testStatus = {
+    id: 'engage_setting.channel.test_status',
+    description: 'Check whether a traditional In-app channel test was pulled and displayed.',
+  };
+  const catalog = [testSend, testStatus];
+
+  assert.equal(resolveCapabilityListDomain('engage-setting'), 'engage');
+  assert.deepEqual(filterCapabilities(catalog, 'engage-setting'), catalog);
+  assert.deepEqual(filterCapabilities(catalog, 'engage-setting', 'test status'), [testStatus]);
+  assert.deepEqual(filterCapabilities(catalog, 'engage-setting', undefined, { engage: false }), []);
+  assert.equal(resolveCapabilityGatewayDomain(testSend.id), 'engage');
+  assert.equal(resolveCapabilityGatewayDomain(testStatus.id), 'engage');
+  assert.equal(resolveCapabilityGatewayDomain(testStatus.id, 'engage-setting'), 'engage');
 });
 
 await test('generic capability routing honors an empty env override for the root gateway', () => {

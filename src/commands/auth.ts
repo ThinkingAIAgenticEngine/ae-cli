@@ -86,9 +86,9 @@ class CliCredentialSaveError extends Error {
 async function validateWithLegacyFallback(
   host: string,
   cliToken: string,
-  options: { allowLegacyTrust: boolean },
+  options: { allowLegacyTrust: boolean; signal?: AbortSignal },
 ): Promise<ValidationState> {
-  const validate = async () => ({ trusted: false, details: await validateCliTokenOnServer(host, cliToken) });
+  const validate = async () => ({ trusted: false, details: await validateCliTokenOnServer(host, cliToken, options.signal) });
   try {
     return await validate();
   } catch (first) {
@@ -323,15 +323,17 @@ async function switchActiveAccount(
 export async function persistDeviceTokens(
   host: string,
   tokens: DeviceTokenResponse,
-  options: { add?: boolean } = {},
+  options: { add?: boolean; signal?: AbortSignal; checkCompatibility?: boolean; recoverUnreadableCredentials?: boolean } = {},
 ): Promise<StoredCredential> {
-  if (options.add) assertCredentialsReadable(host);
-  const cliToken = await mintCliToken(host, tokens.access_token);
+  const recoverUnreadable = options.recoverUnreadableCredentials && !options.add;
+  if (!recoverUnreadable) assertCredentialsReadable(host);
+  const cliToken = await mintCliToken(host, tokens.access_token, options.signal);
   let validation: CliTokenValidationResult;
   try {
-    validation = (await validateWithLegacyFallback(host, cliToken, { allowLegacyTrust: true })).details;
+    validation = (await validateWithLegacyFallback(host, cliToken, { allowLegacyTrust: true, signal: options.signal })).details;
   } catch (error) {
     clearCliTokenCache(host);
+    options.signal?.throwIfAborted();
     throw error;
   }
   let saved: StoredCredential;
@@ -342,9 +344,9 @@ export async function persistDeviceTokens(
       ...(validation.account ? { account: validation.account } : {}),
       ...(validation.cliTokenExpiresAt ? { cliTokenExpiresAt: validation.cliTokenExpiresAt } : {}),
     };
-    saved = options.add
-      ? saveCredential(host, credential, options)
-      : saveCredentialAfterLogin(host, credential);
+    saved = recoverUnreadable
+      ? saveCredentialAfterLogin(host, credential)
+      : saveCredential(host, credential, options);
   } catch (error) {
     if (error instanceof SecureStoreAuthError) throw error;
     const hint = error instanceof CredentialStoreUnreadableError && error.reason === 'recovery'
@@ -354,7 +356,7 @@ export async function persistDeviceTokens(
   } finally {
     clearCliTokenCache(host);
   }
-  await runHostCompatCheck(getLocalCliPackageInfo(), host);
+  if (options.checkCompatibility !== false) await runHostCompatCheck(getLocalCliPackageInfo(), host);
   return saved;
 }
 
@@ -488,7 +490,7 @@ export function registerAuth(program: Command): void {
         const tokens = opts.deviceCode
           ? await pollDeviceFlow(session.baseUrl, opts.deviceCode, { protocol: session.protocol }, emit)
           : await runDeviceFlow(session.baseUrl, { noBrowser, protocol: session.protocol, authorization: authResp }, emit);
-        const saved = await persistDeviceTokens(host, tokens, { add: opts.add });
+        const saved = await persistDeviceTokens(host, tokens, { add: opts.add, recoverUnreadableCredentials: true });
         activateHostAfterLogin(host, explicitHost);
         const environment = await refreshEnvironmentAfterLogin(host);
         emit('Login successful! CLI token saved securely.');

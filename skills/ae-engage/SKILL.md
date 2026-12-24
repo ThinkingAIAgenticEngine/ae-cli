@@ -1,7 +1,7 @@
 ---
 name: ae-engage
-version: 1.0.4
-description: "AE Engage capability gateway: config center, flows, push/config channels, strategies, templates, task management, operation activities, and query lifecycle. Trigger words: config center, scene config, push channel, config channel, operation strategy, operation task, operation activity, query lifecycle, template, config item, Engage, Hermes, engage-scene, engage-setting, engage-flow, engage-task, engage-activity, engage-query."
+version: 1.0.26
+description: "AE Engage capability gateway: config center, flows, push/config channels, strategies, templates, task management, operation activities, and query lifecycle. Covers A/B and holdout experiments in engagement tasks and A/B splits on flow canvases. Trigger words: config center, scene config, push channel, email channel, AWS SES, SMS, Infobip, config channel, operation strategy, operation task, operation activity, query lifecycle, template, config item, Engage, Hermes, engage-scene, engage-setting, engage-flow, engage-task, engage-activity, engage-query."
 ---
 
 # ae-engage
@@ -19,6 +19,12 @@ AE CLI (`ae-cli`) is the command-line tool for the Agentic Engine data analysis 
 ## Cross-skill collaboration
 
 When remaining work is outside this skill's scope, or a necessary prerequisite needs another capability, follow [the collaboration protocol](references/collaboration.md). Choose from the skills available in this run by capability, preserve verified context, and continue the remaining task. Reuse this protocol if already loaded.
+
+For A/B requests, identify what the user wants to vary before discovering experiment tools:
+
+- Delivery content or behavior within an Engage task uses `engage-task task save` with `expConfig`. See [task save](references/save-task.md) for supported variants and holdout groups.
+- Routes within an Engage journey use an `ab_split_flow` node. Read its [node schema](references/flow-node-config-schema.md), then use [flow save](references/save-flow.md).
+- Product feature variants and feature rollouts use `ae-experiment` for Atlas experiments. If the request only says "A/B test", ask whether the experiment belongs to a task, a flow canvas, or a product feature before choosing a workflow.
 
 ## Global AE CLI Rules
 
@@ -66,6 +72,8 @@ When the user mentions a product term below (including common Chinese UI labels)
 | **Scene config** | Same as config center; params, groups, metrics, channels, strategies, and templates under a config item | `engage-scene` | `references/scene-config-item.md` | Same as above; params/groups/metrics: `scene-config-param.md`, `scene-config-group.md`, `scene-preset-metric.md`, `scene-config-metric.md` |
 | **Config item** | A single config item in the config center | `engage-scene` | `references/scene-config-item.md` | `scene-config-param.md`, `scene-preset-metric.md`, `scene-config-metric.md`, `scene-strategy.md`, `scene-template.md` |
 | **Push channel** | Project-level message push channels (Webhook, FCM, APNS, client, etc.) | `engage-setting` | `references/channel-list.md` | `channel-detail.md`, `add-channel.md` (**Webhook vs Client differ**: `url` = HTTP vs scene key; custom params `user:` vs `user:`/`client:`), `update-channel-status.md`, `delete-channel.md`, `channel-update-config.md`, `channel-test-send.md`, `client-channel-test.md`, `channel_touch_limits_list.md` |
+| **SMS / Infobip** | Project authorization, SMS channel, trials, opt-out rules and SMS delivery | `engage-setting` | [SMS workflow](references/infobip-sms.md) | [Task content](references/save-task.md#sms-draft-content) and [flow node](references/save-flow.md#sms_push) |
+| **Email channel / AWS SES** | Engage project mail delivery channel with project-level SES authorization discovery | `engage-setting` | [Create an AWS SES email channel](references/add-channel.md#c-aws-ses-email-channel) | [List](references/channel-list.md), [get](references/channel-detail.md), [edit](references/channel-update-config.md), [test-send](references/channel-test-send.md) |
 | **Config channel** | Config-center Webhook/client config channels (not the same as push channels) | `engage-scene` | `references/scene-config-channel.md` | `channel-mgmt.md` (create/enable-disable/copy/delete workflows). User params in `config.customsParamList` require `columnName` with `user:` prefix (e.g. `user:#account_id`); reuse verified property names or discover a property lookup capability. |
 | **Operation strategy** | Ops/delivery strategies under a config item | `engage-scene` | `references/scene-strategy.md` | Custom audience: [`scene-strategy-audience.md`](references/scene-strategy-audience.md) — semantic `definitionRequest` (Analysis condition shape); do not pass `targetClusterQp`/`qp`; preflight props (stop + list if missing); template: `scene-template.md` |
 | **Operation task** | Hermes push/engagement tasks (list, save, lifecycle, reports) | `engage-task` | `references/task-list.md` | `task-detail.md` (get), `save-task.md`, `build-task-save-guide.md`, `task-stats.md`, `task-delete.md`, `push-record-query.md`, `task-user-detail-export.md`, `task-indicator-user.md`, `task-data-overview.md`, `task-data-detail.md`, `task-metric-detail.md`, `task-metric-update.md`, `task-experiment-report.md` |
@@ -75,6 +83,15 @@ When the user mentions a product term below (including common Chinese UI labels)
 **Easy to confuse:**
 
 - **Push channel** → `ae-cli engage-setting channel …` (Hermes push channel settings)
+- **Missing or unverified AWS SES authorization** → Give the user the [project authorization link](references/add-channel.md#when-aws-ses-authorization-is-needed) and wait for them to open it and complete authorization themselves. This applies to terminal and desktop agents.
+- **Create an AWS SES email channel** → Set the required `emailType` inside the JSON string in `req.config`. Use `MARKETING` for campaigns or `TRANSACTIONAL` for service messages such as order confirmations. If the purpose is unclear, ask the user before running the command. The CLI rejects an omitted, null, empty, or unrecognized value.
+- **Infobip SMS** → Follow the [SMS selection and reply rules](references/infobip-sms.md#choose-a-channel-and-answer-the-user). Use `messageType` for recipient checks. Never reject SMS based on `market=KR` alone. Keep setup details out of routine replies. Use `engage-setting infobip-authorization list` for authorization choice, `engage-setting sms-subscription get` for opt-out rules and `engage-setting sms-subscription update` only for a confirmed project-wide replacement. Use `channel test-send --mock-push` for standalone channel previews.
+- **No usable Infobip authorization during channel creation** → Give the user a [clickable link to the project's SMS settings](references/infobip-sms.md#when-infobip-authorization-is-needed). Wait for them to connect Infobip, then recheck the same project.
+- **Test an AWS SES email channel** → Follow the [plain-text connection test](references/channel-test-send.md#aws-ses-email-test) for marketing or transactional channels. For marketing content use the [test link choices](references/email-test-unsubscribe.md). Use the task or Flow workflow when the user wants to test campaign content.
+- **Save an AWS SES email draft** → Use the [email task content format](references/save-task.md#email-draft-content) or the [dedicated `email_push` node](references/save-flow.md#email_push). For an existing canvas, [verify the update target](references/save-flow.md#update-an-existing-canvas-draft) before commit.
+- **Select a marketing email draft audience** → Save the draft with the [requested audience](references/save-task.md#marketing-email-draft-audience). Look up or clarify marketing opt-in details only when the user requests an opt-in audience filter.
+- **Write marketing email copy** → Use the [scenario defaults and shared HTML layout](references/marketing-email.md) for new task or Flow copy. Adapt it to verified product details and honor supplied copy or layouts. Follow the [marketing unsubscribe footer rules](references/save-task.md#marketing-unsubscribe-footer) to verify the channel type and preserve any existing link.
+- For AWS SES email creation, [discover authorization and confirm the sender and recipient mapping](references/add-channel.md#c-aws-ses-email-channel) before validating the full request. After the user configures an authorization, repeat discovery in the same project.
 - **Config channel** → `ae-cli engage-scene config-channel …` (config-center channels; see `channel-mgmt.md`)
 - Flow / Task canvas nodes use `channelId` from **push channels**; config items bind `channel_id` from **config channels**
 
@@ -113,6 +130,9 @@ ae-cli engage-setting channel list --project-id 1
 
 # Filter by provider
 ae-cli engage-setting channel list --project-id 1 --provider-list '["webhook","fcm"]'
+
+# Find AWS SES email channels
+ae-cli engage-setting channel list --project-id <project_id> --provider-list '["aws_ses_email"]'
 
 # Query config channels (config center channel management — use engage-scene, not legacy +config_channel_*)
 ae-cli engage-scene config-channel list --project-id 1 --channel-type 0
@@ -179,6 +199,7 @@ Common metrics support rolling windows and natural day/week/month windows via
 `--time-cycle-def`. Read [common-metric.md](references/common-metric.md) for the public
 snake_case definition, update omission/null semantics, and required backend support.
 
+For traditional In-app Message channels, use the [In-app Message workflow](references/in-app-message.md) for template setup, device tests, task content, and receipt queries.
 
 ### 2. task
 
@@ -186,18 +207,38 @@ snake_case definition, update omission/null semantics, and required backend supp
 # Query the task list
 ae-cli engage-task task list --project-id 1 --req '{"pageNum":1,"pageSize":20}'
 
-# Build a save_task guide before composing the final req
-ae-cli engage-task task build-save-guide --project-id 1 --req '{"context":{"triggerType":2,"channelId":"channel_123"}}'
+# Build an email draft guide using a verified channel and an existing audience
+ae-cli engage-task task build-save-guide --project-id 1 --req '{"context":{"channelType":7,"channelId":"channel_123","targetClusterType":2,"triggerType":2}}'
+```
 
-# Save a task draft (create when req.taskId is omitted)
-ae-cli engage-task task save --project-id 1 --req '{"baseInfo":{"taskName":"Demo Task"},"channelConfig":{"channelType":1,"channelId":"channel_123","groupContentList":[{"contentList":[{"pushLanguageCode":"default","content":"[]"}]}]},"targetConfig":{"targetClusterType":3},"triggerConfig":{"triggerType":2},"controlConfig":{"completionIndicatorDef":{"completionIndicators":[]}}}'
+Set `TASK_REQ` to the final grouped JSON with verified project values. Run validation separately.
 
-# Query task details
+```bash
+ae-cli engage-task task save --project-id 1 --req "$TASK_REQ" --validate
+```
+
+Inspect the full response. Require a successful exit, `ok=true` and `data.valid=true`.
+Stop on errors, an uncertain result or a preview-only request. Revalidate after any correction.
+Only if the user authorized a draft save, run the following command separately with the same checked JSON.
+
+```bash
+ae-cli engage-task task save --project-id 1 --req "$TASK_REQ"
+```
+
+Check the [save response](references/save-task.md#response-shape). Use the returned task ID
+in place of `task_123` to verify the draft. Stop here for a draft-only request after verification.
+
+```bash
 ae-cli engage-task task get --project-id 1 --task-id task_123
+```
 
-# Submit a saved draft task for approval
+Only submit a verified draft when the user separately requests approval submission.
+
+```bash
 ae-cli engage-task task submit-approval --project-id 1 --task-id task_123
+```
 
+```bash
 # Query task reports through the Hermes inline task-data capabilities
 ae-cli engage-task effect query --project-id 1 --task-id task_123 --start-time 2026-04-01 --end-time 2026-04-07 --metric-id-list '["metric_1"]'
 ae-cli engage-task data-detail query --project-id 1 --task-id task_123 --detail-type time --start-time 2026-04-01 --end-time 2026-04-07
@@ -351,6 +392,7 @@ Before generating any activity topic or standalone-task payload, enforce the sam
 - Standalone activity tasks must use `triggerTimeStrategy: "fixed_time_zone"` and the parent activity `tzOffset`. Schedule times must remain inside the activity period.
 - A topic root supports audience types `1` (custom) and `2` (existing cluster), not `3` (all users). A standalone activity task may use `1`, `2`, or `3`.
 - Topic tasks inherit schedule, timezone, channel, frequency limits, channel touch limits, whitelist, and experiment settings from the topic. They may only add an inclusion-only custom `definitionRequest`; never generate task-level `clusterKey`, trigger rules, or shared-setting overrides. `topic get` may return the canonical task marker `targetClusterType=1`; preserve it for update if present, but never use another task-level value.
+- For a [task-level exclusion](references/activity-topic.md#task-level-exclusions), explain in the user's language that a shared exclusion affects every task in the topic. Never silently remove the filter or apply it to other tasks. Confirm the intended scope before changing the audience.
 - Resolve the parent activity first and confirm it is editable (`mappingStatus` `0`, `2`, or `5`). Limits for topics, tasks, and languages are project configuration values; do not hardcode defaults.
 - `approval submit` and `approval approve` validate every persisted activity task. Approval does not normalize unsupported task data. On `ACTIVITY_TASK_COMPATIBILITY_VIOLATION`, cancel/withdraw approval as needed, correct or recreate each reported task, and submit again.
 
@@ -421,15 +463,15 @@ When the user wants to "create a flow / generate a flow canvas / save a flow", d
 3. Build condition-related nodes with semantic `targetDefinitionRequest` and
    `triggerDefinition` objects. Resolve real event and property names through Analysis metadata;
    do not create an intermediate cluster merely to obtain persisted QP.
+   For `ab_split_flow` indicators, use `indicatorsDef[].eventDefinition`; always provide the
+   aggregate `operator`/`value` and every event-property filter's `operator`/`values`.
 
-4. Before building touchpoint nodes such as `message_push`, `wechat_push`, or `webhook_push`, you must call:
-
-```bash
-ae-cli engage-setting channel list --project-id <projectId>
-```
+4. Before building touchpoint nodes such as `message_push`, `wechat_push`, `webhook_push`, `sms_push` or
+   `email_push`, follow [project channel selection](references/channel-list.md#select-a-channel-for-a-task-or-flow).
+   Keep an existing SMS node's channel unless the user requests a change.
 
 5. `engage-flow flow save` is **operation-based** (protocol v2). The `--req` object must carry an `operation` of `build`, `preview`, or `commit`. Do **not** use the old `nodeList` / `edgeList` field names — use `nodes` / `edges` with `operation=build`. A legacy `nodeList`/`edgeList` payload (or a missing `operation`) is rejected with `Unsupported save_flow operation: null`.
-6. Run the lifecycle: `build` (returns `data.result.status = ready_to_preview` or `need_input`) → resolve any `data.result.next_slot` → `preview` (re-issues response fields `data.result.draft_version` + `data.result.confirm_token`) → `commit` (maps those values to request fields `draftVersion` + `confirmToken`) → reads the final ID from `data.result.result.flow_uuid`.
+6. Run the lifecycle: `build` (returns `data.result.status = ready_to_preview` or `need_input`) → resolve any `data.result.next_slot` → `preview` (re-issues `data.result.draft_version` and `data.result.confirm_token`) → `commit` (maps them to `draftVersion` and `confirmToken`). Read the committed UUID from `data.result.result` when it is a string, or from `data.result.result.flow_uuid` when it is an object.
 7. `nodes[].config` / `edges[].config` may be a JSON object or a JSON string. Custom audience nodes and branches use semantic `targetDefinitionRequest`; Hermes compiles it to the node's stored execution format.
    Never send `targetClusterQp`. Each audience `event` and `behavior_sequence` must include
    its own `time_range`; Flow entry dates do not replace that range. Use only properties that
@@ -473,7 +515,7 @@ For more detailed generation rules, consult these references first:
 ae-cli --dry-run engage-setting channel list --project-id 1
 ae-cli --dry-run engage-task task list --project-id 1 --req '{"pageNum":1,"pageSize":20}'
 ae-cli --dry-run engage-task task build-save-guide --project-id 1 --req '{}'
-ae-cli --dry-run engage-task task save --project-id 1 --req '{"baseInfo":{"taskName":"Demo Task"},"channelConfig":{"channelType":1,"channelId":"channel_123","groupContentList":[{"contentList":[{"pushLanguageCode":"default","content":"[]"}]}]},"targetConfig":{"targetClusterType":3},"triggerConfig":{"triggerType":2},"controlConfig":{"completionIndicatorDef":{"completionIndicators":[]}}}'
+ae-cli --dry-run engage-task task save --project-id 1 --req "$TASK_REQ"
 ae-cli --dry-run engage-flow flow list --project-id 1
 ```
 
@@ -545,6 +587,26 @@ More detailed single-command guidance is available in the business-oriented `ref
 
 This split documentation structure is easier to extend later, because commands with more complex object inputs can stay centralized in the `references/` root directory.
 
+## Sending tests
+
+For [saved SMS tests](references/infobip-sms.md#test-saved-sms-content), use the channel bound to the task or node. Skip sender selection.
+
+For marketing emails, follow the [shared unsubscribe link choices](references/email-test-unsubscribe.md)
+before preparing a channel content test, a task test or a Flow node test. Ask once per batch unless
+the user already chose a link. Skip the picker for plain-text connection tests and transactional emails.
+
+- For a channel connection test, use [channel test-send](references/channel-test-send.md).
+- For saved operation task content, use [task test-send](references/task-test-send.md).
+- For one saved push node, including a node on an A/B branch, use [node test-send](references/flow-node-test-send.md).
+- For client-triggered channel Debug, use the [client channel test workflow](references/client-channel-test.md).
+  Treat a request to run the whole flow as a separate workflow.
+
+Read the saved resource and confirm the exact group, language or node when the request is ambiguous.
+Use the user's explicit test recipient and run `--dry-run` first. If the user only requested
+validation or simulation, stop after preflight. Send only when the user explicitly requests actual
+test delivery. If the host does not expose the new capability, report the deployment gap.
+Channel tests use a different context and cannot serve as a fallback for task or node sends.
+
 ## Command Groups
 
 ### setting
@@ -553,7 +615,7 @@ This split documentation structure is easier to extend later, because commands w
 
 ### task
 
-`operation-log query` / `push-record query` / `user-detail export` / `indicator-user sql` / `indicator-user run` / `indicator-user export` / `segment-list *` / `ops *` / `metric *` / `race release` / `channel-ref stats` / `group *` / `task delete` / `task modify-group` / `task submit-approval` / `task get` / `task list` / `task stats` / `task build-save-guide` / `task save` / `task manage` / `effect query` / `data-detail query` (via `engage-task`), plus L3 capabilities `engage-task.task-data.{overview,detail,metric-detail,experiment-report}`
+`operation-log query` / `push-record query` / `user-detail export` / `indicator-user sql` / `indicator-user run` / `indicator-user export` / `segment-list *` / `ops *` / `metric *` / `race release` / `channel-ref stats` / `group *` / `task delete` / `task modify-group` / `task submit-approval` / `task get` / `task list` / `task stats` / `task build-save-guide` / `task save` / `task test-send` / `task manage` / `effect query` / `data-detail query` (via `engage-task`), plus L3 capabilities `engage-task.task-data.{overview,detail,metric-detail,experiment-report}`
 
 ### query
 
@@ -577,7 +639,7 @@ Legacy config MCP commands are migrated into the `scene` L2 group and the three 
 
 ### flow
 
-`operation-log query` / `version list` / `flow update-remark` / `flow save` / `node-config schema` / `flow get` / `flow list` / `flow manage` / `node-config validate` / `flow delete` / `flow modify-base-info` / `metric update` / `report metric-detail run` / `report metric-detail export` / `metric-user run` / `metric-user export` / `node-user run` / `node-user export` / `node-metric-user run` / `node-metric-user export` (via `engage-flow`), plus L3 capabilities `engage-flow.report.{node-overview,process,node-detail,ab-split-node}`
+`operation-log query` / `version list` / `flow update-remark` / `flow save` / `node test-send` / `node-config schema` / `flow get` / `flow list` / `flow manage` / `node-config validate` / `flow delete` / `flow modify-base-info` / `metric update` / `report metric-detail run` / `report metric-detail export` / `metric-user run` / `metric-user export` / `node-user run` / `node-user export` / `node-metric-user run` / `node-metric-user export` (via `engage-flow`), plus L3 capabilities `engage-flow.report.{node-overview,process,node-detail,ab-split-node}`
 
 ## Date Format
 
@@ -593,9 +655,15 @@ All writes require the corresponding user intent. High-risk delete commands (`ri
 - Flows: `engage-flow flow update-remark` (write), `engage-flow flow save` (write), `engage-flow flow modify-base-info` (write), `engage-flow flow manage` (write), `engage-flow flow delete` (high-risk-write)
 - Tasks: `engage-task task save` (write), `engage-task task submit-approval` (write), `engage-task task manage` (write)
 
+Follow [preflight and recovery](references/save-task.md#preflight-and-recovery) for every draft.
+Automatically correct only unambiguous mistakes in your own generated parameters. Ask before
+changing the audience, channel, trigger, schedule or message. A preview request never authorizes a save.
+
 For task draft creation or update, use this workflow:
 
-1. `ae-cli engage-setting channel list --project-id <projectId>`
+1. For edits, read the existing task with `engage-task task get` in the same project first. Keep the saved SMS channel unless the user requests a change. When choosing a channel, follow [project channel selection](references/channel-list.md#select-a-channel-for-a-task-or-flow).
+   To keep saved content, omit `channelConfig.groupContentList`. To edit it, provide the complete
+   [replacement list](references/save-task.md#content-replacement-and-validation) including unchanged groups and languages.
 2. `ae-cli engage-task task build-save-guide --project-id <projectId> --req '{...}'`
 3. For a custom audience, pass the Analysis semantic contract as
    `targetConfig.definitionRequest`. For an event-triggered task, use semantic
@@ -613,13 +681,22 @@ For task draft creation or update, use this workflow:
    Select the audience by delivery side: server-side channels allow custom (`1`) or existing (`2`)
    and reject all users (`3`); `client_push` (`channelType=3`) allows custom (`1`) or all users (`3`)
    and rejects existing (`2`). Do not infer audience support from `triggerType` alone.
-4. `ae-cli engage-task task save --project-id <projectId> --req '{...}'`
+   For an In-app popup, pass the real `channelId` to the guide and follow the
+   [In-app task example](references/in-app-message.md#save-a-client-triggered-task-and-check-receipts).
+   Start from `data.result.field_rules.channel_content_schema.example_content` and preserve the template.
+   Keep the requested channel if saving fails. Switching to email requires the user's approval.
+4. If the user requests a frequency cap, set `controlConfig.frequencyLimits` before previewing the save. The guide's `frequencyLimitsDefault` describes disabled frequency control. For one delivery per user over the task lifetime, use the [TASK frequency rule](references/save-task.md#task-frequency-limits). Resolve frequency errors before saving and report any unmet cap.
+5. For [client experiments](references/save-task.md#client-experiment-assignment) (`channelType=3` and `enableExp=true`), use `expConfig.expEntityId="#client_user_id"` on creation by default. Preserve the existing entity on edits. Use `#account_id` only for explicit account assignment and explain that the client must supply a valid account ID. Verify project support and the request parameter before using a custom entity. Preview the experiment with `--validate` or `--dry-run` and resolve errors.
+6. `ae-cli engage-task task save --project-id <projectId> --req '{...}' --validate` checks the final request. You can use `--dry-run` instead. Recheck after a correction. Only run without the preview flag if preflight passed and the user requested a save.
+7. Inspect the full JSON response. If `meta.task_saved=false` or `data.result.valid=false`, report `data.result.errors` and stop. On success, use the task ID string in `data.result` (also on older CLI versions) to verify the draft and any requested frequency cap with `engage-task task get`. If the outcome is uncertain, check before retrying. Never infer a deployment restriction from a generic error.
+8. For a client experiment, check `exp_config.enable_exp`, `exp_config.exp_entity_id`, sampling, group shares and corresponding content against the intended values. Report the assignment entity, sampling, shares and verification result. If any check fails, report the saved draft and the discrepancy and stop before approval.
 
 For a draft-only request, stop after saving and verifying the draft. Submit approval
 only when that separate action is included in the user's intent:
 `ae-cli engage-task task submit-approval --project-id <projectId> --task-id <taskId>`.
 
 `engage-task task build-save-guide` is a read-only helper. It returns scenario-specific required fields, channel content schema, unsupported combinations, examples, and a handoff template for `save_task`.
+If the email content schema is unavailable, use the [channel detail fallback](references/build-task-save-guide.md#fieldruleschannelcontentschema).
 When `enableExp=true`, capability `engage-task.task.build-save-guide` enriches the handoff so
 `groupContentList` association fields
 (`expGroupName`/`expGroupType`/`percentageInExperiment`/`order`) stay aligned with
@@ -628,7 +705,8 @@ rejects misaligned experiment content with `TASK_EXPERIMENT_GROUP_CONTENT_INVALI
 
 `engage-task task save` creates or updates a task configuration. It does not submit approval, does not start sending, and does not trigger task execution. If `req.taskId` is omitted it creates a new draft; if `req.taskId` is present it updates an existing **draft or paused** task. Update mode rejects running/ended tasks with `invalid_status`. Omitted fields inherit from the existing task before validation (partial rename/update is supported).
 
-When approval submission is requested, `engage-task task submit-approval --task-id` is the recommended path after `task save`.
+When approval submission is requested, follow the [approval checks](references/task-submit-approval.md#check-the-draft-before-submission). Run `engage-task task get` again before submitting a client experiment. Stop if the assignment is missing, invalid, inconsistent or unverifiable. Never repair a running task automatically.
+`engage-task task submit-approval --task-id` is the recommended path after `task save`.
 It submits the persisted draft without requiring the Agent to reconstruct internal `trigger_rule`.
 The legacy `--request` mode remains available for compatibility; provide exactly one of
 `--task-id` or `--request`.

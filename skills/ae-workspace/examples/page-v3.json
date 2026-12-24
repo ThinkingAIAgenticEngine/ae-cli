@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 3,
+  "kind": "interactive",
+  "title": "Weekly overview",
+  "sources": [{ "kind": "user", "description": "User supplied weekly data" }],
+  "datasets": [],
+  "controls": [],
+  "ui": [{ "id": "summary", "_type": "Text", "text": "Weekly overview" }],
+  "actions": []
+}

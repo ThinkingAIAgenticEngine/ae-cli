@@ -230,7 +230,7 @@ export async function runCommand(cmd: Command, opts: Record<string, any>, global
     if (globalOpts.dryRun) {
       if (cmd.dryRun) {
         const dryResult = await cmd.dryRun(ctx);
-        await printOutput(dryResult, globalOpts.format, globalOpts.jq);
+        await printOutput(dryResult, globalOpts.format, globalOpts.jq, { redactErrors: cmd.sensitiveOutput });
       } else if (cmd.service === 'community') {
         throw new CliValidationError(`--dry-run is not supported for ${cmdName}`, {
           hint: 'Run the read-only command without --dry-run; this command has no request preview.',
@@ -287,7 +287,8 @@ export async function runCommand(cmd: Command, opts: Record<string, any>, global
     } else if (err instanceof CliApiError) {
       printError('api', message, err.hint, err.code, err.meta);
     } else if (err instanceof CapabilityGatewayError) {
-      printError(err.type, message, err.hint ?? capabilityGatewayHint(err), err.code, err.meta);
+      printError(err.type, message, err.hint ?? capabilityGatewayHint(err), err.code, err.meta,
+        { details: err.details });
     } else if (err instanceof CommunityReportError) {
       // The message/hint may come from the ingestion response. Keep it visible to the caller but
       // never persist it to CLI logs; the dedicated client records only URL/status/byte counts.
@@ -353,6 +354,29 @@ export function stringFlagValidationError(
 }
 
 export function capabilityGatewayHint(err: CapabilityGatewayError): string | undefined {
+  if (err.type === 'api' && err.meta?.capability_id === 'analysis.adhoc.run' && err.code === 'QUERY_FAILED') {
+    const trace = err.meta.request_id ? 'meta.request_id' : err.meta.invocation_id ? 'meta.invocation_id' : 'the project and execution time';
+    return 'The query failed. Do not treat missing results as zero or reuse this response as data. '
+      + 'Ask the analysis administrator to trace ' + trace + ' in the gateway and query engine logs before retrying.';
+  }
+  if (err.type === 'api' && err.meta?.capability_id === 'metadata.data_table.csv_write' && err.code === 'BACKEND_OPERATION_FAILED') {
+    const trace = err.meta.invocation_id ? 'meta.invocation_id' : err.meta.request_id ? 'meta.request_id' : 'the project and execution time';
+    return 'The table write was not confirmed. Check the target table with ae-cli metadata data-table list --project-id <id> and verify import status before retrying to avoid duplicate writes. '
+      + 'Ask the analysis administrator to trace ' + trace + ' in the gateway and import logs.';
+  }
+  if (err.meta?.capability_id === 'engage_setting.sms_subscription.update' && err.code === 'DATA_ALREADY_UPDATED') {
+    return 'Run ae-cli engage-setting sms-subscription get without --channel-id and review the latest project rules before retrying.';
+  }
+  if ((err.meta?.capability_id === 'engage-task.task.test_send' || err.meta?.capability_id === 'engage-flow.node.test_send')
+    && err.code === 'INVALID_CAPABILITY_INPUT' && /unknown field unsubscribe_test_url\b/i.test(err.message)) {
+    return 'This Hermes version does not support --unsubscribe-test-url. Upgrade Hermes before retrying. Do not switch to a real unsubscribe link automatically.';
+  }
+  if (err.meta?.capability_id === 'engage-setting.channel.test-send'
+    && err.code === 'INVALID_CAPABILITY_REQUEST'
+    && err.message === 'Invalid capability request: body_link_required') {
+    return 'This Hermes environment still requires an HTML unsubscribe link for marketing channel tests. '
+      + 'For a plain-text connection test, use Channel Settings > Send Test in the AE web app.';
+  }
   if (
     err.code === 'UPLOAD_NOT_EXIST'
     && (
@@ -370,7 +394,7 @@ export function capabilityGatewayHint(err: CapabilityGatewayError): string | und
   }
   if (err.httpStatus === 404 && !err.code) {
     const base =
-      'The current host returned 404 for this capability route. Do not keep retrying the same command; verify the backend route/capability deployment.';
+      'The current host returned 404 for this capability route. Do not keep retrying the same command; verify the backend route/capability deployment. If --host points directly to a local Common service instead of the deployed gateway, scope AE_CLI_CAPABILITY_GATEWAY_DOMAIN= to this command so it uses /api/cli/v1.';
     return compatExtra ? `${base}\n${compatExtra}` : base;
   }
   return undefined;
@@ -409,6 +433,11 @@ export function createRuntimeContext(cmd: Command, opts: Record<string, any>, gl
   }
 
   const ctx: RuntimeContext = {
+    executionMode: globalOpts.dryRun || globalOpts.validate ? 'preview' : globalOpts.yes ? 'confirmed' : 'interactive',
+    async onboarding(action, input) {
+      const { invokeOnboarding } = await import('../core/onboarding/web-runtime.js');
+      return invokeOnboarding(action, input);
+    },
     has(name: string): boolean {
       return Object.prototype.hasOwnProperty.call(opts, camelCase(name));
     },

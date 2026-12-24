@@ -12,7 +12,7 @@ import {
   fetchCapabilityGateway,
   requestCapabilityGateway,
 } from './capability-api.js';
-import { resolveGatewayDomain } from './capability-routing.js';
+import { findGatewayDomain, resolveGatewayDomain } from './capability-routing.js';
 import { PermissionError } from './errors.js';
 
 const MATERIALIZATION_GRACE_MS = 60_000;
@@ -481,10 +481,15 @@ export async function withInterruptSignal<T>(
   }
 }
 
+// Metadata and project-semantic share this lifecycle without loading the analysis commands.
+function analysisArtifactGateway(): string {
+  return resolveGatewayDomain('analysis', findGatewayDomain('analysis') ?? 'analysis');
+}
+
 export async function inspectAnalysisRun(host: string, runId: string, signal?: AbortSignal): Promise<AsyncRunDescriptor> {
   return asDescriptor(await requestCapabilityGateway(
     host,
-    resolveGatewayDomain('analysis'),
+    analysisArtifactGateway(),
     `runs/${encodeURIComponent(runId)}`,
     'GET',
     undefined,
@@ -717,7 +722,7 @@ function artifactPath(runId: string, artifactId: string): string {
 function fetchArtifact(host: string, runId: string, artifactId: string, signal?: AbortSignal): Promise<Response> {
   return fetchCapabilityGateway(
     host,
-    resolveGatewayDomain('analysis'),
+    analysisArtifactGateway(),
     artifactPath(runId, artifactId),
     'GET',
     undefined,

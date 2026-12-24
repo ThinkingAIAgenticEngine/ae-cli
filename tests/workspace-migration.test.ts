@@ -60,7 +60,11 @@ const server = createServer(async (req, res) => {
   } else if (path === '/migration/tasks' && loseResponse) {
     res.destroy();
     return;
-  } else if (path === '/agent-spaces') data = { space: { id: 'shared' }, task: { id: task } };
+  } else if (path === '/agent-spaces' || path === '/provision/tasks/' + task + '/retry') {
+    data = { space: { id: 'shared' }, task: { id: task } };
+  } else if (path === '/provision/tasks/' + task) {
+    data = { space: { id: 'shared' }, task: { id: task }, ready: false };
+  }
   else data = { taskId: task, batchId: 'batch' };
   res.end(JSON.stringify({ ok: true, data }));
 });
@@ -194,8 +198,8 @@ test('task lookup, retry and shared creation use separate routes and stable call
   await result(['migration','show','--task-id',task,'--after-batch','2','--limit','3']);
   await result(['migration','retry','--task-id',task,'--request-id',task]);
   await result(['create','--type','shared','--name','Team','--owner-id','owner','--idempotency-key',task]);
-  await result(['provision','show','--task-id',task]);
-  await result(['provision','retry','--task-id',task]);
+  assert.equal((await result(['provision','show','--task-id',task])).ready, false);
+  assert.equal((await result(['provision','retry','--task-id',task])).task.id, task);
   assert.deepEqual(calls.slice(mark).map(c => [c.method,c.path,c.body]), [
     ['GET','/migration/tasks/'+task+'?afterBatch=2&limit=3',undefined],
     ['POST','/migration/tasks/'+task+'/retry',{requestId:task}],

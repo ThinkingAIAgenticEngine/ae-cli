@@ -5,6 +5,18 @@ import {
 
 type EngageCapabilityCommandConfig = Omit<CoreCapabilityCommandConfig, 'cliService' | 'gatewayDomain'>;
 
+export const smsRecipientHelp = 'SMS accepts international phone numbers with a country code. Delivery depends on provider coverage.\n'
+  + 'LMS requires a South Korean number (+82) and a title.';
+
+export const smsChannelHelp = 'For infobip_sms, parse the config JSON string and check messageType (SMS or LMS).\n'
+  + 'The market field is retained for backward compatibility. Do not infer SMS coverage from market alone.\n'
+  + smsRecipientHelp;
+
+export const smsContentHelp = 'For SMS use channelType 8 and serialize {"text":"Hello"} as each language item content.\n'
+  + smsRecipientHelp;
+
+export const smsFlowHelp = 'Use sms_push with an enabled Infobip channel. ' + smsContentHelp;
+
 function createEngageCapabilityCommand(
   cliService:
     | 'engage-flow'

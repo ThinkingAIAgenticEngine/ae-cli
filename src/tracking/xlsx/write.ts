@@ -1,4 +1,4 @@
-import ExcelJS from 'exceljs';
+import type ExcelJS from 'exceljs';
 import type { Draft, PropType, UpdateType, EventPlatform, Event, Property } from '../plan/types.js';
 import { type Locale, sheetName, headerName, typeToDisplay } from '../i18n/xlsx.js';
 import { t } from '../i18n/translate.js';
@@ -296,6 +296,7 @@ function validateCompositeRules(props: Property[], poolLabel: string, errors: st
 export async function writeDraftXlsx(d: Draft, outPath: string, locale: Locale = 'zh'): Promise<void> {
   validateDraft(d);
 
+  const { default: ExcelJS } = await import('exceljs');
   const workbook = new ExcelJS.Workbook();
 
   // === Sheet: #事件数据 ===

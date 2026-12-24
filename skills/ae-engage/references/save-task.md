@@ -10,7 +10,7 @@ This command is the final write step. Do not use it as the first step in task co
 
 Recommended workflow:
 
-1. `ae-cli engage-setting channel list --project-id <projectId>`
+1. For SMS edits, keep the saved channel unless the user requests a change. When choosing a channel, follow [project channel selection](channel-list.md#select-a-channel-for-a-task-or-flow).
 2. `ae-cli engage-task task build-save-guide --project-id <projectId> --req '{...}'`
 3. If the guide indicates a custom target audience, build the semantic
    `targetConfig.definitionRequest` contract used by Analysis. Hermes compiles it to persisted QP.
@@ -18,8 +18,8 @@ Recommended workflow:
    `completionIndicatorDef.completionIndicators[].eventDefinition` for event conditions.
    For existing-cluster audiences, use `analysis user-cluster get`.
    Never construct persisted execution QP.
-4. Build the final grouped `req`
-5. `ae-cli engage-task task save --project-id <projectId> --req '{...}'`
+4. Build the final grouped `req` and [run a preflight](#preflight-and-recovery).
+5. If authorized to save, submit the checked request and [verify the result](#response-shape).
 
 Audience creation is not a fixed preflight step. Use direct create/get only when the guide indicates that you must construct:
 
@@ -63,12 +63,51 @@ Notes:
 - the whole `req` must be a JSON object, not a stringified JSON string
 - for update mode, Hermes allows modifying **draft** or **paused** tasks (`status` 0 or 2); running/ended tasks are rejected with `invalid_status`
 - in update mode, omitted fields are backfilled from the existing task before validation, so partial updates (e.g. rename only) are allowed
+- `baseInfo.taskDesc` accepts up to 60 characters. For projects with timezone support disabled, use `baseInfo.tzOffset: 99`, the project default marker. Otherwise use an offset enabled for the project.
+
+### Preflight and recovery
+
+Run `engage-task task save` with either `--validate` or `--dry-run` on the final request.
+Both check known input errors before dispatch. A successful preflight does not save a draft
+or guarantee that project settings, task state and compiled definitions will pass at save time.
+Run preflight separately from the write. Require a successful exit and `ok=true`, then
+check `data.valid=true` for `--validate` or `data.dry_run=true` for `--dry-run`.
+If the result is missing, ambiguous or reports errors, stop before saving.
+
+- Correct your own generated parameters automatically only when the user's intent uniquely
+  determines the fix. Recheck the corrected request with the same flag. If the same error recurs,
+  stop and report the field and the remaining issue. For a preview-only request, stop after preflight.
+- For example, if the user selected a verified existing email audience and you supplied only
+  `clusterKey` with type 1, keep the key and use type 2. For custom conditions, keep type 1 and
+  supply `definitionRequest`. Never ask for raw `qp`. An edit may inherit omitted fields. Do not
+  infer an audience switch from a leftover key, or rewrite a user-supplied request silently.
+- For `TASK_LEGACY_QP_FORBIDDEN`, omit `targetConfig.qp` even if a copied draft contains
+  an empty string or object. Keep the verified cluster or semantic definition. If the only
+  audience information is stored QP, recover the intended audience from task details or
+  ask the user before proceeding. Never drop a filter to pass validation.
+- If several clusters match or the intended configuration is unclear, ask the user. Do not
+  switch channels, audiences, triggers, dates or message content to work around an error.
+  For example, preserve "viewed without adding to cart" instead of triggering on every view.
 
 ### Response shape
 
-The save result is under `data.result`, and any object keys inside it are recursively snake_case.
-A successful create/update commonly yields the task ID as `data.result`; validation failures use
-fields such as `data.result.operation_mode`, `data.result.errors`, and `data.result.warnings`.
+Read the full save response. Neither exit code zero nor `ok=true` proves the draft was saved.
+
+- **Rejected.** If `meta.task_saved=false` or `data.result.valid=false`, stop writing. Report
+  `data.result.errors` with the original error code, field and actionable hint when available.
+  Details may include `data.result.operation_mode` and `data.result.warnings`. Keep sensitive values private.
+- **Saved.** Preserve the nonempty task ID string in `data.result`, including leading zeros.
+  Older versions may omit `meta.task_saved`. Run
+  `ae-cli engage-task task get --project-id <project_id> --task-id <task_id>` in the same project.
+  Check status, audience, channel, trigger, content and any requested limits. If readback fails,
+  report the saved ID and what remains unverified. Do not save again or claim approval or delivery.
+- **Uncertain.** After a timeout or an unexpected response, do not repeat the write.
+  Read the known task or check candidates with `engage-task task list` and `task get`.
+  A matching name alone is insufficient. If still uncertain, report that and stop.
+
+Describe errors by attempt. For example, if two attempts returned field errors and three later
+ones returned a generic rejection, distinguish them. Label a local reproduction separately from
+the server response. A generic error does not establish a hidden environment restriction.
 
 ---
 
@@ -76,7 +115,8 @@ fields such as `data.result.operation_mode`, `data.result.errors`, and `data.res
 
 ### 2.1 Query Real Channels First
 
-Run:
+For SMS edits, read [task get](task-detail.md) and retain the saved channel. Skip the list lookup unless the user requests a channel change.
+When selecting a channel, run
 
 ```bash
 ae-cli engage-setting channel list --project-id <projectId>
@@ -89,6 +129,10 @@ Purpose:
 - confirm the final `channelType`
 
 Never invent a `channelId`.
+
+Follow the [shared channel selection workflow](channel-list.md#select-a-channel-for-a-task-or-flow)
+when no matching channel is enabled. After recovering a verified `channelId`, run the
+save guide with that channel and the previously confirmed task settings.
 
 ### 2.2 Build the Scenario Guide
 
@@ -106,6 +150,8 @@ Use the guide to determine:
 - correct content schema
 - current handoff template
 - whether the current payload is already close to submit-ready
+
+If the guide cannot return the email content schema, follow the [channel detail fallback](build-task-save-guide.md#fieldruleschannelcontentschema).
 
 ### 2.3 Build Semantic Conditions
 
@@ -165,7 +211,9 @@ Do not create an audience by default for every task. It is conditional, not mand
 
 ### 2.4 Build Final `req` and Save
 
-Only after the above steps should you construct the final grouped `req` and submit it with `engage-task task save`.
+Build the final grouped `req` and [run a preflight](#preflight-and-recovery). Check the full
+response for errors even on exit code zero. Save the same request only after the checks pass
+and the user has authorized the write.
 
 ---
 
@@ -231,13 +279,102 @@ Rules:
 - do not submit experiment content as content-only objects such as
   `{"contentList":[...]}` without the group association fields
 
-Content guidance:
+#### Content replacement and validation
 
+- On edit, omit `channelConfig.groupContentList` to inherit all saved content. The server also
+  treats a null list as omitted. An explicit list replaces the entire list. Never send `[]` to
+  keep existing content. Start from `task get`, use the verified channel type and preserve
+  unchanged groups, experiment associations and language variants.
+
+- Only skip delivery for a control group (`expGroupType=1`) when both `enableExp=true`
+  and `controlGroupSkipPush=true` are set in `expConfig`. Ignore stale skip settings on disabled experiments.
+- Email and client tasks still require content when `controlGroupSkipPush=true`.
+  On creation and edit, provide a nonempty `contentList` for every submitted group.
+  Each language needs its own `content` string encoding a JSON array of channel items.
+  Apply the same channel schema checks as for a delivered group. If content is missing, recover
+  the intended message or ask the user. Keep the delivery setting unchanged.
+- For a client task, a language entry with `content: null` and top-level `key/type/value`
+  has misplaced content. Serialize the verified items into `content` and recheck the request.
+- For `INVALID_CLIENT_CONTENT_JSON`, check the outer array at the reported language path.
+  Use `JSON.stringify` once on the verified item array. Do not wrap an arbitrary object in an
+  array or rewrite `inAppMessage.value` to fix the outer format. Preserve the original
+  [In-app Message template](in-app-message.md) and preflight the corrected request again.
 - do not invent channel-specific payload structures from memory
-- use `fieldRules.channelContentSchema` from `build_task_save_guide`
-- take valid keys, expected item shape, and examples from the guide
+- use `data.result.field_rules.channel_content_schema` from `task build-save-guide` for valid keys,
+  item shape, and examples. For a verified AWS SES channel, also check the
+  [email fallback](build-task-save-guide.md#email-content-fallback).
 - when schema fields include `paramType`, copy it exactly
 - do not use free-form content items such as `{"text":"..."}` as the primary pattern
+
+#### Client draft content
+
+For `channelType=3`, set each supplied `groupContentList[].contentList[].content` to a JSON
+array string. Use `JSON.stringify(items)` once for an array. The guide's `example_content` is
+already serialized. For [In-app messages](in-app-message.md#save-a-client-triggered-task-and-check-receipts),
+keep the full template as a JSON string in the item's `value`. If the outer format is invalid,
+`--validate`, `--dry-run` and save return `INVALID_CLIENT_CONTENT_JSON` with the group and
+language indexes before dispatch.
+
+#### SMS draft content
+
+For `channelType=8`, serialize the SMS object into each `groupContentList[].contentList[].content`.
+Follow the [SMS recipient rules](infobip-sms.md#choose-a-channel-and-answer-the-user). LMS requires South Korean numbers (`+82`) and a `title` for each language.
+Existing key/value array strings are accepted. Require `text`. SMS without an image automatically drops `title` on save. With an `imageUrl`, MMS keeps the optional title.
+Keep the default language and each localized variant together. An SMS control group configured to skip delivery can omit message content.
+Before approval check the [effective marketing opt-out methods](infobip-sms.md).
+
+```json
+{"pushLanguageCode":"default","content":"{\"text\":\"Order shipped\"}"}
+```
+
+#### Email draft content
+
+With `channelType=7`, serialize the email items with `JSON.stringify` and set the resulting
+string at `channelConfig.groupContentList[].contentList[].content`. Keep the guide's language
+and experiment group fields when replacing `content`. Serialize the outer `--req` in the host
+language and reuse it for `--validate` or `--dry-run` and the actual save. Both prechecks report
+invalid JSON array syntax at the indexed content path before calling the Gateway.
+
+Each language entry holds `pushLanguageCode` and `content`. Put the `key`, `type` and `value`
+fields inside the serialized array. Use `subject` (STRING) and `body` (TEXT) items.
+If you generated a standalone `config` item, rebuild the editor settings from the verified
+template. Never copy `config.value` into `body.config` because it may duplicate the HTML.
+Keep the original `body.value`, localized unsubscribe links and group associations. Preserve
+existing editor metadata on edits. Ask if the intended content or configuration is ambiguous.
+
+##### Marketing unsubscribe footer
+
+Read `emailType` from the verified AWS SES channel's parsed `config`. Reuse the channel data
+from selection or use [channel get](channel-detail.md) in the same project. If the config lacks
+a valid `emailType`, report a configuration error before building the draft. Apply the footer
+for `MARKETING`. For `TRANSACTIONAL`, default to plain-text `body.value` and omit
+`body.config` for plain text.
+
+When drafting a new marketing body for a task or Flow, use the [scenario defaults and shared
+HTML layout](marketing-email.md). Its footer includes a localized unsubscribe link in each
+authored body, including the `default` language entry. For custom copy or a supplied layout,
+keep any existing HTML anchor with `href="{{unsubscribe_url}}"` and visible link text in its
+original position. If the custom body has no such link, add a final HTML paragraph with
+`<a href="{{unsubscribe_url}}">…</a>` and a label in the body language. For a full HTML
+document, add the paragraph before `</body>`. Use `editor=html` and `version=1` in the JSON
+string for `body.config` when writing new HTML.
+
+Hermes binds the placeholder to a recipient-specific URL at send time. If the project is
+known to lack a body unsubscribe URL, keep the placeholder, save the draft, and tell the user
+to configure the URL before sending. After saving a marketing task draft, use `task get` to
+check that each newly authored language and group has its intended unsubscribe link.
+
+##### Marketing email draft audience
+
+Save the requested task or Flow draft once the intended audience, channel, and trigger are
+valid, even if the project has no separate marketing opt-in field, value, or segment.
+Look up or clarify opt-in details only when the user requests an opt-in audience filter.
+For that filter, resolve the actual field and value or an existing segment. Preserve existing
+audience filters on edits unless the user requests a change.
+
+Hermes filters recipients with an applicable unsubscribe record at marketing email delivery.
+An available email address and the absence of an unsubscribe record are insufficient evidence
+of opt-in.
 
 ### 4.3 `targetConfig`
 
@@ -290,7 +427,8 @@ Rules:
 
 For `triggerType=4/5`, the second B rule is always an aggregate rule. It also requires
 `delayTime`, `delayTimeSymbol`, and `eventCondition`; use `1` for `triggerType=4` and `0` for
-`triggerType=5`.
+`triggerType=5`. For "did not complete B", define B as the positive completion event
+(`aggregation: "count"`, `operator: "gte"`, `value: 1`) and use `eventCondition: 0` to negate it.
 
 #### `eventTriggerType=0`: accumulated completion
 
@@ -439,6 +577,24 @@ For a main goal (`completionIndicatorType=0`), always include `touch_cycle_num` 
 `touch_cycle_num=1` and `touch_cycle_num_unit="day"`. Static Capability validation may accept a
 main goal without these fields, but the Hermes save service rejects it.
 
+#### Task frequency limits
+
+Set `controlConfig.frequencyLimits` when the user asks to cap task delivery. To limit delivery to
+one message per user over the lifetime of this task, use the following value for that field:
+
+```json
+{
+  "enableFrequencyLimits": true,
+  "ruleList": [{ "ruleType": "TASK", "maxTimes": 1 }]
+}
+```
+
+The field accepts a JSON object or a stringified JSON object. For enabled rules, use a non-empty
+`ruleList`. Known rule types are `TASK`, `TIME_CYCLE`, `TIME_CYCLE_ROLL`, and `CLIENT_START`.
+`TASK.maxTimes` must be an integer from 1 to 100. After saving, read the task with `engage-task task get`
+and check the returned `frequency_limits` for the enabled flag and requested rule. Decode the field
+if it is returned as a JSON string.
+
 ### Natural completion-goal windows
 
 Set these fields on `req.controlConfig.completionIndicatorDef.completionIndicators[]`,
@@ -551,6 +707,93 @@ must be identical between each `expConfig.expGroupList` entry and its correspond
 `channelConfig.groupContentList` entry. Validate the final request, save it, then call `task get`
 and verify both persisted lists; a successful task ID alone is not sufficient verification.
 
+### Client experiment assignment
+
+These rules apply to split and horse-race experiments with `channelConfig.channelType=3`
+and `expConfig.enableExp=true`. Resolve the channel and use `task build-save-guide` first.
+
+| Assignment | How to choose `expConfig.expEntityId` |
+|---|---|
+| Client user | Use `#client_user_id` for new experiments without asking for a technical ID. Omitted, null and blank values use this web default. |
+| Login account | Use `#account_id` when the user requests account-based assignment across devices. Explain that the client must include a valid account ID when fetching configuration. |
+| Custom | Verify that the project enables custom assignment and confirm the exact client request parameter. It must start with a letter or `#` and contain at most 80 characters using letters, digits or underscores after the first character. |
+
+For edits, read the original task in the same project. Preserve its assignment unless the
+user explicitly changes it. Omit `expConfig` for a content-only change. When resubmitting
+an enabled experiment without an entity, the CLI reads and inherits the original value.
+If the original is empty (`TASK_EXP_ENTITY_REQUIRED`), confirm the intended assignment
+before setting it explicitly. Fix `TASK_EXP_ENTITY_INVALID` with a verified value.
+Never pass `DIY` or a template placeholder. Stop on read failure and never repair a running task automatically.
+
+#### Client A/B draft example
+
+This example assumes a client channel with one required string parameter named `title`,
+an all-users audience and a UTC+8 project. Replace the channel, serialized content, event
+names and time window with verified project values. Keep the group tuples aligned.
+
+```json
+{
+  "baseInfo": { "taskName": "Client popup A/B" },
+  "channelConfig": {
+    "channelType": 3,
+    "channelId": "<verifiedClientChannelId>",
+    "groupContentList": [
+      {
+        "expGroupName": "Control", "expGroupType": 1, "percentageInExperiment": 50, "order": 0,
+        "contentList": [{ "pushLanguageCode": "default", "content": "[{\"key\":\"title\",\"type\":\"STRING\",\"value\":\"Welcome back\",\"name\":\"Title\",\"required\":1}]" }]
+      },
+      {
+        "expGroupName": "Variant", "expGroupType": 2, "percentageInExperiment": 50, "order": 1,
+        "contentList": [{ "pushLanguageCode": "default", "content": "[{\"key\":\"title\",\"type\":\"STRING\",\"value\":\"Your reward awaits\",\"name\":\"Title\",\"required\":1}]" }]
+      }
+    ]
+  },
+  "targetConfig": { "targetClusterType": 3 },
+  "triggerConfig": {
+    "triggerType": 3,
+    "triggerDefinition": {
+      "rules": [{
+        "periodStart": "<start yyyy-MM-dd HH:mm>", "periodEnd": "<end yyyy-MM-dd HH:mm>",
+        "periodTimeSymbol": "TS02", "zoneoffset": 8,
+        "eventTriggerType": 3, "eventTriggerCaliberType": 0,
+        "events": [{ "type": "event", "event": "<verifiedTriggerEvent>", "aggregation": "count", "operator": "eq", "value": 1 }]
+      }]
+    }
+  },
+  "controlConfig": {
+    "completionIndicatorDef": {
+      "completionIndicators": [{
+        "completionIndicatorType": 0, "touch_cycle_num": 1, "touch_cycle_num_unit": "day",
+        "eventDefinition": { "type": "event", "event": "<verifiedGoalEvent>", "aggregation": "count", "operator": "gte", "value": 1 }
+      }]
+    },
+    "frequencyLimits": { "enableFrequencyLimits": false, "ruleList": [] }
+  },
+  "expConfig": {
+    "enableExp": true, "expType": 1, "expEntityId": "#client_user_id",
+    "percentageInLayer": 100, "expIndicatorBizType": 1, "controlGroupSkipPush": false,
+    "expGroupList": [
+      { "expGroupName": "Control", "expGroupType": 1, "percentageInExperiment": 50, "order": 0 },
+      { "expGroupName": "Variant", "expGroupType": 2, "percentageInExperiment": 50, "order": 1 }
+    ]
+  }
+}
+```
+
+Preview with `--validate` or `--dry-run`. Resolve errors, save the draft, then call
+`engage-task task get` with the returned task ID. In `data.result` verify all of the following.
+
+- `exp_config.enable_exp` is true and `exp_config.exp_entity_id` is valid, nonblank and matches the expected entity.
+- `exp_config.percentage_in_layer` matches the intended sample.
+- Match `exp_config.exp_group_list` to `group_content_list` one-to-one by `exp_group_name`.
+  Check each group's type, percentage, order and language content against the draft.
+
+Report the assignment (including whether it was the default), sample, group percentages
+and verification result. On a failed read or mismatch, say the draft was saved but its
+configuration could not be verified, explain the discrepancy and stop before approval.
+Repeat the [approval checks](task-submit-approval.md#check-the-draft-before-submission)
+when the user explicitly requests submission.
+
 ---
 
 ## 5. Final Self-Check Before `engage-task task save`
@@ -559,7 +802,7 @@ Before submission, verify:
 
 1. `channelId` comes from a real channel query.
 2. `build_task_save_guide` has already been called for the current scenario or partial draft.
-3. `fieldRules.channelContentSchema` was used as the source of truth for content structure.
+3. Content structure comes from `fieldRules.channelContentSchema` or the [email channel detail fallback](build-task-save-guide.md#email-content-fallback).
 4. Audience, trigger, and completion conditions use semantic definitions only.
 5. `targetClusterType` matches the presence or absence of `clusterKey` / `definitionRequest`.
 6. `channelType`, `triggerType`, and `eventTriggerType` match the trigger envelope matrix.
@@ -570,21 +813,22 @@ Before submission, verify:
 11. No placeholder IDs or fabricated resource names remain in the request.
 12. Every main goal includes `touch_cycle_num` and `touch_cycle_num_unit`.
 13. For experiments, `expGroupList` and `groupContentList` contain identical group tuples.
+14. For a requested frequency cap, `controlConfig.frequencyLimits` is enabled and its rules match the requested scope and count.
 
 ---
 
 ## 6. Standard Example Flow
 
-Use this style of workflow, rather than jumping directly to `engage-task task save`:
+For an existing email audience, use verified project values and set `TASK_REQ` to the final grouped JSON:
 
 ```bash
 ae-cli engage-setting channel list --project-id 1
-ae-cli engage-task task build-save-guide --project-id 1 --req '{"context":{"triggerType":2,"channelId":"channel_123"}}'
-ae-cli engage-task task save --project-id 1 --req '{...final grouped req...}'
+ae-cli engage-task task build-save-guide --project-id 1 --req '{"context":{"channelType":7,"channelId":"channel_123","targetClusterType":2,"triggerType":2}}'
+ae-cli engage-task task save --project-id 1 --req "$TASK_REQ" --dry-run
 ```
 
-If the guide indicates a custom audience or event condition, insert the semantic definition
-directly before building the final `req`.
+Only after a successful preflight and authorization to save, run the same command without
+`--dry-run` and check the [save response](#response-shape).
 
 ---
 

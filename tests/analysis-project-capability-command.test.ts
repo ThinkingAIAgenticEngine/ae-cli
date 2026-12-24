@@ -280,6 +280,23 @@ await test('project timezone update forwards the item-specific toggle payload', 
   });
 });
 
+await test('project timezone update preserves mixed numeric offsets and rejects invalid values', async () => {
+  const update = (payload: string) => dryInput(projectTimezoneUpdate, {
+    'project-id': 606,
+    item: 'project_timezone_display',
+    payload,
+  });
+  assert.deepEqual(await update('{"display_timezones":[{"timezone":8.0,"is_default":true},{"timezone":5.5},{"timezone":0},{"timezone":99}]}'), {
+    project_id: 606,
+    item: 'project_timezone_display',
+    payload: { display_timezones: [{ timezone: 8, is_default: true }, { timezone: 5.5 }, { timezone: 0 }, { timezone: 99 }] },
+  });
+  for (const timezone of ['8.0', null, false, -12.5, 14.5, 88]) {
+    await assert.rejects(() => update(JSON.stringify({ display_timezones: [{ timezone }] })),
+      (error: unknown) => error instanceof CliValidationError && error.code === 'INVALID_TIMEZONE_PAYLOAD');
+  }
+});
+
 await test('project timezone update rejects response-only toggle fields before dispatch', async () => {
   await assert.rejects(
     () => dryInput(projectTimezoneUpdate, {

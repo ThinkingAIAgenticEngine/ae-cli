@@ -238,3 +238,7 @@ Gateway 能力的默认入口是 **L3 动态发现**（`capability search` → `
 ### 试点
 
 `analysis.project_space.members` 与 `analysis.folder.members` 仅保留在 `skills/ae-analysis/references/analysis_gateway_assets.md` L3 矩阵中，不维护独立 reference 文件。
+
+### Workspace portal commands
+
+`workspace portal schedule-get/schedule-set/pin-asset/pin-link` use the transitional Workspace CLI transport. The Workspace module owns workspace resolution, schedule snapshot checks, shared-visibility confirmation and link validation. Review by 2027-03-07 or when equivalent authenticated Gateway capabilities ship. Migrate once they preserve workspace permissions, conflict responses and pin receipts while keeping the public CLI commands compatible.

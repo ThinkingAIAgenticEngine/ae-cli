@@ -1,5 +1,4 @@
 import type { Command } from '../../framework/types.js';
-import { convertLocalData, convertLocalDataMulti } from './conversion.js';
 import { readLocalDataMapping } from './mapping.js';
 import { MAPPING_VERSION } from './types.js';
 
@@ -43,6 +42,7 @@ export const dataIntegrationConvert: Command = {
     };
   },
   execute: async (ctx) => {
+    const { convertLocalData, convertLocalDataMulti } = await import('./conversion.js');
     const inputFiles = ctx.list('input-file');
     const outputDir = ctx.str('output-dir').trim() || undefined;
     if (inputFiles.length === 1) {

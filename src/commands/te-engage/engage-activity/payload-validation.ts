@@ -21,12 +21,14 @@ const TOPIC_TASK_OVERRIDE_FIELDS = [
   'expConfig',
 ] as const;
 
-const TOPIC_TASK_EXCLUSION_FIELDS = new Set([
+const TOPIC_TASK_LISTS = ['tasks', 'modifyTaskList', 'addTaskList'] as const;
+const TOPIC_TASK_EXCLUSION_FIELDS = [
+  'exclude_filter',
   'clusterOutFilters',
   'totalOutCFilter',
   'exclude',
   'excludes',
-]);
+] as const;
 
 /** Validates the static UI-compatibility subset for a standalone activity task. */
 export function validateStandaloneActivityPayload(value: unknown): void {
@@ -57,11 +59,29 @@ export function validateStandaloneActivityPayload(value: unknown): void {
 /** Validates the static UI-compatibility subset for an activity topic. */
 export function validateActivityTopicPayload(value: unknown): void {
   const payload = requireObject(value);
+  // The shared semantic validator accepts topic exclusions and rejects legacy keys generically.
+  // Check only task audiences first so both formats get the same actionable error.
+  for (const listField of TOPIC_TASK_LISTS) {
+    const tasks = payload[listField];
+    if (!Array.isArray(tasks)) continue;
+    tasks.forEach((task, index) => {
+      const definition = task?.definitionRequest;
+      // Only the definition owns exclusion filters. Nested comparison values are business data.
+      if (!isObject(definition) || !TOPIC_TASK_EXCLUSION_FIELDS.some(key => hasValue(definition[key]))) return;
+      const field = `${listField}[${index}].definitionRequest`;
+      fail(
+        `${field} cannot exclude users. Topic tasks only support inclusion conditions.`,
+        'TOPIC_TASK_AUDIENCE_EXCLUSION_UNSUPPORTED',
+        field,
+        'Confirm that the exclusion should apply to every task in this topic before using topicDefinitionRequest.exclude_filter on a custom topic audience.',
+      );
+    });
+  }
   validateEmbeddedSemanticDefinitions(payload, 'payload');
   validateTriggerType(payload.triggerType, 'triggerType');
   validateScheduleFields(payload);
   validateExperiment(payload.expConfig, 'expConfig');
-  for (const listField of ['tasks', 'modifyTaskList', 'addTaskList']) {
+  for (const listField of TOPIC_TASK_LISTS) {
     const taskList = payload[listField];
     if (!Array.isArray(taskList)) continue;
     taskList.forEach((taskValue, index) => {
@@ -83,14 +103,6 @@ export function validateActivityTopicPayload(value: unknown): void {
             'Topic tasks inherit schedule, channel, frequency, whitelist, and experiment settings from the topic.',
           );
         }
-      }
-      if (containsAnyKey(task.definitionRequest, TOPIC_TASK_EXCLUSION_FIELDS)) {
-        fail(
-          `${listField}[${index}].definitionRequest must be an inclusion-only custom audience.`,
-          'TOPIC_TASK_AUDIENCE_EXCLUSION_UNSUPPORTED',
-          `${listField}[${index}].definitionRequest`,
-          'Remove exclusion filters; topic tasks may only refine the shared topic audience with inclusion conditions.',
-        );
       }
       validateSingleContentGroup(
         task.groupContentList,
@@ -177,14 +189,6 @@ function requireObject(value: unknown, field = 'payload'): Record<string, unknow
     );
   }
   return value;
-}
-
-function containsAnyKey(value: unknown, keys: Set<string>): boolean {
-  if (Array.isArray(value)) return value.some((item) => containsAnyKey(item, keys));
-  if (!isObject(value)) return false;
-  return Object.entries(value).some(
-    ([key, item]) => (keys.has(key) && hasValue(item)) || containsAnyKey(item, keys),
-  );
 }
 
 function hasValue(value: unknown): boolean {

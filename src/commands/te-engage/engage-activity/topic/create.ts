@@ -7,6 +7,7 @@ export const topicCreate = createEngageActivityCapabilityCommand({
   command: 'create',
   capabilityId: 'engage-activity.topic.create',
   description: 'Create a topic and its tasks under an activity from a TopicAddDTO payload.',
+  helpText: 'SMS tasks inherit channelType 8 and channelId from the topic. Serialize an SMS object per language.',
   flags: [
     { name: 'project-id', type: 'number', required: true, alias: 'p', desc: 'Numeric project ID.' },
     {
@@ -14,7 +15,7 @@ export const topicCreate = createEngageActivityCapabilityCommand({
       type: 'json',
       required: true,
       desc:
-        'TopicAddDTO JSON body. Use triggerType 0/1 and no experiment. Topic tasks may only add an inclusion-only definitionRequest and inherit shared settings.',
+        'TopicAddDTO JSON body. Use triggerType 0/1 and no experiment. Tasks inherit shared settings and may only add inclusion conditions in definitionRequest. Exclusions on the topic affect every task.',
     },
   ],
   risk: 'write',

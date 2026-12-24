@@ -1,4 +1,4 @@
-import { createEngageActivityCapabilityCommand } from '../../shared.js';
+import { createEngageActivityCapabilityCommand, smsContentHelp } from '../../shared.js';
 import { validateStandaloneActivityPayload } from '../payload-validation.js';
 
 /** Edits a standalone task from an OperationTaskOpDTO payload. */
@@ -7,6 +7,7 @@ export const taskUpdate = createEngageActivityCapabilityCommand({
   command: 'update',
   capabilityId: 'engage-activity.task.update',
   description: 'Edit a standalone task from an OperationTaskOpDTO payload (includes taskId).',
+  helpText: smsContentHelp,
   flags: [
     { name: 'project-id', type: 'number', required: true, alias: 'p', desc: 'Numeric project ID.' },
     {

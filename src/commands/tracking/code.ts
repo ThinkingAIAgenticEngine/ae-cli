@@ -3,7 +3,6 @@ import { Command } from 'commander';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { detectProject } from '../../tracking/project-detect/detect.js';
-import { readTemplateXlsx } from '../../tracking/xlsx/read.js';
 import { readTemplateMd } from '../../tracking/xlsx/md.js';
 import type { Draft, SDKType, ClientLanguage } from '../../tracking/plan/types.js';
 import { t } from '../../tracking/i18n/translate.js';
@@ -58,7 +57,7 @@ export function registerCode(cmd: Command): void {
       assertInputFilePath(templatePath, opts.templateName ? '--template-name' : '--template');
       const draft = (templatePath.endsWith('.md'))
         ? await readTemplateMd(templatePath)
-        : await readTemplateXlsx(templatePath);
+        : await (await import('../../tracking/xlsx/read.js')).readTemplateXlsx(templatePath);
 
       // Warn if xlsx import produced no data (likely not an AE-format file)
       if (!templatePath.endsWith('.md') && draft.events.length === 0) {

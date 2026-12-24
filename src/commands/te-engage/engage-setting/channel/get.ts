@@ -1,4 +1,4 @@
-import { createEngageSettingCapabilityCommand } from '../../shared.js';
+import { createEngageSettingCapabilityCommand, smsChannelHelp } from '../../shared.js';
 
 /** Gets one channel's details. */
 export const channelGet = createEngageSettingCapabilityCommand({
@@ -6,6 +6,7 @@ export const channelGet = createEngageSettingCapabilityCommand({
   command: 'get',
   capabilityId: 'engage-setting.channel.get',
   description: 'Get one channel\'s details.',
+  helpText: smsChannelHelp,
   flags: [
     { name: 'project-id', type: 'number', required: true, alias: 'p', desc: 'Numeric project ID.' },
     { name: 'channel-id', type: 'string', required: true, desc: 'Channel ID.' },

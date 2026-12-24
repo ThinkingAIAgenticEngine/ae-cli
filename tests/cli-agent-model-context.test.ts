@@ -6,7 +6,14 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { executeCapability } from '../src/core/capability-api.js';
 import { clearCliTokenCache } from '../src/core/cli-token.js';
-import { readCliAgentContext, cliAgentContextHeaders, runWithCliAgentContext, withCliAgentContextBody, type CliAgentContext } from '../src/core/cli-agent-context.js';
+import {
+  cliAgentContextHeaders,
+  findWellKnownContextFile,
+  readCliAgentContext,
+  runWithCliAgentContext,
+  withCliAgentContextBody,
+  type CliAgentContext,
+} from '../src/core/cli-agent-context.js';
 
 const capabilitySkill = readFileSync(new URL('../skills/ae-capability/SKILL.md', import.meta.url), 'utf8');
 const analysisSkill = readFileSync(new URL('../skills/ae-analysis/SKILL.md', import.meta.url), 'utf8');
@@ -166,5 +173,60 @@ await test('Current runtime response model overrides a stale Skill model without
     process.argv = argv;
     if (previousSource === undefined) delete process.env.TA_CLI_INTENT_SOURCE;
     else process.env.TA_CLI_INTENT_SOURCE = previousSource;
+  }
+});
+
+await test('findWellKnownContextFile stops at workspace/.git, SANDBOX_RUNTIME_ROOT, AgentSpace actived root, and HOME without scanning tmpdir or /', () => {
+  const outer = mkdtempSync(join(tmpdir(), 'ae-cli-ctx-bounds-'));
+  const previousHome = process.env.HOME;
+  const previousRuntime = process.env.SANDBOX_RUNTIME_ROOT;
+  try {
+    // Place a decoy context file in `outer` (above the workspace boundaries)
+    mkdirSync(join(outer, '.ae'), { recursive: true });
+    writeFileSync(join(outer, '.ae', 'cli-agent-context.json'), JSON.stringify({ agent_model: 'leaked-parent' }));
+
+    // 1. Stops at .git root
+    const gitRepo = join(outer, 'home', 'repo');
+    const gitSubdir = join(gitRepo, 'packages', 'sub');
+    mkdirSync(join(gitRepo, '.git'), { recursive: true });
+    mkdirSync(gitSubdir, { recursive: true });
+    process.env.HOME = join(outer, 'home');
+    delete process.env.SANDBOX_RUNTIME_ROOT;
+    assert.equal(findWellKnownContextFile(gitSubdir), undefined);
+
+    // Finds context file inside the .git root
+    mkdirSync(join(gitRepo, '.ae'), { recursive: true });
+    const repoCtxFile = join(gitRepo, '.ae', 'cli-agent-context.json');
+    writeFileSync(repoCtxFile, JSON.stringify({ agent_model: 'repo-model' }));
+    assert.equal(findWellKnownContextFile(gitSubdir), repoCtxFile);
+
+    // 2. Stops at HOME boundary without walking into `outer`
+    const homeLooseDir = join(outer, 'home', 'notes', 'daily');
+    mkdirSync(homeLooseDir, { recursive: true });
+    assert.equal(findWellKnownContextFile(homeLooseDir), undefined);
+
+    // 3. Stops at SANDBOX_RUNTIME_ROOT and spaces/actived/<spaceId> boundary
+    const runtimeRoot = join(outer, 'sandbox-runtime');
+    const spaceRoot = join(runtimeRoot, 'spaces', 'actived', 'space-123');
+    const spaceSubdir = join(spaceRoot, 'work', 'nested');
+    mkdirSync(spaceSubdir, { recursive: true });
+    mkdirSync(join(runtimeRoot, '.ae'), { recursive: true });
+    writeFileSync(join(runtimeRoot, '.ae', 'cli-agent-context.json'), JSON.stringify({ agent_model: 'other-space' }));
+    process.env.SANDBOX_RUNTIME_ROOT = runtimeRoot;
+    assert.equal(findWellKnownContextFile(spaceSubdir), undefined);
+
+    mkdirSync(join(spaceRoot, '.ae'), { recursive: true });
+    const spaceCtxFile = join(spaceRoot, '.ae', 'cli-agent-context.json');
+    writeFileSync(spaceCtxFile, JSON.stringify({ agent_model: 'space-model' }));
+    assert.equal(findWellKnownContextFile(spaceSubdir), spaceCtxFile);
+
+    // 4. Never reads directly from os.tmpdir()
+    assert.equal(findWellKnownContextFile(tmpdir()), undefined);
+  } finally {
+    if (previousHome === undefined) delete process.env.HOME;
+    else process.env.HOME = previousHome;
+    if (previousRuntime === undefined) delete process.env.SANDBOX_RUNTIME_ROOT;
+    else process.env.SANDBOX_RUNTIME_ROOT = previousRuntime;
+    rmSync(outer, { recursive: true, force: true });
   }
 });

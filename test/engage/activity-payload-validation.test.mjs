@@ -78,15 +78,56 @@ assert.throws(
   (error) => error.code === 'TOPIC_TASK_OVERRIDE_UNSUPPORTED',
 );
 
-assert.throws(
-  () => validateActivityTopicPayload({
-    triggerType: 0,
-    triggerTime: '2026-07-30 10:00',
-    tasks: [{
-      taskName: 'task-1',
-      definitionRequest: { clusterOutFilters: [{ type: 'cluster' }] },
-      groupContentList: contentGroups,
-    }],
-  }),
-  (error) => error.code === 'TOPIC_TASK_AUDIENCE_EXCLUSION_UNSUPPORTED',
-);
+const eventGroup = (event) => ({
+  relation: 'and',
+  items: [{
+    type: 'event', event, aggregation: 'count', operator: 'gte', value: 1,
+    time_range: { mode: 'recent', unit: 'day', value: 7 },
+  }],
+});
+const inclusion = { type: 'condition', conditions: eventGroup('visit') };
+const exclusion = { ...inclusion, exclude_filter: eventGroup('purchase') };
+const task = { taskName: 'task-1', definitionRequest: inclusion, groupContentList: contentGroups };
+const topic = {
+  triggerType: 0, triggerTime: '2030-07-30 10:00',
+  targetClusterType: 1, topicDefinitionRequest: exclusion,
+};
+
+for (const list of ['tasks', 'addTaskList', 'modifyTaskList']) {
+  // Property comparison values are opaque, even when their keys resemble audience filters.
+  const comparison = {
+    type: 'condition', conditions: { relation: 'and', items: [{
+      type: 'user', field: 'preference', operator: 'eq',
+      values: [{ exclude_filter: 'promo', clusterOutFilters: 'news', exclude: true }],
+    }] },
+  };
+  const payload = { ...topic, [list]: [{ ...task, definitionRequest: comparison }, { ...task, taskName: 'task-2' }] };
+  const original = structuredClone(payload);
+  assert.doesNotThrow(() => validateActivityTopicPayload(payload));
+  assert.deepEqual(payload, original);
+  for (const definitionRequest of [
+    exclusion,
+    { clusterOutFilters: [{ type: 'cluster' }] },
+    { ...inclusion, clusterOutFilters: [{ type: 'cluster' }] },
+    { ...inclusion, totalOutCFilter: { type: 'cluster' } },
+    { ...inclusion, exclude: eventGroup('purchase') },
+    { ...inclusion, excludes: [eventGroup('purchase')] },
+  ]) {
+    payload[list][1].definitionRequest = definitionRequest;
+    assert.throws(() => validateActivityTopicPayload(payload), {
+      code: 'TOPIC_TASK_AUDIENCE_EXCLUSION_UNSUPPORTED',
+      location: { field: `${list}[1].definitionRequest` },
+      hint: /[Cc]onfirm.*every task.*topicDefinitionRequest\.exclude_filter/,
+    });
+    assert.deepEqual(payload.topicDefinitionRequest, original.topicDefinitionRequest);
+    assert.equal(payload[list][1].definitionRequest, definitionRequest);
+  }
+}
+
+assert.throws(() => validateActivityTopicPayload({
+  ...topic, tasks: [{ ...task, definitionRequest: { ...inclusion, unexpectedField: true } }],
+}), /Unsupported field payload\.tasks\[0\]\.definitionRequest\.unexpectedField/);
+assert.doesNotThrow(() => validateStandaloneActivityPayload({
+  triggerType: 0, triggerTime: topic.triggerTime, triggerTimeStrategy: 'fixed_time_zone', tzOffset: 8,
+  definitionRequest: exclusion, groupContentList: contentGroups,
+}));

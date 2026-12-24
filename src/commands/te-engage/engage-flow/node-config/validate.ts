@@ -1,9 +1,10 @@
-import { createEngageFlowCapabilityCommand } from '../../shared.js';
+import { createEngageFlowCapabilityCommand, smsFlowHelp } from '../../shared.js';
 
 /** Validates a flow node configuration. */
 export const nodeConfigValidate = createEngageFlowCapabilityCommand({
   resource: 'node-config', command: 'validate', capabilityId: 'engage-flow.node-config.validate',
   description: 'Validate one flow node configuration.',
+  helpText: smsFlowHelp,
   flags: [
     { name: 'project-id', type: 'number', required: true, alias: 'p', desc: 'Numeric project ID.' },
     { name: 'node-type', type: 'string', required: true, desc: 'Flow node type.' },

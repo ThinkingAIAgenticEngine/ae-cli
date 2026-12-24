@@ -10,7 +10,11 @@ import engageQuery from './engage-query/index.js';
 
 registerCapabilityGatewayRoute('engage-flow', { gatewayDomain: 'engage' });
 registerCapabilityGatewayRoute('engage-task', { gatewayDomain: 'engage' });
-registerCapabilityGatewayRoute('engage-setting', { gatewayDomain: 'engage' });
+registerCapabilityGatewayRoute('engage-setting', {
+  gatewayDomain: 'engage',
+  capabilityPrefixes: ['engage-setting', 'engage_setting'],
+});
+registerCapabilityGatewayRoute('engage_setting', { gatewayDomain: 'engage' });
 registerCapabilityGatewayRoute('engage-scene', { gatewayDomain: 'engage' });
 registerCapabilityGatewayRoute('engage-activity', { gatewayDomain: 'engage' });
 registerCapabilityGatewayRoute('engage-workbench', { gatewayDomain: 'engage' });

@@ -7,6 +7,7 @@ export const topicUpdate = createEngageActivityCapabilityCommand({
   command: 'update',
   capabilityId: 'engage-activity.topic.update',
   description: 'Update a topic and its task relations from a TopicModifyReq payload.',
+  helpText: 'SMS tasks inherit channelType 8 and channelId from the topic. Serialize an SMS object per language.',
   flags: [
     { name: 'project-id', type: 'number', required: true, alias: 'p', desc: 'Numeric project ID.' },
     {
@@ -14,7 +15,7 @@ export const topicUpdate = createEngageActivityCapabilityCommand({
       type: 'json',
       required: true,
       desc:
-        'TopicModifyReq JSON body. Use triggerType 0/1 and no experiment. Topic tasks may retain targetClusterType=1 from get, add an inclusion-only definitionRequest, and otherwise inherit shared settings.',
+        'TopicModifyReq JSON body. Use triggerType 0/1 and no experiment. Tasks inherit shared settings, may retain targetClusterType=1 from get and may only add inclusion conditions in definitionRequest. Exclusions on the topic affect every task.',
     },
   ],
   risk: 'write',

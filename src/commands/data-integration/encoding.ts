@@ -1,11 +1,9 @@
-import { createReadStream } from 'node:fs';
-import { createRequire } from 'node:module';
-import { openSync, readSync, closeSync } from 'node:fs';
+import { createReadStream, openSync, readSync, closeSync } from 'node:fs';
 import type { Readable, Transform } from 'node:stream';
+import jschardet from 'jschardet';
+import iconvLite from 'iconv-lite';
 
-const require = createRequire(import.meta.url);
-const jschardet = require('jschardet') as { detect(buffer: Buffer): { encoding: string | null } };
-const iconv = require('iconv-lite') as {
+const iconv = iconvLite as unknown as {
   decode(buffer: Buffer, encoding: string): string;
   decodeStream(encoding: string): Transform;
   encodingExists(encoding: string): boolean;

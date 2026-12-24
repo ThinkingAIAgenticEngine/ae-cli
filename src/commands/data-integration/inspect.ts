@@ -2,12 +2,10 @@ import { basename } from 'node:path';
 import type { Command } from '../../framework/types.js';
 import { CliValidationError } from '../../core/errors.js';
 import { assessFileSize } from './estimate.js';
-import { detectHeaderRow, detectLeadingTitleRows, inspectLocalDataInput, peekDelimitedRecords, peekXlsxRows, readExcelSheetHeaders, resolveLocalDataInputMeta, selectDataSet } from './input.js';
 import type { ExcelSheetHeaders, LocalDataInput } from './input.js';
-import { buildColumnUnion, detectColumnTypeConflicts } from './multi.js';
-import type { MultiFileProfile } from './multi.js';
+import { buildColumnUnion, detectColumnTypeConflicts, type MultiFileProfile } from './multi.js';
 import { readParquetSchema } from './parquet.js';
-import { profileLocalData } from './profile.js';
+import type { profileLocalData as profileLocalDataFn } from './profile.js';
 import type { HeaderDetection, LocalDataSet } from './types.js';
 
 const HEADERLESS_WARNING =
@@ -41,6 +39,7 @@ export const dataIntegrationInspect: Command = {
   // Fast size/time pre-check (stat + format/encoding sniff only — no sha256, no profile).
   // Lets agents surface the estimate before committing to a multi-minute full inspection.
   dryRun: async (ctx) => {
+    const { resolveLocalDataInputMeta } = await import('./input.js');
     const files = ctx.list('input-file').map((filePath: string) => {
       const meta = resolveLocalDataInputMeta(filePath);
       const assessment = assessFileSize(basename(filePath), meta.format, meta.sizeBytes, meta.encoding);
@@ -63,6 +62,13 @@ export const dataIntegrationInspect: Command = {
     };
   },
   execute: async (ctx) => {
+    const [
+      { inspectLocalDataInput, resolveLocalDataInputMeta, selectDataSet },
+      { profileLocalData },
+    ] = await Promise.all([
+      import('./input.js'),
+      import('./profile.js'),
+    ]);
     const inputFiles = ctx.list('input-file');
     const headerNames = splitHeaders(ctx.str('headers'));
     const noHeader = ctx.bool('headerless');
@@ -88,7 +94,7 @@ export const dataIntegrationInspect: Command = {
         };
       }
       const dataSet = selectDataSet(input, requested);
-      const headerPresence = headerNames || noHeader ? undefined : detectHeaderPresence(input, skipRows);
+      const headerPresence = headerNames || noHeader ? undefined : await detectHeaderPresence(input, skipRows);
       const headerSignal = headerNames || noHeader ? undefined : await detectHeaderSignal(input, dataSet, skipRows);
       const profile = await profileLocalData(input, dataSet, sourceTimezone, {
         collectSamples: true,
@@ -116,7 +122,7 @@ export const dataIntegrationInspect: Command = {
     for (const inputFile of inputFiles) {
       const input = await inspectLocalDataInput(inputFile);
       const dataSet = selectDataSet(input);
-      const headerPresence = headerNames || noHeader ? undefined : detectHeaderPresence(input, skipRows);
+      const headerPresence = headerNames || noHeader ? undefined : await detectHeaderPresence(input, skipRows);
       const headerSignal = headerNames || noHeader ? undefined : await detectHeaderSignal(input, dataSet, skipRows);
       const profile = await profileLocalData(input, dataSet, sourceTimezone, {
         collectSamples: true,
@@ -162,6 +168,13 @@ export async function inspectParquetFiles(
   inputFiles: string[],
   sourceTimezone: string,
 ): Promise<Record<string, unknown> | undefined> {
+  const [
+    { inspectLocalDataInput, resolveLocalDataInputMeta, selectDataSet },
+    { profileLocalData },
+  ] = await Promise.all([
+    import('./input.js'),
+    import('./profile.js'),
+  ]);
   const firstPath = inputFiles[0];
   const firstSchema = await readParquetSchema(firstPath);
   const first = await inspectLocalDataInput(firstPath);
@@ -217,6 +230,7 @@ async function readExcelHeaderConsistency(input: LocalDataInput): Promise<{
   header_details?: Array<{ name: string; headers: string[] }>;
 } | undefined> {
   if (input.format !== 'xls' && input.format !== 'xlsx') return undefined;
+  const { readExcelSheetHeaders } = await import('./input.js');
   return summarizeHeaderConsistency(await readExcelSheetHeaders(input.filePath, input.format));
 }
 
@@ -237,11 +251,12 @@ function summarizeHeaderConsistency(sheets: ExcelSheetHeaders[]): {
  * peek. Returns nothing when the file has headers or is not delimited.
  * `skipRows` mirrors the reader: the rows it discards are not candidates for the header row.
  */
-export function detectHeaderPresence(input: LocalDataInput, skipRows = 0): {
+export async function detectHeaderPresence(input: LocalDataInput, skipRows = 0): Promise<{
   detection: HeaderDetection;
   autoHeaders: string[];
-} | undefined {
+} | undefined> {
   if (input.format !== 'csv' && input.format !== 'tsv') return undefined;
+  const { detectHeaderRow, peekDelimitedRecords } = await import('./input.js');
   const delimiter = input.delimiter ?? (input.format === 'tsv' ? '\t' : ',');
   const peeked = peekDelimitedRecords(input.filePath, { delimiter, encoding: input.encoding, limit: 10 + skipRows });
   const records = peeked.slice(skipRows);
@@ -269,6 +284,7 @@ async function detectHeaderSignal(input: LocalDataInput, dataSet: LocalDataSet, 
 } | undefined> {
   const rows = await peekHeaderRows(input, dataSet, skipRows);
   if (!rows || rows.length === 0) return undefined;
+  const { detectHeaderRow, detectLeadingTitleRows } = await import('./input.js');
   const titleRows = detectLeadingTitleRows(rows).map((title) => ({ ...title, row: title.row + skipRows }));
   if (input.format !== 'xlsx') return titleRows.length > 0 ? { titleRows } : undefined;
   const detection = detectHeaderRow(rows.map((row) => row.map((value) => (isEmptyCell(value) ? '' : String(value)))));
@@ -279,10 +295,12 @@ async function detectHeaderSignal(input: LocalDataInput, dataSet: LocalDataSet, 
 /** Raw rows as the reader will see them, past `skipRows`, or nothing for formats without a row order. */
 async function peekHeaderRows(input: LocalDataInput, dataSet: LocalDataSet, skipRows: number): Promise<unknown[][] | undefined> {
   if (input.format === 'csv' || input.format === 'tsv') {
+    const { peekDelimitedRecords } = await import('./input.js');
     const delimiter = input.delimiter ?? (input.format === 'tsv' ? '\t' : ',');
     return peekDelimitedRecords(input.filePath, { delimiter, encoding: input.encoding, limit: 10 + skipRows }).slice(skipRows);
   }
   if (input.format === 'xlsx' && dataSet.kind === 'sheet') {
+    const { peekXlsxRows } = await import('./input.js');
     return (await peekXlsxRows(input.filePath, dataSet.label, 10 + skipRows)).slice(skipRows);
   }
   return undefined;
@@ -324,9 +342,9 @@ function annotateRowSkips(
 }
 
 function annotateHeaderless(
-  profile: Awaited<ReturnType<typeof profileLocalData>>,
+  profile: Awaited<ReturnType<typeof profileLocalDataFn>>,
   presence: { detection: HeaderDetection; autoHeaders: string[] },
-): Awaited<ReturnType<typeof profileLocalData>> {
+): Awaited<ReturnType<typeof profileLocalDataFn>> {
   return {
     ...profile,
     no_headers: true,

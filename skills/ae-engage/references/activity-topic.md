@@ -26,6 +26,8 @@ ae-cli engage-activity topic get --project-id <project_id> --topic-id <topic_id>
 ae-cli engage-activity topic copy --project-id <project_id> --topic-id <topic_id> [--new-name <name>]
 ```
 
+SMS tasks in `tasks`, `addTaskList` and `modifyTaskList` inherit the topic channel. Use [SMS content](save-task.md#sms-draft-content) inside one group per task.
+
 ## Parameters
 
 | Command | Required flags | Notes |
@@ -55,6 +57,25 @@ Topic-level audience uses `topicClusterKey` / `topicDefinitionRequest`; do **not
 **`triggerMixQpVersion`:** Capability create/update/copy defaults a blank value to `"4.4"` while compiling the semantic definition.
 
 Task-level extra conditions go in each task's inclusion-only `definitionRequest`. Keep shared conditions in `topicDefinitionRequest`; Hermes performs the topic-to-task merge through the existing domain service. Topic tasks do not have an independent audience mode. `topic get` returns the canonical task marker `targetClusterType=1`; it may be retained when mapping `taskList` into `modifyTaskList`, but no other value is accepted. Do not pass task-level `clusterKey`, all-users selection, or exclusion filters.
+
+### Task-level exclusions
+
+On create or update, check each task's `definitionRequest` in `tasks`, `addTaskList` and
+`modifyTaskList`. The CLI rejects `exclude_filter` and legacy exclusions such as
+`clusterOutFilters` with `TOPIC_TASK_AUDIENCE_EXCLUSION_UNSUPPORTED` before dispatch.
+Use the indexed field to identify the affected task by name. Only interpret exclusion
+keys directly on `definitionRequest`. Preserve same-named keys inside comparison `values`.
+
+- If the user asks to exclude a group from just one task, explain the limitation and ask
+  whether the exclusion should apply to every task in this topic. For example, excluding
+  buyers from a reminder at the topic level would also exclude them from the welcome task.
+  If the scope is unclear or must stay task-specific, stop before saving.
+- Never drop the exclusion, rename a legacy key to bypass validation, or move the filter
+  to the topic without authorization. Preserve existing task conditions and the shared audience.
+- For an explicitly requested shared exclusion on a custom topic audience, use
+  `topicDefinitionRequest.exclude_filter` with verified semantic conditions. If the topic uses
+  an existing cluster, do not silently change its audience mode. Confirm any required change first.
+  Recheck the final payload with `--validate` or `--dry-run`. A preview alone never authorizes a write.
 
 ### Trigger (`triggerType`)
 

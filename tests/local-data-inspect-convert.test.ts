@@ -240,11 +240,11 @@ try {
   assert.deepEqual(headerlessProfile.columns.map((column) => column.name), ['col_1', 'col_2', 'col_3', 'col_4', 'col_5']);
 
   // inspect auto-detects a missing header row on delimited input and reports auto-names.
-  const headerlessDetected = detectHeaderPresence(headerless);
+  const headerlessDetected = await detectHeaderPresence(headerless);
   assert.ok(headerlessDetected, '02_no_header.csv must be detected as headerless');
   assert.equal(headerlessDetected.detection.hasHeaders, false);
   assert.deepEqual(headerlessDetected.autoHeaders, ['col_1', 'col_2', 'col_3', 'col_4', 'col_5']);
-  assert.equal(detectHeaderPresence(ecommerce), undefined, '01_normal_ecommerce.csv has a header row');
+  assert.equal(await detectHeaderPresence(ecommerce), undefined, '01_normal_ecommerce.csv has a header row');
 
   // NDJSON nested structure is surfaced as a bounded tree for flatten decisions.
   const ndjsonInput = await inspectLocalDataInput(fixture('19_ndjson_nested.ndjson'));

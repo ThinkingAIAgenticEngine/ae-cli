@@ -1,8 +1,22 @@
+import { getPortalSchedule, setPortalSchedule, pinPortalAsset, pinPortalLink } from './portal.js';
+export { getPortalSchedule, setPortalSchedule, pinPortalAsset, pinPortalLink };
+import { listMetaSchemas, getMetaSchema, upsertMetaSchema } from './meta.js';
+export { listMetaSchemas, getMetaSchema, upsertMetaSchema };
+import { publishWorkspaceScript } from './script.js';
+export { publishWorkspaceScript };
+import { applyWorkspaceManifest } from './apply.js';
+export { applyWorkspaceManifest };
+import { listWorkspaceSecrets, setWorkspaceSecret, deleteWorkspaceSecret } from './secrets.js';
+export { listWorkspaceSecrets, setWorkspaceSecret, deleteWorkspaceSecret };
+import { listProposalRecords, createProposalRecord, updateProposalRecord, actOnProposal, exportConfirmedRecords } from './records.js';
+export { listProposalRecords, createProposalRecord, updateProposalRecord, actOnProposal, exportConfirmedRecords };
+import { validateWorkspaceView } from './view/index.js';
 import type { Command } from '../../framework/types.js';
 import { listWorkspaces } from './list.js';
 import { getWorkspace } from './get.js';
 import { currentWorkspace } from './current.js';
 import { createWorkspace } from './create.js';
+import { getWorkspaceReadiness } from './provision.js';
 import { updateWorkspace } from './update.js';
 import { deleteWorkspace } from './delete.js';
 import { recoverWorkspace } from './recover.js';
@@ -21,6 +35,18 @@ import { updateWorkspaceMember } from './member/update.js';
 import { transferWorkspaceOwner } from './member/transfer-owner.js';
 import { removeWorkspaceMember } from './member/remove.js';
 import { listWorkspaceActivities } from './activity/list.js';
+import {
+  readPageEvidence, pageContextCommand,
+  getWorkspacePageSchedule, setWorkspacePageSchedule,
+  publishWorkspacePageReference, exportWorkspacePageSnapshot,
+  listWorkspacePages,
+  getWorkspacePage,
+  createWorkspacePage,
+  updateWorkspacePage,
+  patchWorkspacePage,
+  archiveWorkspacePage,
+  workspacePageCommands,
+} from './page/index.js';
 
 import { copyWorkspace } from './migration/copy.js';
 import { showWorkspaceMigration, retryWorkspaceMigration, showWorkspaceProvision, retryWorkspaceProvision } from './tasks.js';
@@ -30,6 +56,8 @@ export {
   getWorkspace,
   currentWorkspace,
   createWorkspace,
+  showWorkspaceProvision,
+  getWorkspaceReadiness,
   updateWorkspace,
   deleteWorkspace,
   recoverWorkspace,
@@ -48,17 +76,31 @@ export {
   transferWorkspaceOwner,
   removeWorkspaceMember,
   listWorkspaceActivities,
-  copyWorkspace, showWorkspaceMigration, retryWorkspaceMigration, showWorkspaceProvision, retryWorkspaceProvision,
+  readPageEvidence, pageContextCommand,
+  getWorkspacePageSchedule, setWorkspacePageSchedule,
+  publishWorkspacePageReference, exportWorkspacePageSnapshot,
+  listWorkspacePages,
+  getWorkspacePage,
+  createWorkspacePage,
+  updateWorkspacePage,
+  patchWorkspacePage,
+  archiveWorkspacePage,
+  copyWorkspace, showWorkspaceMigration, retryWorkspaceMigration, retryWorkspaceProvision,
 };
 
 const commands: Command[] = [
+  listMetaSchemas, getMetaSchema, upsertMetaSchema,
   listWorkspaces,
   getWorkspace,
   currentWorkspace,
   createWorkspace,
+  showWorkspaceProvision,
+  getWorkspaceReadiness,
   updateWorkspace,
   deleteWorkspace,
   recoverWorkspace,
+  applyWorkspaceManifest,
+  publishWorkspaceScript,
   listWorkspaceAssets,
   readWorkspaceAsset,
   uploadWorkspaceAsset,
@@ -74,7 +116,27 @@ const commands: Command[] = [
   transferWorkspaceOwner,
   removeWorkspaceMember,
   listWorkspaceActivities,
-  copyWorkspace, showWorkspaceMigration, retryWorkspaceMigration, showWorkspaceProvision, retryWorkspaceProvision,
+  getPortalSchedule, setPortalSchedule, pinPortalAsset, pinPortalLink,
+  ...workspacePageCommands,
+  listProposalRecords, createProposalRecord, updateProposalRecord, actOnProposal, exportConfirmedRecords,
+  listWorkspaceSecrets, setWorkspaceSecret, deleteWorkspaceSecret,
+  validateWorkspaceView,
+  copyWorkspace, showWorkspaceMigration, retryWorkspaceMigration, retryWorkspaceProvision,
 ];
 
 export default commands;
+
+export {
+  patchWorkspacePageCard,
+  listWorkspacePageRevisions,
+  confirmWorkspacePage,
+  readWorkspacePageData,
+  bindPageSource,
+  unbindPageSource,
+  runPageSources,
+  unarchiveWorkspacePage,
+  scaffoldWorkspacePage,
+  cloneWorkspacePage,
+} from './page/index.js';
+
+export { validateWorkspaceView };

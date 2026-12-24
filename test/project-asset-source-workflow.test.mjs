@@ -63,7 +63,7 @@ test('all retrieval refs are exact company refs', async () => {
 });
 
 test('successful envelopes cannot hide a wrong scope or failed upload items', async () => {
-  await assert.rejects(runCompanyKb('+new', ['--name', 'Project'], async () => ({
+  await assert.rejects(runCompanyKb('+new', ['--name', 'Project', '--project-id', '5'], async () => ({
     ok: true, data: { scope: 'personal' },
   })), /did not return a company/);
   await assert.rejects(runCompanyKb('+add', ['--name', 'Project'], async () => ({

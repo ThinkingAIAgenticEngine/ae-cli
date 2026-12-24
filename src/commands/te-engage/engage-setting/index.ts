@@ -10,6 +10,9 @@ import { clientChannelTestStatus } from './client-channel-test/status.js';
 import { clientChannelTestEnd } from './client-channel-test/end.js';
 import { channelList } from './channel/list.js';
 import { channelGet } from './channel/get.js';
+import { infobipAuthorizationList } from './infobip-authorization/list.js';
+import { smsSubscriptionGet } from './sms-subscription/get.js';
+import { smsSubscriptionUpdate } from './sms-subscription/update.js';
 import { channelCreate } from './channel/create.js';
 import { channelUpdateStatus } from './channel/update-status.js';
 import { channelDelete } from './channel/delete.js';
@@ -53,6 +56,9 @@ const commands: Command[] = [
   clientChannelTestEnd,
   channelList,
   channelGet,
+  infobipAuthorizationList,
+  smsSubscriptionGet,
+  smsSubscriptionUpdate,
   channelCreate,
   channelUpdateStatus,
   channelDelete,
@@ -96,6 +102,9 @@ export { clientChannelTestStatus } from './client-channel-test/status.js';
 export { clientChannelTestEnd } from './client-channel-test/end.js';
 export { channelList } from './channel/list.js';
 export { channelGet } from './channel/get.js';
+export { infobipAuthorizationList } from './infobip-authorization/list.js';
+export { smsSubscriptionGet } from './sms-subscription/get.js';
+export { smsSubscriptionUpdate } from './sms-subscription/update.js';
 export { channelCreate } from './channel/create.js';
 export { channelUpdateStatus } from './channel/update-status.js';
 export { channelDelete } from './channel/delete.js';

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { runInNewContext } from 'node:vm';
 
 const ROOT = process.cwd();
 const skill = readFileSync(path.join(ROOT, 'skills/ae-engage/SKILL.md'), 'utf8');
@@ -53,8 +54,17 @@ const channelListRef = readFileSync(
   path.join(ROOT, 'skills/ae-engage/references/channel-list.md'),
   'utf8',
 );
+const smsRef = readFileSync(path.join(ROOT, 'skills/ae-engage/references/infobip-sms.md'), 'utf8');
 const channelDetailRef = readFileSync(
   path.join(ROOT, 'skills/ae-engage/references/channel-detail.md'),
+  'utf8',
+);
+const channelUpdateConfigRef = readFileSync(
+  path.join(ROOT, 'skills/ae-engage/references/channel-update-config.md'),
+  'utf8',
+);
+const channelTestSendRef = readFileSync(
+  path.join(ROOT, 'skills/ae-engage/references/channel-test-send.md'),
   'utf8',
 );
 const saveTaskRef = readFileSync(
@@ -65,6 +75,20 @@ const buildTaskSaveGuideRef = readFileSync(
   path.join(ROOT, 'skills/ae-engage/references/build-task-save-guide.md'),
   'utf8',
 );
+const inAppRef = readFileSync(path.join(ROOT, 'skills/ae-engage/references/in-app-message.md'), 'utf8');
+const inAppExample = inAppRef.split('## Save a client-triggered task')[1].split('```js\n')[1].split('```')[0];
+const message = JSON.parse(inAppRef.split('```json\n')[1].split('```')[0]);
+message.data.image = { url: 'https://example.com/old.png', alt: 'Banner', action: { type: 'DISMISS' } };
+const item = { key: 'inAppMessage', type: 'STRING', required: 1, value: JSON.stringify(message) };
+const schema = { is_in_app_channel: true, example_content: JSON.stringify([item]) };
+const guide = { data: { result: { field_rules: { channel_content_schema: schema } } } };
+const imageUrl = 'https://example.com/new.png';
+const content = runInNewContext(inAppExample + '\ncontent', { guide, imageUrl });
+message.data.image.url = imageUrl;
+assert.deepEqual(JSON.parse(content), [{ ...item, value: JSON.stringify(message) }]);
+assert.match(skill, /references\/in-app-message\.md#save-a-client-triggered-task/);
+assert.match(inAppRef, /triggerType=3.*triggerType=5/);
+const experimentSkill = readFileSync(path.join(ROOT, 'skills/ae-experiment/SKILL.md'), 'utf8');
 const addChannelRef = readFileSync(
   path.join(ROOT, 'skills/ae-engage/references/add-channel.md'),
   'utf8',
@@ -88,6 +112,54 @@ const versionListCommand =
   'ae-cli engage-flow version list --project-id <project-id> --flow-id <flow-id>';
 const flowUpdateRemarkCommand =
   'ae-cli engage-flow flow update-remark --project-id <project-id> --flow-uuid <flow-uuid> --flow-version-desc <remark>';
+
+assert.match(channelTestSendRef, /1\. \*\*Use the default test URL\.\*\*[\s\S]*?2\. \*\*Use the URL configured for the project[^*]*\*\*[\s\S]*?3\. \*\*Enter a custom test URL\.\*\*/);
+assert.match(channelTestSendRef, /https:\/\/www\.example\.com/);
+assert.match(channelTestSendRef, /may update that user's subscription status/);
+assert.match(channelTestSendRef, /copy the test `--content-list` and replace only the `href`/);
+assert.match(channelTestSendRef, /Keep `\{\{unsubscribe_url\}\}` in the original task and canvas templates/);
+assert.match(channelTestSendRef, /EMAIL_CHANNEL_TEST_MOCK_UNSUPPORTED/);
+assert.match(buildTaskSaveGuideRef, /engage-setting channel get[\s\S]*Parse `data\.item\.config` as JSON[\s\S]*`paramsList`/);
+assert.match(buildTaskSaveGuideRef, /frequencyLimitsDefault`[\s\S]*without a frequency cap\.[\s\S]*before previewing or saving/);
+assert.match(skill, /4\. If the user requests a frequency cap, set `controlConfig\.frequencyLimits`[\s\S]*?6\. `ae-cli engage-task task save/);
+assert.match(saveTaskRef, /"ruleType": "TASK", "maxTimes": 1/);
+assert.match(saveTaskRef, /meta\.task_saved[\s\S]*data\.result\.errors/);
+assert.ok(skill.includes('references/save-task.md#preflight-and-recovery'));
+// Copying a preflight example must never run a write, even if the shell continues on error.
+const taskExamples = [...skill.matchAll(/```bash\n([\s\S]*?)```/g)]
+  .map(([, block]) => block.split('\n').filter(line => line.startsWith('ae-cli ')));
+const saveExample = 'ae-cli engage-task task save --project-id 1 --req "$TASK_REQ"';
+for (const command of [saveExample + ' --validate', saveExample]) {
+  assert.deepEqual(taskExamples.filter(lines => lines.includes(command)), [[command]]);
+}
+assert.match(skill, /data\.valid=true[\s\S]*preview-only[\s\S]*authorized/);
+assert.match(saveTaskRef, /Email and client[\s\S]*controlGroupSkipPush=true[\s\S]*contentList/);
+assert.ok(buildTaskSaveGuideRef.includes('save-task.md#preflight-and-recovery'));
+assert.match(buildTaskSaveGuideRef, /targetClusterType=2` with `clusterKey`[\s\S]*targetClusterType=1` with `definitionRequest`/);
+assert.match(buildTaskSaveGuideRef, /Never add a separate `config` item/);
+assert.match(saveTaskRef, /Never copy `config\.value` into `body\.config`/);
+const recovery = saveTaskRef.split('### Preflight and recovery')[1]?.split('## 2.')[0];
+assert.match(recovery, /TASK_LEGACY_QP_FORBIDDEN[\s\S]*targetConfig\.qp[\s\S]*Never drop a filter/);
+assert.match(saveTaskRef, /expGroupType=1[\s\S]*enableExp=true[\s\S]*controlGroupSkipPush=true/);
+assert.match(saveTaskRef, /content: null[\s\S]*key\/type\/value/);
+assert.ok(skill.includes('references/save-task.md#content-replacement-and-validation'));
+assert.match(saveTaskRef, /omit `channelConfig\.groupContentList` to inherit[\s\S]*null list as omitted[\s\S]*replaces the entire list/);
+assert.match(saveTaskRef, /every submitted group[\s\S]*Each language[\s\S]*JSON array/);
+assert.match(saveTaskRef, /INVALID_CLIENT_CONTENT_JSON[\s\S]*Do not wrap[\s\S]*rewrite `inAppMessage\.value`[\s\S]*in-app-message\.md/);
+assert.match(recovery, /Correct your own generated parameters automatically only when[\s\S]*Recheck the corrected request/);
+assert.match(recovery, /same error recurs,[\s\S]*stop[\s\S]*preview-only request, stop after preflight/);
+assert.match(recovery, /several clusters match[\s\S]*ask the user[\s\S]*Do not\s+switch channels, audiences, triggers, dates or message content/);
+assert.match(recovery, /meta\.task_saved=false[\s\S]*data\.result\.valid=false[\s\S]*stop writing/);
+assert.match(recovery, /Older versions may omit[\s\S]*task get[\s\S]*Do not save again/);
+assert.match(recovery, /timeout[\s\S]*do not repeat the write[\s\S]*matching name alone is insufficient/);
+assert.match(recovery, /by attempt[\s\S]*local reproduction[\s\S]*generic error does not establish/);
+assert.match(activityTaskRef, /`groupId: 0`/);
+for (const routingSkill of [skill, experimentSkill]) {
+  assert.match(routingSkill, /engage-task task save.*expConfig/);
+  assert.match(routingSkill, /ab_split_flow/);
+  assert.match(routingSkill, /Atlas/);
+  assert.match(routingSkill, /ask [^\n]* before/);
+}
 
 assert.match(skill, /engage-setting\.channel-touch-limits\.list/);
 assert.match(skill, /references\/channel_touch_limits_list\.md/);
@@ -153,18 +225,102 @@ assert.match(skill, /Nested business DTOs passed through `--req` or `--payload` 
 assert.match(skill, /data\.result\.result\.flow_uuid/);
 assert.match(saveFlowRef, /data\.result\.draft_version/);
 assert.match(saveFlowRef, /data\.flow\.node_list/);
-assert.match(saveFlowRef, /data\.item\.config\.params_list/);
-assert.match(saveFlowRef, /channel_status = 0/);
-assert.doesNotMatch(saveFlowRef, /data\.config\.paramsList|channelStatus\s*=\s*2/);
+assert.match(saveFlowRef, /parse `data\.item\.config` as a JSON string, and use its `paramsList`/);
+assert.match(saveFlowRef, /channel_status = 2/);
+assert.doesNotMatch(saveFlowRef, /data\.config\.paramsList|channel_status\s*=\s*0|channelStatus\s*=\s*2/);
 assert.match(flowDetailRef, /data\.flow\.node_list\[\]\.type/);
 assert.match(flowDetailRef, /data\.flow\.mapping_status/);
 assert.doesNotMatch(flowDetailRef, /### `(?:mappingStatus|nodeList|channelStatus)`/);
 assert.match(flowListRef, /data\.items\[\]\.flow_id/);
 assert.match(channelListRef, /data\.items\[\]\.channel_status/);
+const channelSelectionLink = 'channel-list.md#select-a-channel-for-a-task-or-flow';
+assert.ok(skill.includes(`references/${channelSelectionLink}`));
+assert.ok(saveTaskRef.includes(channelSelectionLink));
+assert.ok(saveFlowRef.includes(channelSelectionLink));
+assert.match(channelListRef, /^## Select a channel for a task or flow$/m);
+assert.match(channelListRef, /without provider or\s+status filters/);
+assert.match(channelListRef, /If the lookup fails, explain the actual error/);
+assert.match(channelListRef, /Only save a draft if the user requested one/);
 assert.match(channelDetailRef, /data\.item\.channel_status/);
-assert.match(channelDetailRef, /data\.item\.config\.params_list/);
+assert.match(channelDetailRef, /Parse `data\.item\.config` as a JSON string.*`paramsList`/);
 assert.doesNotMatch(channelDetailRef, /### `channelStatus`/);
+assert.match(skill, /references\/add-channel\.md#c-aws-ses-email-channel/);
+assert.match(skill, /Missing or unverified AWS SES authorization.*wait for them to open it/);
+assert.match(skill, /references\/infobip-sms\.md#when-infobip-authorization-is-needed/);
+assert.match(smsRef, /INFOBIP_AUTHORIZATION_REQUIRED.*empty `data\.items`.*clickable link/s);
+assert.ok(smsRef.includes('<AE_HOST>/#/hermes/setting/taskSet?currentProjectId=<project_id>&tab=sms'));
+assert.match(smsRef, /Never ask the user for an API key or authorization ID/);
+const smsSelectionLink = 'infobip-sms.md#choose-a-channel-and-answer-the-user';
+const savedSmsTestLink = 'infobip-sms.md#test-saved-sms-content';
+assert.ok(skill.includes(`references/${smsSelectionLink}`));
+assert.ok(skill.includes(`references/${savedSmsTestLink}`));
+assert.match(skill, /Never reject SMS based on `market=KR` alone/);
+for (const ref of [
+  channelListRef, channelDetailRef, channelUpdateConfigRef, channelTestSendRef, saveTaskRef, saveFlowRef,
+]) {
+  assert.ok(ref.includes(`(${smsSelectionLink})`), ref.split('\n')[0]);
+}
+assert.match(smsRef, /^## Choose a channel and answer the user$/m);
+for (const ref of [channelListRef, saveTaskRef, saveFlowRef, buildTaskSaveGuideRef]) {
+  assert.match(ref, /For SMS edits, keep the .*channel .*unless the user requests a change/, ref.split('\n')[0]);
+}
+const savedSmsTest = smsRef.split('## Test saved SMS content')[1]?.split('\n## ')[0];
+assert.match(savedSmsTest, /with the saved channel/);
+assert.match(savedSmsTest, /Do not list channels, ask the user to choose a sender or switch to a channel test/);
+assert.match(savedSmsTest, /unavailable or the recipient is incompatible.*stop/);
+assert.ok(addChannelRef.includes('infobip-sms.md#choose-an-authorization-and-phone-property'));
+assert.match(addChannelRef, /Do not ask for a recipient number or title during setup/);
+assert.match(smsRef, /Channel creation needs neither a recipient number nor a title/);
+assert.match(smsRef, /`messageType=SMS`.*international.*\+12025550100.*even with `market=KR`.*provider coverage/);
+assert.match(smsRef, /`messageType=LMS`.*\+82.*`title`.*non-Korean.*offer SMS.*Ask before switching/);
+assert.match(smsRef, /`channel_status=1`.*Reuse the only enabled match.*recall.*marketing/);
+assert.match(smsRef, /`channel_status=2`.*offer to enable.*Wait for authorization/);
+assert.match(smsRef, /check \[channel get\].*explain what is missing/s);
+assert.match(smsRef, /choose by\s+sender name or channel name/);
+assert.match(smsRef, /no SMS channel.*SMS settings URL.*Check authorization separately/s);
+assert.match(smsRef, /internal fields\s+.*out of routine replies/);
+assert.match(smsRef, /Only explain `market` when asked.*backward compatibility/s);
+assert.match(smsRef, /Preserve the server's error\s+code and message.*Older servers may enforce `market`/);
+assert.match(smsRef, /push_succeeded=false.*sends nothing/);
+assert.match(smsRef, /Only send a real test when explicitly requested.*does not confirm delivery/);
+assert.match(skill, /Create an AWS SES email channel.*required.*emailType.*MARKETING.*TRANSACTIONAL/);
+assert.match(skill, /Test an AWS SES email channel.*plain-text connection test.*marketing or transactional/);
+assert.match(channelListRef, /--provider-list '\["aws_ses_email"\]'/);
+assert.match(channelDetailRef, /`7`: `EMAIL`/);
+assert.match(channelUpdateConfigRef, /For a name-only edit, omit `--config`/);
+assert.match(channelUpdateConfigRef, /--enable-touch-event "\$CURRENT_ENABLE_TOUCH_EVENT" --validate/);
+assert.match(channelTestSendRef, /"key":"subject","type":"STRING"/);
+assert.match(channelTestSendRef, /"key":"body","type":"TEXT"/);
+assert.match(channelTestSendRef, /For marketing and transactional channel connection tests/);
+assert.match(channelTestSendRef, /`body_link_required`.*Channel Settings > Send Test/);
+const channelTestExample = channelTestSendRef.match(/--content-list '(\[.*This is a channel connection test.*\])'/);
+assert.ok(channelTestExample, 'Missing AWS SES plain-text test-send example');
+const channelTestBody = JSON.parse(channelTestExample[1]).find(entry => entry.key === 'body');
+assert.equal(channelTestBody.config, undefined);
+assert.equal(channelTestBody.value, 'This is a channel connection test.');
 assert.match(saveTaskRef, /data\.result\.operation_mode/);
+assert.match(saveTaskRef, /build-task-save-guide\.md#email-content-fallback/);
+assert.match(buildTaskSaveGuideRef, /use `paramsList` in that config\s+to verify the `subject` \(`STRING`\) and `body` \(`TEXT`\) definitions/i);
+const marketingFooterLink = 'save-task.md#marketing-unsubscribe-footer';
+assert.ok(skill.includes(`references/${marketingFooterLink}`));
+assert.ok(buildTaskSaveGuideRef.includes(marketingFooterLink));
+assert.ok(saveFlowRef.split('#### `email_push`')[1]?.split('\n#### ')[0].includes(marketingFooterLink));
+const marketingFooterGuide = saveTaskRef.split('##### Marketing unsubscribe footer')[1]?.split('\n### ')[0];
+assert.ok(marketingFooterGuide, 'Missing marketing unsubscribe footer guide');
+assert.match(marketingFooterGuide, /href="\{\{unsubscribe_url\}\}"/);
+assert.ok(skill.includes('references/marketing-email.md'));
+assert.ok(marketingFooterGuide.includes('(marketing-email.md)'));
+assert.ok(buildTaskSaveGuideRef.includes('(marketing-email.md)'));
+assert.ok(saveFlowRef.split('#### `email_push`')[1]?.split('\n#### ')[0].includes('(marketing-email.md)'));
+const marketingAudienceLink = 'save-task.md#marketing-email-draft-audience';
+assert.ok(skill.includes(`references/${marketingAudienceLink}`));
+assert.ok(channelListRef.includes(marketingAudienceLink));
+assert.ok(saveFlowRef.includes(marketingAudienceLink));
+assert.ok(buildTaskSaveGuideRef.includes(marketingAudienceLink));
+const marketingAudienceGuide = saveTaskRef.split('##### Marketing email draft audience')[1]?.split('\n### ')[0];
+assert.match(marketingAudienceGuide ?? '', /Save the requested task or Flow draft[\s\S]*even if the project has no separate marketing opt-in field, value, or segment/);
+assert.match(marketingAudienceGuide, /only when the user requests an opt-in audience filter/);
+assert.match(marketingAudienceGuide, /Hermes filters recipients with an applicable unsubscribe record at marketing email delivery/);
 assert.match(saveTaskRef, /Hermes assigns the outer `--project-id` to `req\.projectId`/);
 assert.match(saveTaskRef, /`aggregation`: `count`, `sum`, or `distinct_count`/);
 assert.match(saveTaskRef, /`operator`: `gt`, `gte`, or `eq`/);
@@ -174,6 +330,21 @@ assert.match(saveTaskRef, /experiment main-goal event filters must not use[\s\S]
 assert.match(saveTaskRef, /`touch_cycle_num` and[\s\S]*`touch_cycle_num_unit`/);
 assert.match(saveTaskRef, /Verified A\/B Task Template/);
 assert.match(saveTaskRef, /group tuple[\s\S]*must be identical/);
+assert.match(skill, /expConfig\.expEntityId="#client_user_id"[\s\S]*task get` again before submitting/);
+assert.match(buildTaskSaveGuideRef, /req_template\.exp_config\.exp_entity_id[\s\S]*draft\.taskId/);
+assert.match(taskSubmitApprovalRef, /task get`[\s\S]*exp_config\.exp_entity_id[\s\S]*Stop before submission/);
+assert.match(saveTaskRef, /#account_id[\s\S]*valid account ID[\s\S]*80 characters/);
+assert.match(saveTaskRef, /exp_config\.percentage_in_layer[\s\S]*stop before approval/);
+const clientExample = JSON.parse(saveTaskRef.split('#### Client A/B draft example')[1].split('```json')[1].split('```')[0]);
+assert.equal(clientExample.channelConfig.channelType, 3);
+assert.equal(clientExample.expConfig.enableExp, true);
+assert.equal(clientExample.expConfig.expEntityId, '#client_user_id');
+assert.equal(clientExample.expConfig.percentageInLayer, 100);
+assert.deepEqual(clientExample.expConfig.expGroupList.map(group => group.percentageInExperiment), [50, 50]);
+assert.deepEqual(clientExample.channelConfig.groupContentList.map(({ contentList, ...tuple }) => {
+  assert.ok(JSON.parse(contentList[0].content)[0].value);
+  return tuple;
+}), clientExample.expConfig.expGroupList);
 assert.match(buildTaskSaveGuideRef, /filterPropertySelectTypes/);
 assert.match(buildTaskSaveGuideRef, /`datetime` is excluded/);
 assert.match(buildTaskSaveGuideRef, /`requiredMainGoalFields` and[\s\S]*`touchCycleRule`/);
@@ -196,6 +367,27 @@ assert.match(
 assert.match(addChannelRef, /created channel is under `data\.item`/);
 assert.match(addChannelRef, /Hermes Capability handler/);
 assert.doesNotMatch(addChannelRef, /projectId is injected into `req` by the CLI/);
+assert.match(addChannelRef, /<AE_HOST>\/#\/hermes\/setting\/taskSet\?currentProjectId=<project_id>/);
+assert.match(addChannelRef, /Apply this handoff in terminal and desktop agents, including agents with browser tools/);
+assert.match(addChannelRef, /the user enters AWS credentials only in the AE web authorization form/);
+assert.match(addChannelRef, /resolve that name with the lookup below before creating/);
+assert.match(addChannelRef, /capability run engage-setting\.email_authorization\.list --input/);
+assert.match(addChannelRef, /`provider_code`.*`region` and `remark`/);
+assert.match(addChannelRef, /ae-cli analysis-meta property list.*--scope user/);
+assert.match(addChannelRef, /`ae-cli interaction` is unavailable.*native question or selection tool/);
+assert.match(addChannelRef, /`req\.config\.appAuthId` before serializing `req\.config`/);
+assert.match(addChannelRef, /`emailType`.*Required\..*`MARKETING`.*`TRANSACTIONAL`/);
+const emailCreateExample = addChannelRef.match(/--validate \\\n\s+--req '(\{"channelType":7[^']+\})'/);
+assert.ok(emailCreateExample, 'Missing AWS SES email create validation example');
+const emailCreateRequest = JSON.parse(emailCreateExample[1]);
+assert.equal(emailCreateRequest.channelSubBizType, 'aws_ses_email');
+assert.deepEqual(JSON.parse(emailCreateRequest.config), {
+  schemaVersion: 1,
+  providerCode: 'AWS_SES',
+  appAuthId: 'EXAMPLE_AUTH_ID',
+  fromAddress: 'sender@example.com',
+  emailType: 'TRANSACTIONAL',
+});
 
 // ---- engage-setting capabilities: skill reference docs linked in SKILL.md ----
 const expectedSettingReferenceLinks = [
@@ -418,6 +610,11 @@ assert.match(activityTaskRef, /triggerTimeStrategy` to `fixed_time_zone/);
 assert.match(activityTopicRef, /Manual \(`2`\) and every triggered type \(`3`-`6`\) are rejected/);
 assert.match(activityTopicRef, /canonical task marker `targetClusterType=1`/);
 assert.match(activityTopicRef, /TOPIC_TASK_OVERRIDE_UNSUPPORTED/);
+assert.ok(skill.includes('references/activity-topic.md#task-level-exclusions'));
+assert.match(activityTopicRef, /directly on `definitionRequest`[\s\S]*comparison `values`/);
+assert.match(activityTopicRef, /### Task-level exclusions[\s\S]*exclude_filter[\s\S]*clusterOutFilters[\s\S]*TOPIC_TASK_AUDIENCE_EXCLUSION_UNSUPPORTED/);
+assert.match(activityTopicRef, /every task in this topic[\s\S]*stop before saving/);
+assert.match(activityTopicRef, /Never drop the exclusion[\s\S]*without authorization[\s\S]*topicDefinitionRequest\.exclude_filter/);
 assert.match(activityTopicRef, /ACTIVITY_SCHEDULE_OUT_OF_RANGE/);
 assert.match(activityApprovalRef, /ACTIVITY_TASK_COMPATIBILITY_VIOLATION/);
 assert.match(activityApprovalRef, /load complete task details/);
@@ -461,5 +658,29 @@ for (const token of expectedWorkbenchCommandTokens) {
 }
 const workbenchRef = readFileSync(path.join(ROOT, 'skills/ae-engage/references/workbench-workbench.md'), 'utf8');
 assert.match(workbenchRef, /engage-workbench\.workbench\.\{list,add,update,delete\}/);
+
+const sharedTestLinks = 'email-test-unsubscribe.md';
+assert.ok(skill.includes(`references/${sharedTestLinks}`));
+assert.ok(channelTestSendRef.includes(`(${sharedTestLinks})`));
+const testLinks = readFileSync(path.join(ROOT, 'skills/ae-engage/references', sharedTestLinks), 'utf8');
+assert.match(testLinks, /1\. .*default test URL.*https:\/\/www\.example\.com[\s\S]*2\. .*configured for the project[\s\S]*3\. .*custom test URL/);
+assert.match(testLinks, /Ask once per batch/);
+assert.match(testLinks, /A\/B variants and languages/);
+assert.match(testLinks, /unsubscribe button can still trigger a real unsubscribe/);
+assert.match(testLinks, /Omit `--unsubscribe-test-url`/);
+assert.match(testLinks, /Do not retry without the flag/);
+for (const [reference, capability] of [
+  ['task-test-send.md', 'engage-task.task.test_send'],
+  ['flow-node-test-send.md', 'engage-flow.node.test_send'],
+]) {
+  assert.ok(skill.includes(`references/${reference}`));
+  const sendTest = readFileSync(path.join(ROOT, 'skills/ae-engage/references', reference), 'utf8');
+  assert.ok(sendTest.includes(capability));
+  assert.ok(sendTest.includes(`(${savedSmsTestLink})`));
+  assert.ok(!sendTest.includes(smsSelectionLink));
+  assert.ok(sendTest.includes(`(${sharedTestLinks})`));
+  assert.match(sendTest, /--unsubscribe-test-url/);
+  assert.match(sendTest, /--dry-run/);
+}
 
 process.stdout.write('engage skill capability contract: OK\n');
