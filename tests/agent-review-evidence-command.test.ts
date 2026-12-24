@@ -293,7 +293,7 @@ test("Skill separates sampled hashes from definition revisions and stores AI exp
 
 test("Skill defines item reasons separately from batch summary and detailed analysis", () => {
   for (const file of [
-    "SKILL.md",
+    "references/agent_review_preflight.md",
     "references/agent_review_submit_to_page.md",
   ]) {
     const content = readFileSync(
@@ -351,7 +351,12 @@ test("Skill requires reviewer-readable copy and bounded hierarchical candidate p
     ),
     "utf8"
   );
-  for (const content of [skill, submit]) {
+  const material = readFileSync(
+    new URL("../skills/ae-analysis/references/agent_review_preflight.md", import.meta.url),
+    "utf8"
+  );
+  assert.ok(skill.includes("agent_review_preflight.md#review-material"));
+  for (const content of [material, submit]) {
     assert.match(
       content,
       /page-visible review text|页面可见|business reviewer|human asset reviewers/i
@@ -373,7 +378,7 @@ test("Skill requires reviewer-readable copy and bounded hierarchical candidate p
     assert.match(content, /raw SQL/);
   }
   {
-    const content = [skill, submit, exportRef].join("\n");
+    const content = [material, submit, exportRef].join("\n");
     assert.match(
       content,
       /first hot dashboard|first `work_unit`|首个高热看板|first work unit/i
@@ -402,7 +407,7 @@ test("Skill requires reviewer-readable copy and bounded hierarchical candidate p
     assert.match(content, /initial candidate pool, not a required submission count/);
     assert.match(content, /from 20 to 50 to 100, then stop/);
   }
-  for (const content of [skill, submit]) {
+  for (const content of [material, submit]) {
     assert.match(content, /relations/);
     assert.match(content, /看板 -> 报表 -> 元数据/);
     assert.match(content, /dashboard.*report.*metadata|dashboard items.*report items/i);

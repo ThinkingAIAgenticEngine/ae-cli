@@ -1,6 +1,6 @@
 ---
 name: dataops-integration
-version: 1.0.0
+version: 1.0.1
 description: "Datasource and data integration: create datasources, configure sync solutions and field mappings, execute and monitor runs. Trigger keywords: datasource, sync, integration, field mapping, data ingestion, MySQL, ClickHouse, DatabricksJdbc."
 metadata:
   requires:
@@ -46,7 +46,9 @@ ae-cli dataops_integration +test_datasource_connect --spaceCode "${spaceCode}" \
   --datasourceName "${datasourceName}"
 ```
 
-Read back the exact datasource name with `+get_datasource_detail`. Creation does not prove connectivity: require `connectStatus=SUCCESS` from the connection test and inspect `connectFails` otherwise. For `+online_datasource`, inspect both `successDataSourceNames` and `failDataSources`; a successful command envelope can contain individual failures.
+The example shares one config. For separate connections, use `--sharedConfig false` and put the production config at `envJsonList[0]` and the development config at `envJsonList[1]`. Check each target in `+get_datasource_detail` after saving. Both connections can succeed even if the targets are reversed.
+
+Require `connectStatus=SUCCESS` from the connection test and inspect `connectFails` otherwise. For `+online_datasource`, inspect both `successDataSourceNames` and `failDataSources`. A successful command envelope can contain individual failures.
 
 ---
 
@@ -73,7 +75,11 @@ ae-cli dataops_integration +list_sync_datasources --spaceCode "${spaceCode}" --e
 Current limitation: `+list_datasource_databases` cannot discover databases for a `te_etl@...` datasource because the backend requires `bizClassify`, which this CLI command does not expose. Report that step as unsupported; do not invent a flag or bypass the CLI through an undocumented API. The commands below cover ordinary external datasources. A catalog value must come from trusted configuration or discovery, not a guessed default.
 
 ```bash
-# List databases under datasource
+# For sources without databases, skip database discovery. This lists apps for AppsFlyer.
+ae-cli dataops_integration +list_datasource_tables --spaceCode "${spaceCode}" \
+  --datasourceId "${datasourceId}"
+
+# For sources such as MySQL, discover the database first.
 ae-cli dataops_integration +list_datasource_databases --spaceCode "${spaceCode}" \
   --datasourceId "${datasourceId}"
 
@@ -318,7 +324,7 @@ For updates, preserve the complete trusted original channel settings. If `gatewa
 | `+get_datasource_detail` | Datasource detail | `--spaceCode` `--datasourceName` |
 | `+list_sync_datasources` | Sync datasources | `--spaceCode` `[--env]` |
 | `+list_datasource_databases` | List datasource databases | `--spaceCode` `--datasourceId` `[--catalog]` `[--env]` |
-| `+list_datasource_tables` | List datasource tables | `--spaceCode` `--datasourceId` `--database` `[--catalog]` `[--env]` |
+| `+list_datasource_tables` | List datasource tables or apps | `--spaceCode` `--datasourceId` `[--database]` `[--catalog]` `[--env]` |
 | `+get_table_structure` | Datasource table structure | `--spaceCode` `--datasourceId` `--database` `--tablePath` `[--catalog]` `[--env]` |
 | `+add_sync_solution` | Create sync solution | `--spaceCode` `--syncName` `--srcComponent` `--srcDatasourceId` `--sinkComponent` `--sinkDatasourceId` `--sourceConfig` `--sinkConfig` `[--channelConfig]` `[--fieldsMapping]` `[--remark]` |
 | `+save_sync_solution` | Update sync solution | `--spaceCode` `--syncId` `--sourceConfig` `--sinkConfig` `[--syncName]` `[--channelConfig]` `[--fieldsMapping]` `[--remark]` |
@@ -331,14 +337,14 @@ For updates, preserve the complete trusted original channel settings. If `gatewa
 - **Datasource components**: `+list_datasource_components` requires no arguments. It returns an array of `componentName`, `componentType`, and `description`.
 - **Datasource component template**: `+get_datasource_component_template` requires only `--componentName`. It returns component metadata, `requiredFields`, `optionalFields`, `envJsonExampleObject`, and `importantNotes`.
 - **Datasource list**: `+list_space_datasources` requires `--spaceCode`; `--datasourceName` and `--componentName` are optional filters. It returns datasource summary fields including `datasourceId`, `dataSourceComponentName`, `dataSourceName`, `dataSourceRemark`, `dataSourceStatus`, `connectStatus`, `syncTaskNum`, and `sharedConfig`.
-- **Datasource detail**: `+get_datasource_detail` requires `--spaceCode` and `--datasourceName`. It returns `datasourceId`, `dataSourceComponentName`, `dataSourceName`, `dataSourceRemark`, `dataSourceStatus`, `connectStatus`, `syncTaskNum`, `sharedConfig`, masked `connectConfig`, `connectFails`, and `lastConnectTime`.
-- **Datasource creation**: `+add_datasource` creates directly (`risk: write`, no CLI confirmation). `envJsonList` must be a JSON array string using keys from the component template `requiredFields`; `sharedConfig=true` uses one config for DEV/PROD, while `sharedConfig=false` requires two configs (DEV, PROD).
+- **Datasource detail**: `+get_datasource_detail` requires `--spaceCode` and `--datasourceName`. It returns `datasourceId`, `dataSourceComponentName`, `dataSourceName`, `dataSourceRemark`, `dataSourceStatus`, `connectStatus`, `syncTaskNum`, `sharedConfig`, masked `connectConfig`, `connectFails`, and `lastConnectTime`. Read `connectConfig.envJsonList` in `[PROD, DEV]` order.
+- **Datasource creation**: `+add_datasource` creates directly (`risk: write`, no CLI confirmation). Pass `--envJsonList` as a JSON array string. Include the component template's `requiredFields` in each config. With `--sharedConfig false`, send two configs in `[PROD, DEV]` order. With `--sharedConfig true`, send one config for both environments.
 - **Datasource connection test**: `+test_datasource_connect` requires `--spaceCode` and `--datasourceName`. It tests the saved datasource config and returns `datasourceName`, `connectStatus`, `connectFails`, `lastConnectTime`, and `nextAction`.
-- **Datasource modification**: `+modify_datasource` creates no preview; it updates only provided optional fields (`risk: write`). Use `--envJsonList` with the same JSON array format as `+add_datasource`.
+- **Datasource modification**: `+modify_datasource` writes directly (`risk: write`). For separate connections, send both complete configs in `[PROD, DEV]` order, preserving production when changing only development. For a shared connection, send one config. To edit only the remark, omit both `--sharedConfig` and `--envJsonList`.
 - **Datasource online**: `+online_datasource` requires `--spaceCode` and `--dataSourceNames`. It executes directly (`risk: write`) and returns `failDataSources` and `successDataSourceNames`.
 - **Sync datasources**: `+list_sync_datasources` requires `--spaceCode`; `--env` is optional and defaults to `DEV`. It returns `sourceComponentSet` and `sinkComponentSet`, grouped by component, with `dataSourceList` and `supportableComponent`.
 - **Datasource databases**: `+list_datasource_databases` requires `--spaceCode` and `--datasourceId`; `--catalog` and `--env` are optional, and `--env` defaults to `DEV`. It returns an array of objects with `databaseName`. Current `te_etl@...` database discovery is unsupported because the CLI lacks the required `bizClassify` parameter.
-- **Datasource tables**: `+list_datasource_tables` requires `--spaceCode`, `--datasourceId`, and `--database`; `--catalog` and `--env` are optional, and `--env` defaults to `DEV`. It returns table metadata including `database`, `tableName`, `tableType`, `tableComment`, `engine`, `disabled`, `disabledReasons`, `sameVersion`, and `supportSharding`.
+- **Datasource tables**: `+list_datasource_tables` requires `--spaceCode` and `--datasourceId`. Omit `--database` for AppsFlyer. Supply the actual database or schema for sources that require one, such as MySQL. The CLI omits empty strings and the server checks whether a database is required. Never invent a placeholder. `--catalog` and `--env` are optional, and `--env` defaults to `DEV`. It returns table metadata including `database`, `tableName`, `tableType`, `tableComment`, `engine`, `disabled`, `disabledReasons`, `sameVersion`, and `supportSharding`.
 - **Datasource table structure**: `+get_table_structure` requires `--spaceCode`, `--datasourceId`, `--database`, and `--tablePath`; `--catalog` and `--env` are optional, and `--env` defaults to `DEV`. It returns `columns` and `partitionColumns`.
 - **Sync solution list**: `+list_sync_solutions` requires only `--spaceCode`. It returns sync metadata including `syncId`, `syncName`, source/sink datasource and table fields, last execution/schedule status codes, owner, remark, and timestamps.
 - **Sync detail**: `+get_sync_detail` requires `--spaceCode` and `--syncId`; `--withParams` is optional and defaults to `false`. It returns source, sink, and field mapping summaries, last execution/schedule status, owner, and `nextAction`; `withParams=true` also returns `usedParams`. It does not return complete editable configs.

@@ -6,6 +6,7 @@ import entity from './entity/index.js';
 import entityEvent from './entity-event/index.js';
 import projectFunction from './function/index.js';
 import info from './info/index.js';
+import markTimeTag from './mark-time-tag/index.js';
 import markTime from './mark-time/index.js';
 import member from './member/index.js';
 import memberCandidate from './member-candidate/index.js';
@@ -30,6 +31,7 @@ const commands: Command[] = [
   ...projectFunction,
   ...info,
   ...markTime,
+  ...markTimeTag,
   ...member,
   ...memberCandidate,
   ...memberGroup,

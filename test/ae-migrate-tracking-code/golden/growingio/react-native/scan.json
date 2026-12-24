@@ -1,0 +1,43 @@
+{
+  "provider": "growingio",
+  "variant": "react-native",
+  "platforms": ["react_native"],
+  "call_sites": [
+    {
+      "id": "cs-1",
+      "file": "src/analytics.js",
+      "line": 4,
+      "kind": "identity",
+      "source_call": "GrowingTracker.setLoginUserId(user.id)",
+      "resolved": true
+    },
+    {
+      "id": "cs-2",
+      "file": "src/analytics.js",
+      "line": 8,
+      "kind": "event",
+      "source_call": "GrowingTracker.trackCustomEvent('viewItem', { item_id: item.id, price: item.price })",
+      "event_name": "viewItem",
+      "params": { "item_id": "item.id", "price": "item.price" },
+      "resolved": true
+    },
+    {
+      "id": "cs-3",
+      "file": "src/analytics.js",
+      "line": 12,
+      "kind": "user_property",
+      "source_call": "GrowingTracker.setLoginUserAttributes({ plan })",
+      "op": "set",
+      "prop": "plan",
+      "value": "plan"
+    },
+    {
+      "id": "cs-4",
+      "file": "src/analytics.js",
+      "line": 16,
+      "kind": "identity",
+      "source_call": "GrowingTracker.cleanLoginUserId()",
+      "resolved": true
+    }
+  ]
+}

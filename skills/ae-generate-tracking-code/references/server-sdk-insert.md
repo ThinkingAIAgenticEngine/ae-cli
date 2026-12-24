@@ -122,11 +122,13 @@ Insertion point: entry file static block / start of main function
 
 Generate:
 - `user_set` / `user_setOnce` / `user_add` / `user_append`: user property upload, based on `draft.user_properties[]` (each entry's `name` + `update_type`)
-- `login()` call: on user login, based on `meta.user_identity`
+- `login()` call: on user login, based on `meta.user_identity` (`account_id`); server SDKs pass `account_id` per event — no client `identify()` / `setDistinctId()`
 
 ### Batch 3..N: Events grouped by event_tag
 
 Insert track calls at corresponding business logic locations for each event.
+
+- `login` event: report only on actual login or when `account_id` changes; do not emit it on every request. Server SDKs pass `account_id` per event; there is no separate client `login()` call trigger
 
 Each batch: use Edit tool; print file list + added line count after completion, ask `ok / undo`.
 

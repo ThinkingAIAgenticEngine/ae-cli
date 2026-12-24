@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { createHash } from 'node:crypto';
+import { Agent, fetch as undiciFetch, type Response } from 'undici';
 import { getActiveHost, getConfigDir } from './config.js';
 import { peekCliToken } from './cli-token.js';
 import { usesManagedSandboxCredential } from './sandbox-runtime.js';
@@ -38,7 +39,6 @@ const CHECK_INTERVAL_MS = 60 * 60 * 1000;
 const NOTIFY_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const FETCH_TIMEOUT_MS = 3000;
 const CLI_CONFIG_PATH = '/v1/ta/cli/config';
-const NATIVE_FETCH = globalThis.fetch;
 
 export interface CompatHostCache {
   host: string;
@@ -176,42 +176,29 @@ export interface CliConfigResult {
 export async function fetchCliConfig(
   host: string,
   cliToken: string,
-  signal?: AbortSignal,
 ): Promise<CliConfigResult | null> {
   const url = new URL(CLI_CONFIG_PATH, host.endsWith('/') ? host : `${host}/`);
   const external = readExternalCliToken(host)?.token === cliToken;
   if (!external) url.searchParams.set('cli-token', cliToken);
   const controller = new AbortController();
-  let agent: { destroy(): Promise<void> } | undefined;
+  // Abort alone may leave a TLS handshake alive until the default connection timeout.
+  const dispatcher = new Agent({ connect: { timeout: FETCH_TIMEOUT_MS } });
   let cleanup: Promise<void> | undefined;
-  const destroy = (): Promise<void> => (agent ? (cleanup ??= agent.destroy().catch(() => {})) : Promise.resolve());
-  const abort = () => { controller.abort(); void destroy(); };
-  signal?.addEventListener('abort', abort, { once: true });
-  if (signal?.aborted) abort();
+  const destroy = (): Promise<void> => cleanup ??= dispatcher.destroy().catch(() => {});
   const timer = setTimeout(() => {
     controller.abort();
     void destroy();
   }, FETCH_TIMEOUT_MS);
   let resp: Response | undefined;
   try {
-    let transportFetch = globalThis.fetch;
-    if (transportFetch === NATIVE_FETCH) {
-      // Abort alone may leave a TLS handshake alive until the default connection timeout.
-      // Bundled CommonJS chunks expose module.exports on default rather than named exports.
-      const undiciMod = await import('undici');
-      const { Agent, fetch: undiciFetch } = undiciMod.default ?? undiciMod;
-      agent = new Agent({ connect: { timeout: FETCH_TIMEOUT_MS } });
-      transportFetch = undiciFetch as unknown as typeof globalThis.fetch;
-    }
     const options = {
-      ...(agent ? { dispatcher: agent } : {}),
+      dispatcher,
       signal: controller.signal,
       headers: { Accept: 'application/json', ...(external ? { 'cli-token': cliToken } : {}), ...internalCallSourceHeaders() },
       ...externalCliTokenRequestOptions(url.toString()),
-      ...(signal ? { redirect: 'error' as const } : {}),
     };
     // Use the same Undici implementation for fetch and its dispatcher.
-    resp = await transportFetch(url.toString(), options);
+    resp = await undiciFetch(url.toString(), options);
     if (!resp.ok) return null;
     const body = (await resp.json()) as { data?: CliConfigPayload } & CliConfigPayload;
     const data = body.data ?? body;
@@ -231,10 +218,8 @@ export async function fetchCliConfig(
         : {}),
     };
   } catch {
-    signal?.throwIfAborted();
     return null;
   } finally {
-    signal?.removeEventListener('abort', abort);
     clearTimeout(timer);
     // Start destroying our own connections before awaiting an unread response body.
     const destroyed = destroy();

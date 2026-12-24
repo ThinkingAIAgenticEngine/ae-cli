@@ -36,12 +36,13 @@ export function parityActions(
   pageFlags: Flag[],
   pageQuery: (ctx: RuntimeContext) => Record<string, unknown>,
 ): Action[] {
-  const thingFlag = stringFlag("id", "Thing ID", true);
+  const thingFlag = stringFlag("id", "Thread ID", true);
   const conversationPath = (ctx: RuntimeContext) =>
     `/things/conversation/${id(ctx.str("conversationId"))}`;
   return [
     ...["members", "options"].map((command): Action => ({
-        command,
+      command,
+      description: command === "members" ? "List eligible workspace members for a Thread" : "Find workspace Threads to link",
       method: "GET",
       suffix: () => `/things/${command}`,
       flags: [
@@ -60,6 +61,7 @@ export function parityActions(
     ...["add", "remove"].map((command): Action => ({
       resource: "collaborator",
       command,
+      description: command === "add" ? "Add a Thread collaborator" : "Remove a Thread collaborator",
       method: command === "remove" ? "DELETE" : "POST",
       suffix: (ctx) => `/things/${id(ctx.str("id"))}/collaborators`,
       flags: [thingFlag, stringFlag("user-id", "Space member ID", true)],
@@ -68,6 +70,7 @@ export function parityActions(
     {
       resource: "entry",
       command: "update",
+      description: "Update a Thread entry",
       method: "PATCH",
       suffix: (ctx) =>
         `/things/${id(ctx.str("id"))}/entries/${id(ctx.str("entryId"))}`,
@@ -119,6 +122,7 @@ export function parityActions(
     {
       resource: "conversation",
       command: "get",
+      description: "Read the conversation snapshot used for Thread work",
       method: "GET",
       suffix: (ctx) => `${conversationPath(ctx)}/snapshot`,
       flags: [conversationFlag],
@@ -126,6 +130,7 @@ export function parityActions(
     {
       resource: "conversation",
       command: "primary",
+      description: "Get the primary Thread for a conversation",
       method: "GET",
       suffix: conversationPath,
       flags: [conversationFlag],
@@ -133,6 +138,7 @@ export function parityActions(
     ...["bind", "unbind"].map((command): Action => ({
       resource: "conversation",
       command,
+      description: command === "bind" ? "Set the primary Thread for a conversation" : "Clear the primary Thread for a conversation",
       method: "POST",
       suffix: conversationPath,
       risk: command === "unbind" ? "high-risk-write" : "write",
@@ -142,15 +148,16 @@ export function parityActions(
       }),
     })),
     {
-        command: "from-message",
+      command: "from-message",
+      description: "Create a Thread or append an entry from a conversation message",
       method: "POST",
       suffix: () => "/things/from-message",
       flags: [
         conversationFlag,
         stringFlag("message-id", "Source message ID", true),
         ...contentFlags,
-        stringFlag("id", "Existing thing ID; omit to create from --title"),
-        { ...stringFlag("title", "New thing title"), sensitive: true },
+        stringFlag("id", "Existing Thread ID; omit to create from --title"),
+        { ...stringFlag("title", "New Thread title"), sensitive: true },
         stringFlag(
           "entry-type",
           "note | progress; only with --id (default: note)",

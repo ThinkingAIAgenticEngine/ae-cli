@@ -1,0 +1,38 @@
+{
+  "provider": "growingio",
+  "variant": "gdp-web",
+  "mode": "switch",
+  "entries": [
+    {
+      "site_id": "cs-1",
+      "file": "src/app.js",
+      "line": 6,
+      "source_call": "gdp('setUserId', user.id)",
+      "ae_call": "login(accountId)",
+      "account_id_source": "user_account",
+      "action": "replace"
+    },
+    {
+      "site_id": "cs-2",
+      "file": "src/app.js",
+      "line": 9,
+      "source_call": "gdp('track', 'signUp', { method: 'phone' })",
+      "ae_event": "sign_up",
+      "display_name": "注册",
+      "platform": "client",
+      "ae_props": { "method": "string" },
+      "action": "replace"
+    },
+    {
+      "site_id": "cs-3",
+      "file": "src/payment.js",
+      "line": 6,
+      "source_call": "gdp('track', 'purchase', { order_id: order.id, amount: order.amount })",
+      "ae_event": "purchase",
+      "display_name": "购买",
+      "platform": "client",
+      "ae_props": { "order_id": "string", "amount": "number" },
+      "action": "add_after"
+    }
+  ]
+}

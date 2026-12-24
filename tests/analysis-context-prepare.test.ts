@@ -84,6 +84,27 @@ test('project-only invocation fills global first; identities, hosts, sessions an
   assert.equal(f.calls.length, 23);
 }));
 
+test('a verified project on a cold session returns the same complete catalog as global then project', async () => fixture(async (f) => {
+  f.state.global = Array.from({ length: 600 }, (_, i) => row('global_' + i, { summary: 'x'.repeat(100) }));
+  f.state.personal = [row('personal_1')];
+  async function collect(projectId?: number) {
+    const args = projectId ? { 'project-id': projectId } : {};
+    const first = await f.execute(args);
+    const items = [...first.items];
+    for (let page = 2; page <= first.total_pages; page++) {
+      items.push(...(await f.execute({ ...args, page })).items);
+    }
+    assert.ok(first.total_pages > 1);
+    return items;
+  }
+  await collect();
+  const staged = await collect(5);
+  assert.equal(f.calls.length, 5);
+  f.state.session = 'cold-project-session';
+  assert.deepEqual(await collect(5), staged);
+  assert.deepEqual(f.calls.slice(5), f.calls.slice(0, 5));
+}));
+
 test('CLI preserves all server-selected personal and project records without folding or aliases', async () => fixture(async (f) => {
   f.state.personal = [row('preference_1', { shared_id: 'semantic_2', differs: false })];
   const result = await f.execute({ 'project-id': 5 });

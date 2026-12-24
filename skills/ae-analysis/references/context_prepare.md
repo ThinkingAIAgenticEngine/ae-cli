@@ -3,13 +3,15 @@
 `ae-cli context prepare` is the read-only L1 entry for every business action in ae-analysis. It does not change existing business commands or count semantics as used. It is distinct from `context +current` (current page) and `project-semantic setup` (management evidence workspace).
 
 ```bash
-# First, before deciding the project: company background + all global personal entries.
+# Only when choosing a project or resolving a default, prepare global context first.
 ae-cli context prepare
-# After resolving the project: retained global context + project background and both project catalogs.
+# For a verified project, start here. This includes company and global personal context.
 ae-cli context prepare --project-id <project_id>
 # If remaining_pages is nonzero, retain scope and consume ALL subsequent pages.
 ae-cli context prepare --project-id <project_id> --page 2
 ```
+
+Use the project directly only if its ID is verified for the current host, company and account without relying on global defaults. A name alone, an old session or an ambiguous match requires global preparation and project resolution first. In either path read all returned pages, including company and global details needed for the task. Never fall back to another project on a failure.
 
 ## Session and cache
 

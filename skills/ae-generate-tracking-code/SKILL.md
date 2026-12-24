@@ -1,5 +1,6 @@
 ---
 name: ae-generate-tracking-code
+version: 1.0.1
 description: "Generate or insert AE SDK tracking code, LogBus2 configuration, and debug scripts from a tracking plan. Choose insert or snippet output for each platform. Server-side generation defaults to LoggerConsumer with LogBus2."
 ---
 
@@ -298,7 +299,7 @@ From the plan file, read:
 - `meta.sdk_integration_mode` — SDK integration mode
 - `meta.client_sdk_type` — client SDK type (if `client_only` or `both`)
 - `meta.server_language` — server language (if `server_only` or `both`)
-- `meta.user_identity` — user identity config (used to generate `login()` / `identify()` calls)
+- `meta.user_identity` — user identity config (generate `login()` for `account_id`; generate `identify()` / `setDistinctId()` only when `distinct_id_strategy` is `custom` or `device_id`, once immediately after SDK init and before any event; do not emit it for `auto`)
 - `user_properties` — user property pool (each entry's `name` + `update_type`, used to generate `user_set` / `user_setOnce` / `user_add` calls)
 
 **Determine list of platforms to generate code for**:
@@ -640,7 +641,7 @@ Validation steps:
 ### After validation passes
 
 - Remind user to commit changes (if any `insert` was used)
-- Remind user to call `login()` / `identify()` (associate user IDs) and `user_set` / `user_setOnce` / `user_add` (set user properties) at the right business moments
+- Remind user to call `login()` (associate account IDs) and `user_set` / `user_setOnce` / `user_add` (set user properties) at the right business moments; follow the plan's visitor-ID strategy and do not add `identify()` / `setDistinctId()` unless the plan explicitly requires a custom or device-ID visitor ID
 - Remind user to copy daemon.json to LogBus2 conf/ directory
 
 ### Validation failure

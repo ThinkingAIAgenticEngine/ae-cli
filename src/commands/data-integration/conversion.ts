@@ -410,8 +410,6 @@ export function convertRow(
     // A dotted target is a plan-only sub-property declaration: the parent object/array_row
     // carries the nested value, so a child row never reads or emits data of its own.
     if (property.target.includes('.')) continue;
-    // The only mapped preset targets are Atlas exposure properties.
-    if (property.target.startsWith('#') && eventName !== 'te_experiment_exposure') continue;
     if (excluded.has(property.source)) continue;
     let value = stripQuotes(row[property.source]);
     if (isMissing(value)) continue;
@@ -426,8 +424,8 @@ export function convertRow(
     }
   }
   // #zone_offset is event-data-only (track); user profile records never carry it.
-  const zoneOffset = recordType === 'track' && normalizedTime && mapping.zone_offset_value !== undefined
-    ? resolveZoneOffsetValue(mapping.zone_offset_value, normalizedTime.instant)
+  const zoneOffset = recordType === 'track' && mapping.zone_offset_value !== undefined
+    ? resolveZoneOffsetValue(mapping.zone_offset_value, now)
     : recordType === 'track' && mapping.zone_offset_field
       ? readZoneOffset(row, mapping.zone_offset_field)
       : undefined;
@@ -465,26 +463,30 @@ function readOptionalField(row: LocalDataRow, field: string | undefined): string
   return text.length > 0 ? text : undefined;
 }
 
-/** Resolve a region at the event instant, including historical daylight saving changes. */
-function resolveZoneOffsetValue(value: number | string, instant: Date): number {
+/**
+ * Resolve a zone_offset_value (an integer, or an IANA name) to its integer UTC-hour offset.
+ * Whole-hour zones resolve exactly; sub-hour offsets (e.g. +5:30) round to the nearest whole
+ * hour per AE's integer contract; DST zones resolve to the offset in effect at `now`.
+ */
+function resolveZoneOffsetValue(value: number | string, now: Date): number {
   if (typeof value === 'number') return value;
   const dtf = new Intl.DateTimeFormat('en-US', { timeZone: value, timeZoneName: 'longOffset' });
-  const offsetName = dtf.formatToParts(instant).find((part) => part.type === 'timeZoneName')?.value;
+  const offsetName = dtf.formatToParts(now).find((part) => part.type === 'timeZoneName')?.value;
   if (!offsetName || offsetName === 'GMT') return 0;
   const match = /^GMT([+-])(\d{1,2}):?(\d{2})?$/.exec(offsetName);
   if (!match) return 0;
   const sign = match[1] === '-' ? -1 : 1;
-  return sign * (Number(match[2]) + Number(match[3] ?? 0) / 60);
+  return Math.round(sign * (Number(match[2]) + Number(match[3] ?? 0) / 60));
 }
 
-/** Read a zone_offset_field value as a UTC-hour offset in [-12,14]. */
+/** Read a zone_offset_field value as an integer UTC-hour offset in [-12,14]. */
 function readZoneOffset(row: LocalDataRow, field: string): number | undefined {
   const value = stripQuotes(row[field]);
   if (value === null || value === undefined) return undefined;
   const text = String(value).trim();
   if (!text) return undefined;
   const offset = Number(text);
-  return Number.isFinite(offset) && offset >= -12 && offset <= 14 ? offset : undefined;
+  return Number.isInteger(offset) && offset >= -12 && offset <= 14 ? offset : undefined;
 }
 
 /**

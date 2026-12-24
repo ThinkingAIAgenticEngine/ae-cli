@@ -17,14 +17,14 @@ function buildArgs(ctx: RuntimeContext) {
 export const addDatasource: Command = {
   service: 'dataops_integration',
   command: '+add_datasource',
-  description: 'Create a datasource. Required: spaceCode, componentName, dataSourceName, sharedConfig, envJsonList. Optional: dataSourceRemark. envJsonList is a JSON array string whose keys must match requiredFields from +get_datasource_component_template; sharedConfig=true uses one config for DEV/PROD, sharedConfig=false requires two configs (DEV, PROD).',
+  description: 'Create a datasource. With sharedConfig=false, send envJsonList in [PROD, DEV] order (production first, development second). With sharedConfig=true, send one config for both environments.',
   flags: [
     { name: 'spaceCode', type: 'string', required: true, desc: 'Space code' },
     { name: 'componentName', type: 'string', required: true, desc: 'Datasource component name from +list_datasource_components, e.g. MySQL or ClickHouse' },
     { name: 'dataSourceName', type: 'string', required: true, desc: 'Datasource name (1-80 characters)' },
     { name: 'dataSourceRemark', type: 'string', required: false, desc: 'Datasource remark (max 200 characters)' },
-    { name: 'sharedConfig', type: 'boolean', required: true, desc: 'true: one envJsonList item is copied to DEV/PROD; false: provide two items (DEV, PROD)' },
-    { name: 'envJsonList', type: 'string', required: true, desc: 'JSON array string of component connection fields. Keys must match requiredFields from +get_datasource_component_template' },
+    { name: 'sharedConfig', type: 'boolean', required: true, desc: 'Use true for one shared config or false for two configs in [PROD, DEV] order' },
+    { name: 'envJsonList', type: 'string', required: true, desc: 'JSON array string with one shared config or two in [PROD, DEV] order. Include requiredFields from +get_datasource_component_template in each config' },
   ],
   risk: 'write',
   dryRun: (ctx) => buildDataopsApiDryRun(ctx, toolName, buildArgs(ctx)),

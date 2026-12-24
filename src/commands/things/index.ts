@@ -58,7 +58,7 @@ const thingFlags: Flag[] = [
     name: "title",
     type: "string",
     sensitive: true,
-    desc: "Thing title, 1 to 200 characters",
+    desc: "Thread title, 1 to 200 characters",
   },
   {
     name: "description",
@@ -87,12 +87,12 @@ const thingFlags: Flag[] = [
     name: "file",
     type: "string",
     sensitive: true,
-    desc: "UTF-8 JSON file containing thing fields",
+    desc: "UTF-8 JSON file containing Thread fields",
   },
   {
     name: "stdin",
     type: "boolean",
-    desc: "Read thing field JSON from standard input",
+    desc: "Read Thread fields as JSON from standard input",
   },
 ];
 
@@ -160,10 +160,10 @@ export function thingBody(ctx: RuntimeContext) {
   try {
     fields = input ? JSON.parse(input) : {};
   } catch {
-    throw new Error("Invalid thing JSON. Supply a valid JSON object.");
+    throw new Error("Invalid Thread JSON. Supply a valid JSON object.");
   }
   if (!fields || Array.isArray(fields) || typeof fields !== "object")
-    throw new Error("Input must be an thing field object");
+    throw new Error("Input must be a JSON object containing Thread fields");
   const allowed = [
     "title",
     "description",
@@ -173,7 +173,7 @@ export function thingBody(ctx: RuntimeContext) {
     "collaboratorIds",
   ];
   if (Object.keys(fields).some((key) => !allowed.includes(key)))
-    throw new Error("Input contains unsupported thing fields");
+    throw new Error("Input contains unsupported Thread fields");
   for (const key of allowed) {
     const value = ctx.str(key);
     if (value) {
@@ -208,7 +208,7 @@ export function thingBody(ctx: RuntimeContext) {
     fields.status &&
     !["open", "paused", "done"].includes(String(fields.status))
   )
-    throw new Error("Invalid thing status");
+    throw new Error("Invalid Thread status");
   return fields;
 }
 
@@ -216,6 +216,7 @@ export type Action = {
   // 事项本体动作不带 resource 层，直接挂在 things 服务下（ae-cli things list/get/...）。
   resource?: "entry" | "asset" | "conversation" | "collaborator";
   command: string;
+  description: string;
   risk?: Command["risk"];
   method: "GET" | "POST" | "PATCH" | "DELETE";
   suffix: (ctx: RuntimeContext) => string;
@@ -252,6 +253,7 @@ const actions: Action[] = [
   {
     resource: "asset",
     command: "available",
+    description: "List workspace files available to attach to a Thread",
     method: "GET",
     suffix: () => "/things/assets",
     flags: [...pageFlags],
@@ -260,6 +262,7 @@ const actions: Action[] = [
   {
     resource: "asset",
     command: "list",
+    description: "List files attached to a Thread",
     method: "GET",
     suffix: (ctx) => `/things/${thingId(ctx)}/assets`,
     flags: [idFlag, ...pageFlags],
@@ -268,6 +271,7 @@ const actions: Action[] = [
   {
     resource: "asset",
     command: "link",
+    description: "Attach a workspace file to a Thread",
     validate: (ctx) => {
       validateAttachmentRole(ctx);
       if (Boolean(ctx.str("assetId")) === Boolean(ctx.str("path")))
@@ -304,6 +308,7 @@ const actions: Action[] = [
   {
     resource: "asset",
     command: "unlink",
+    description: "Detach a file from a Thread",
     method: "DELETE",
     suffix: (ctx) => `/things/${thingId(ctx)}/assets`,
     flags: [
@@ -320,6 +325,7 @@ const actions: Action[] = [
   {
     resource: "asset",
     command: "publish",
+    description: "Publish a file to the workspace and attach it to a Thread",
     validate: validateAttachmentRole,
     method: "POST",
     suffix: (ctx) => `/things/${thingId(ctx)}/publish-asset`,
@@ -402,6 +408,7 @@ const actions: Action[] = [
 
   {
     command: "conversations",
+    description: "List conversations linked to a Thread",
     method: "GET",
     suffix: (ctx) => `/things/${thingId(ctx)}/conversations`,
     flags: [idFlag, ...pageFlags],
@@ -409,6 +416,7 @@ const actions: Action[] = [
   },
   {
     command: "link-conversation",
+    description: "Link a conversation to a Thread without changing its primary Thread",
     method: "POST",
     suffix: (ctx) => `/things/${thingId(ctx)}/conversations`,
     flags: [
@@ -417,7 +425,7 @@ const actions: Action[] = [
         name: "conversation-id",
         type: "string",
         required: true,
-        desc: "Owned conversation to reference; does not replace its primary thing",
+        desc: "Owned conversation to reference; does not replace its primary Thread",
       },
     ],
     body: (ctx) => ({
@@ -426,6 +434,7 @@ const actions: Action[] = [
   },
   {
     command: "context",
+    description: "Read live Thread context or a saved run snapshot",
     method: "GET",
     suffix: (ctx) => `/things/${thingId(ctx)}/context`,
     flags: [
@@ -441,6 +450,7 @@ const actions: Action[] = [
   },
   {
     command: "list",
+    description: "List workspace Threads",
     method: "GET",
     suffix: () => "/things",
     flags: [
@@ -451,7 +461,7 @@ const actions: Action[] = [
         sensitive: true,
         desc: "Search title and description",
       },
-      { name: "status", type: "string", desc: "Filter by open, paused, done, or archived. The default list excludes archived Things." },
+      { name: "status", type: "string", desc: "Filter by open, paused, done, or archived. The default list excludes archived Threads." },
       { name: "assignee-id", type: "string", desc: "Filter assignee" },
     ],
     params: (ctx) => ({
@@ -465,12 +475,14 @@ const actions: Action[] = [
   },
   {
     command: "get",
+    description: "Get Thread details",
     method: "GET",
     suffix: (ctx) => `/things/${thingId(ctx)}`,
     flags: [idFlag],
   },
   {
     command: "create",
+    description: "Create a workspace Thread",
     method: "POST",
     suffix: () => "/things",
     flags: thingFlags,
@@ -482,12 +494,13 @@ const actions: Action[] = [
         typeof fields.description !== "string" ||
         !fields.description.trim()
       )
-        throw new Error("Thing creation requires title and description");
+        throw new Error("Creating a Thread requires a title and description");
       return fields;
     },
   },
   {
     command: "update",
+    description: "Update a Thread",
     method: "PATCH",
     suffix: (ctx) => `/things/${thingId(ctx)}`,
     flags: [idFlag, versionFlag, ...thingFlags],
@@ -498,6 +511,7 @@ const actions: Action[] = [
   },
   ...["archive", "restore"].map((command): Action => ({
     command,
+    description: command === "archive" ? "Archive a Thread" : "Restore a Thread",
     method: "POST",
     suffix: (ctx) => `/things/${thingId(ctx)}/${command}`,
     flags: [idFlag, versionFlag],
@@ -505,6 +519,7 @@ const actions: Action[] = [
   })),
   {
     command: "delete",
+    description: "Permanently delete a Thread",
     method: "DELETE",
     suffix: (ctx) => `/things/${thingId(ctx)}`,
     flags: [
@@ -513,7 +528,7 @@ const actions: Action[] = [
       {
         name: "confirm-delete",
         type: "boolean",
-        desc: "Confirm irreversible deletion of the thing and all links; keep conversations, messages and files",
+        desc: "Confirm irreversible deletion of the Thread and all links; keep conversations, messages and files",
       },
     ],
     validate: (ctx) => {
@@ -530,6 +545,7 @@ const actions: Action[] = [
   {
     resource: "entry",
     command: "list",
+    description: "List entries in a Thread",
     method: "GET",
     suffix: (ctx) => `/things/${thingId(ctx)}/entries`,
     flags: [idFlag, ...pageFlags],
@@ -538,6 +554,7 @@ const actions: Action[] = [
   {
     resource: "entry",
     command: "append",
+    description: "Append an entry to a Thread",
     method: "POST",
     suffix: (ctx) => `/things/${thingId(ctx)}/entries`,
     flags: [
@@ -602,9 +619,7 @@ export const thingsCommands: Command[] = actions.map((action) => ({
   service: "things",
   resource: action.resource,
   command: action.command,
-  description: action.resource
-    ? `${action.command} a workspace thing ${action.resource} (Transitional TE REST)`
-    : `${action.command} a workspace thing (Transitional TE REST)`,
+  description: `${action.description} (Transitional TE REST)`,
   risk:
     action.risk ??
     (action.method === "GET"
@@ -665,7 +680,7 @@ const scopeFlags: Flag[] = [
     name: "thing-ids",
     type: "string",
     sensitive: true,
-    desc: "Explicit comma-separated thing IDs; cannot combine with assignee scope",
+    desc: "Explicit comma-separated Thread IDs; cannot combine with assignee scope",
   },
   { name: "assignee-id", type: "string", desc: "Assignee scope" },
   {
@@ -696,7 +711,7 @@ function explicitIds(ctx: RuntimeContext) {
     ),
   ];
   if (ids.length > 1000)
-    throw new Error("At most 1000 explicit thing IDs are supported");
+    throw new Error("At most 1000 explicit Thread IDs are supported");
   if (ids.length && ctx.str("assigneeId"))
     throw new Error("Use explicit IDs or assignee scope");
   return ids;
@@ -774,7 +789,7 @@ thingsCommands.push(
   {
     service: "things",
     command: "remind",
-    description: "Send a workspace message center reminder to view a specific Thing",
+    description: "Send a message center reminder to view a Thread",
     helpText:
       "You can remind other active collaborators. If you are a collaborator, you can also remind the current assignee if they are an active space member. You cannot remind yourself. Use --dry-run to check the selection. Retry an uncertain result with the same --command-id and recipients.",
     risk: "write",
@@ -799,8 +814,8 @@ thingsCommands.push(
     command,
     description:
       command === "+detail"
-        ? "Collect thing facts and complete timeline with collection boundaries"
-        : "Collect scoped thing facts and period changes for review or summaries",
+        ? "Collect Thread details and history, including any collection limits"
+        : "Collect Thread details and changes for a selected period",
     risk: "read",
     flags: [...targetFlags, ...(command === "+detail" ? [idFlag] : scopeFlags)],
     validate: (ctx) => {

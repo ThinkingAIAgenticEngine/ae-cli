@@ -1,0 +1,17 @@
+{
+  "provider": "growingio",
+  "variant": "gdp-web",
+  "platforms": ["web"],
+  "call_sites": [
+    {
+      "id": "cs-1",
+      "file": "src/analytics.js",
+      "line": 7,
+      "kind": "event",
+      "source_call": "gdp('track', 'purchase', { order_id: order.id, amount: order.amount })",
+      "event_name": "purchase",
+      "params": { "order_id": "order.id", "amount": "order.amount" },
+      "resolved": true
+    }
+  ]
+}

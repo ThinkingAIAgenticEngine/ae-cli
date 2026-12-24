@@ -4,6 +4,8 @@ Shared input: [common building blocks](../ai_models.md#common-building-blocks).
 
 Use for ordered conversion steps with a conversion window.
 
+A conversion window of one day spans 24 elapsed hours. Crossing midnight alone does not end it.
+
 ```json
 {
   "time_range": {"mode": "previous", "unit": "day", "value": 7},

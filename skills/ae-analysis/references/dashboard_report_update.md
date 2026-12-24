@@ -27,13 +27,13 @@ ae-cli analysis dashboard-report update --project-id <project_id> --dashboard-id
 ae-cli analysis dashboard-report update --project-id <project_id> --dashboard-id <dashboard_id> --report-id <report_id> --position-x <grid_x> --position-y <grid_y> --reports-version <fresh_reports_version>
 ```
 
-- `--frame-size medium|large`: medium is 10x10 grid units; large is 20 columns wide and preserves a valid large-card height. Omit to preserve size. This does not change the chart type.
+- `--frame-size small|medium|large`: eligible small cards are 5x5, medium is 10x10 grid units; large is 20 columns wide and preserves a valid large-card height. Omit to preserve size. This does not change the chart type.
 - `--position-x` and `--position-y`: supply both as non-negative integers. x is 0..19 and x plus the card width must not exceed 20; y is 0..10000 as a CLI safety bound against excessive page compaction work. These are zero-based grid coordinates, not an ordinal report index or pixels. Medium cards fit x=0..10; large cards require x=0.
 - `--reports-version`: required for any size/position change, including a combined presentation patch. Use the fresh dashboard version, not `--report-version`. Zero is a valid initial version, not a conflict-check bypass.
 
 The gateway preserves all other report, note, and tag entries and unknown layout settings. It rejects occupied destinations rather than silently moving other cards; combine size and position to choose a fitting unoccupied destination. The native page vertically compacts gaps, so the saved coordinates are a grid placement intent, not a promise to keep empty vertical space. Layout changes never add/remove cards or modify the source report.
 
-Position changes require an initialized, valid saved layout containing the target card. If unavailable, save the board layout in the analysis page first; do not invent missing card positions or overwrite the full dashboard definition. A size-only change can update an uninitialized board without inventing its layout. Existing malformed layouts still fail safely. Stale versions and invalid mixed updates cause no partial layout, size, or presentation writes; reread and explicitly choose a new update after a conflict. Legacy presentation-only requests do not require a layout version.
+Missing positions are filled automatically on supported servers. Use [dashboard-layout get](dashboard_layout_get.md) for allowed sizes and [dashboard-layout update](dashboard_layout_update.md) for insertion, repair, notes or tags. Existing malformed layouts still fail safely. Stale versions and invalid mixed updates cause no partial layout, size, or presentation writes; reread and explicitly choose a new update after a conflict. Legacy presentation-only requests do not require a layout version.
 
 ## Event chart and table presentation
 

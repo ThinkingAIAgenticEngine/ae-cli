@@ -220,6 +220,8 @@
 | 基础事件 | `login` | 用户登录 | both | `account_id` |
 | 基础事件 | `logout` | 用户登出 | both | `session_duration` |
 
+> `login` event is reported only on real login or when `account_id` changes; the SDK `login()` API only sets `#account_id` and does not emit a login event.
+
 **成长模块**：
 
 | 模块 | 事件名 | 显示名 | platform | 必带属性 |

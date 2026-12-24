@@ -7,6 +7,7 @@ import reportChangeLog from './report-change-log/index.js';
 import reportVersion from './report-version/index.js';
 import reportAbnormal from './report-abnormal/index.js';
 import dashboard from './dashboard/index.js';
+import dashboardLayout from './dashboard-layout/index.js';
 import dashboardReport from './dashboard-report/index.js';
 import dashboardReportData from './dashboard-report-data/index.js';
 import query from './query/index.js';
@@ -28,7 +29,6 @@ import entityDetail from './entity-detail/index.js';
 import drilldownEvents from './drilldown-events/index.js';
 import drilldownEntities from './drilldown-entities/index.js';
 import drilldownUserEvents from './drilldown-user-events/index.js';
-import drilldownSessionDetails from './drilldown-session-details/index.js';
 import user from './user/index.js';
 import queryCluster from './query-cluster/index.js';
 import sqlTable from './sql-table/index.js';
@@ -36,6 +36,7 @@ import entity from './entity/index.js';
 import inputFile from './input-file/index.js';
 import project from './project/index.js';
 import tracking from './tracking/index.js';
+import adIntegration from './ad-integration/index.js';
 import alert from './alert/index.js';
 import alertDetail from './alert-detail/index.js';
 import alertJob from './alert-job/index.js';
@@ -45,11 +46,7 @@ import feedback from './feedback/index.js';
 import semanticUsage from './semantic-usage/index.js';
 import scenario from './scenario/index.js';
 import badCase from './bad-case/index.js';
-import onboarding from './onboarding/index.js';
-import { sendMemberInvitation } from './member-invitation/send.js';
 import { registerCapabilityGatewayRoute } from '../../core/capability-routing.js';
-
-export { sendMemberInvitation };
 
 registerCapabilityGatewayRoute('analysis', { gatewayDomain: 'analysis' });
 registerCapabilityGatewayRoute('project', { gatewayDomain: 'analysis' });
@@ -65,6 +62,7 @@ export const baseCommands: Command[] = [
   ...reportVersion,
   ...reportAbnormal,
   ...dashboard,
+  ...dashboardLayout,
   ...dashboardReport,
   ...dashboardReportData,
   ...query,
@@ -86,7 +84,6 @@ export const baseCommands: Command[] = [
   ...drilldownEvents,
   ...drilldownEntities,
   ...drilldownUserEvents,
-  ...drilldownSessionDetails,
   ...user,
   ...sqlTable,
   ...queryCluster,
@@ -94,6 +91,7 @@ export const baseCommands: Command[] = [
   ...inputFile,
   ...project,
   ...tracking,
+  ...adIntegration,
   ...alert,
   ...alertDetail,
   ...alertJob,
@@ -105,7 +103,6 @@ export const baseCommands: Command[] = [
   ...badCase,
 ];
 
-// The bundled PLG Skill documents onboarding and member invitations.
-const commands: Command[] = [...baseCommands, ...onboarding, sendMemberInvitation];
+const commands: Command[] = [...baseCommands];
 
 export default commands;

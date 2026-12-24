@@ -1,5 +1,7 @@
 import fs from 'fs';
-import JSONbig from 'json-bigint';
+import { createRequire } from 'module';
+const require = createRequire(import.meta.url);
+const JSONbig = require('json-bigint');
 
 // json-bigint checks token length rather than integer safety when storeAsString
 // is enabled. Compare its lossless result with the native parse so only bare

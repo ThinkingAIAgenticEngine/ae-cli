@@ -10,6 +10,7 @@ import {
   projectIdFlag,
   queryFlag,
 } from '../../capability-shared.js';
+import { tagNames } from './tags.js';
 
 export const projectMarkTimeList = createAnalysisCapabilityCommand({
   resource: 'project mark-time',
@@ -19,6 +20,7 @@ export const projectMarkTimeList = createAnalysisCapabilityCommand({
   flags: [
     projectIdFlag,
     queryFlag,
+    { name: 'tag-names', type: 'json', required: false, desc: 'Match any exact name in a nonempty JSON array, in addition to the content query.' },
     fieldsFlag,
     limitFlag,
     offsetFlag,
@@ -27,6 +29,7 @@ export const projectMarkTimeList = createAnalysisCapabilityCommand({
   risk: 'read',
   buildInput: (ctx) => compactInput({
     project_id: ctx.num('project-id'),
+    tag_names: tagNames(ctx, 'tag-names', false),
     query: optionalString(ctx, 'query'),
     fields: optionalJson(ctx, 'fields'),
     limit: optionalNumber(ctx, 'limit'),

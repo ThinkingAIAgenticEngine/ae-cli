@@ -1,0 +1,53 @@
+{
+  "provider": "growingio",
+  "variant": "android-autotracker",
+  "mode": "switch",
+  "entries": [
+    {
+      "site_id": "cs-1",
+      "file": "src/AnalyticsHelper.kt",
+      "line": 5,
+      "source_call": "GrowingAutotracker.get().setLoginUserId(userId)",
+      "ae_call": "login(accountId)",
+      "account_id_source": "user_account",
+      "action": "replace"
+    },
+    {
+      "site_id": "cs-2",
+      "file": "src/AnalyticsHelper.kt",
+      "line": 12,
+      "source_call": "GrowingAutotracker.get().trackCustomEvent(\"viewItem\", attrs)",
+      "ae_event": "view_item",
+      "display_name": "浏览商品",
+      "platform": "client",
+      "ae_props": { "item_id": "string", "price": "number" },
+      "action": "replace"
+    },
+    {
+      "site_id": "cs-3",
+      "file": "src/AnalyticsHelper.kt",
+      "line": 18,
+      "source_call": "GrowingAutotracker.get().setGeneralProps(props)",
+      "ae_call": "set_super_properties",
+      "ae_props": { "channel": "string" },
+      "action": "replace"
+    },
+    {
+      "site_id": "cs-4",
+      "file": "src/AnalyticsHelper.kt",
+      "line": 24,
+      "source_call": "GrowingAutotracker.get().setLoginUserAttributes(attrs)",
+      "ae_call": "user_set",
+      "ae_props": { "plan": "string" },
+      "action": "replace"
+    },
+    {
+      "site_id": "cs-5",
+      "file": "src/AnalyticsHelper.kt",
+      "line": 28,
+      "source_call": "GrowingAutotracker.get().cleanLoginUserId()",
+      "ae_call": "logout()",
+      "action": "replace"
+    }
+  ]
+}

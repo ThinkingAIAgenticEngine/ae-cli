@@ -1,4 +1,5 @@
 import type { Command } from '../../../framework/types.js';
+import { memberCliTokenGet } from './cli-token.js';
 import { systemConfigurationCommands } from './configuration.js';
 import { systemExternalAccessCommands } from './external-access.js';
 import { systemIdentityCommands } from './identity.js';
@@ -12,9 +13,11 @@ const commands: Command[] = [
   ...systemIdentityCommands,
   ...systemOpenApiTokenCommands,
   ...systemExternalAccessCommands,
+  memberCliTokenGet,
   ...systemSecurityCommands,
   ...systemMonitoringCommands,
   ...systemConfigurationCommands,
 ];
 
+export { memberCliTokenGet };
 export default commands;

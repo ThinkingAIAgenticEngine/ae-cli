@@ -6,6 +6,7 @@
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createPublicKey, publicEncrypt } from 'node:crypto';
 import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -32,6 +33,7 @@ const expectedSystemIds = [
   'system.cli_query_quota.batch_set',
   'system.cli_query_quota.get',
   'system.cli_token.batch_generate',
+  'system.cli_token.get',
   'system.external_access.list',
   'system.external_token.batch_expire',
   'system.external_token.batch_set_expiry',
@@ -724,6 +726,70 @@ await test('OpenAPI token get keeps preflights and normal output free of credent
     assert.equal(existsSync(unavailableOutput), false);
   } finally {
     globalThis.fetch = originalFetch;
+    clearCliToken(host);
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+await test('member CLI token get restricts reveal to an active matching private output', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'ae-cli-member-'));
+  const output = join(directory, 'credential.json');
+  const command = byId('system.cli_token.get');
+  const host = 'https://ta.example.com';
+  const token = 'cli_synthetic_member';
+  const flags = { 'company-id': 17, 'open-id': 'member' };
+  const active = { company_id: 17, open_id: 'member', status: 'active', expires_at: '2027-02-01T01:30:00Z' };
+  let data: Record<string, unknown> = active;
+  let previousDelivery: string | undefined;
+  const requests: Record<string, unknown>[] = [];
+  const original = globalThis.fetch;
+  setCliTokenManual('cli_synthetic_operator', host);
+  globalThis.fetch = async (request, init) => {
+    const url = new URL(String(request));
+    if (url.pathname.endsWith('/token/renew')) return new Response('{"return_code":0}');
+    assert.match(url.pathname, /\/analysis\/v1\/capabilities\/system\.cli_token\.get\//);
+    const { input } = JSON.parse(String(init?.body));
+    requests.push(input);
+    if (input.delivery_public_key && data === active) {
+      const key = createPublicKey({ key: Buffer.from(input.delivery_public_key, 'base64'), format: 'der', type: 'spki' });
+      previousDelivery = publicEncrypt({ key, oaepHash: 'sha256' }, Buffer.from(token)).toString('base64');
+      return new Response(JSON.stringify({ ok: true, data: { ...active, encrypted_credential: previousDelivery } }));
+    }
+    return new Response(JSON.stringify({ ok: true, data: url.pathname.endsWith('/execute') ? data : { input } }));
+  };
+  try {
+    await assert.rejects(command.execute(ctx({ 'company-id': 17 })), /exactly one/);
+    await assert.rejects(command.execute(ctx({ ...flags, 'login-name': 'alice' })), /exactly one/);
+    await command.validateInput!(ctx({ ...flags, output }));
+    await command.dryRun!(ctx({ ...flags, output }));
+    assert.equal(existsSync(output), false);
+    assert.deepEqual(unwrapOutputData(await command.execute(ctx(flags))), active);
+    assert.deepEqual(requests, Array(3).fill({ company_id: 17, open_id: 'member' }));
+    const result = await command.execute(ctx({ 'company-id': 17, 'login-name': 'alice', output }));
+    const { delivery_public_key, ...lookup } = requests.at(-1)!;
+    assert.equal(typeof delivery_public_key, 'string');
+    assert.deepEqual(lookup, { company_id: 17, login_name: 'alice', reveal: true });
+    assert.deepEqual(unwrapOutputData(result), { ...active, output_file: output });
+    assert.equal((await formatOutput(result, 'json')).includes(token), false);
+    assert.equal(statSync(output).mode & 0o777, 0o600);
+    assert.deepEqual(JSON.parse(readFileSync(output, 'utf8')), { url: host, token });
+    await assert.rejects(command.execute(ctx({ ...flags, output })), /already exists/);
+    const other = ctx({ ...flags, output: join(directory, 'missing') });
+    data = { ...active, token };
+    await assert.rejects(command.execute(other), /Invalid member/);
+    assert.notEqual(requests.at(-1)?.delivery_public_key, delivery_public_key);
+    data = { ...active, encrypted_credential: previousDelivery };
+    await assert.rejects(command.execute(other), /Invalid member/);
+    data = { ...active, open_id: 'unexpected', token };
+    await assert.rejects(command.execute(other), /Invalid member/);
+    for (const status of ['expired', 'not_generated']) {
+      const expected = { company_id: 17, open_id: 'member', status, suggested_expires_at: '2027-03-01T10:00:00Z' };
+      data = { ...expected, token };
+      assert.deepEqual(unwrapOutputData(await command.execute(other)), expected);
+    }
+    assert.deepEqual(readdirSync(directory), ['credential.json']);
+  } finally {
+    globalThis.fetch = original;
     clearCliToken(host);
     rmSync(directory, { recursive: true, force: true });
   }

@@ -1,9 +1,9 @@
 {
   "base": [
-    "ae-capability",
-    "ae-heari-research"
+    "ae-capability"
   ],
   "analysis": [
+    "ae-ad-integration",
     "ae-analysis",
     "ae-analysis-global",
     "ae-data-integration",
@@ -11,8 +11,7 @@
     "ae-generate-tracking-code",
     "ae-generate-tracking-plan",
     "ae-metadata",
-    "ae-migrate-tracking-code",
-    "ae-onboarding"
+    "ae-migrate-tracking-code"
   ],
   "dataops": [
     "ae-dataops"
@@ -23,11 +22,6 @@
   "community": [
     "ae-community"
   ],
-  "experiment": [
-    "ae-experiment",
-    "ae-experiment-design",
-    "ae-experiment-insight"
-  ],
   "agent": [
     "ae-agent",
     "ae-ai-monitor",
@@ -36,7 +30,6 @@
     "ae-evaluation",
     "ae-kb",
     "ae-kb-discovery",
-    "ae-page-builder",
     "ae-page-context",
     "ae-system",
     "ae-team",

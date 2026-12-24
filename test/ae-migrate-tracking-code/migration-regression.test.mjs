@@ -73,6 +73,19 @@ const PLATFORM_META = {
   'sensors-data/android': { aePackage: 'cn.thinkingdata.android', fileExt: '.kt', syntax: null, variant: 'android' },
   'mixpanel/ios': { aePackage: 'ThinkingSDK', fileExt: '.swift', syntax: null, variant: 'ios' },
   'ga4/datalayer': { aePackage: 'thinkingdata-browser', fileExt: '.js', syntax: 'esm', variant: 'datalayer' },
+  'growingio/web-v4': { aePackage: 'thinkingdata-browser', fileExt: '.js', syntax: 'esm', variant: 'gdp-web' },
+  'growingio/web-v4-add': { aePackage: 'thinkingdata-browser', fileExt: '.js', syntax: 'esm', variant: 'gdp-web' },
+  'growingio/web-v4-add-guarded': { aePackage: 'thinkingdata-browser', fileExt: '.js', syntax: 'esm', variant: 'gdp-web' },
+  'growingio/web-v4-mixed': { aePackage: 'thinkingdata-browser', fileExt: '.js', syntax: 'esm', variant: 'gdp-web' },
+  'growingio/legacy-web': { aePackage: 'thinkingdata-browser', fileExt: '.js', syntax: 'esm', variant: 'legacy-web' },
+  'growingio/android-autotracker': { aePackage: 'cn.thinkingdata.android', fileExt: '.kt', syntax: null, variant: 'android-autotracker' },
+  'growingio/android-autotracker-add': { aePackage: 'cn.thinkingdata.android', fileExt: '.kt', syntax: null, variant: 'android-autotracker' },
+  'growingio/ios': { aePackage: 'ThinkingSDK', fileExt: '.swift', syntax: null, variant: 'ios' },
+  'growingio/react-native': { aePackage: 'react-native-thinking-data', fileExt: '.js', syntax: 'esm', variant: 'react-native' },
+  'growingio/miniprogram': { aePackage: 'tdanalytics', fileExt: '.js', syntax: 'cjs', variant: 'gdp-miniprogram' },
+  'growingio/miniprogram-add': { aePackage: 'tdanalytics', fileExt: '.js', syntax: 'cjs', variant: 'gdp-miniprogram' },
+  'growingio/flutter': { aePackage: 'thinking_analytics', fileExt: '.dart', syntax: null, variant: 'flutter' },
+  'growingio/server-java': { aePackage: 'cn.thinkingdata', fileExt: '.java', syntax: null, variant: 'server-java' },
 };
 
 async function loadJson(p) {
@@ -621,12 +634,144 @@ test('L2 mixpanel naming (switch): camelCase/PascalCase/hyphen/digit-leading/mp_
   assert.ok(!code.includes('mixpanel.'), 'no source mixpanel calls may remain in switch mode');
 });
 
+// GrowingIO — common SDKs: v4 Web (switch/add), legacy 2.x Web, Android, iOS,
+// WeChat mini-program, Flutter, React Native, server Java.
+test('L2 growingio web-v4 (switch): gdp → ta, general props → setSuperProperties, clearUserId → logout', async () => {
+  const code = await readFile(path.join(GOLDEN, 'growingio', 'web-v4', 'migrated', 'analytics.js'), 'utf8');
+  assert.ok(code.includes('ta.setSuperProperties({ channel: "web", app_version: "1.2.3" })'), 'setGeneralProps should map to ta.setSuperProperties');
+  assert.ok(code.includes('ta.login(user.id)'), 'setUserId should map to ta.login');
+  assert.ok(code.includes('ta.userSet({ plan: "pro" })'), 'setUserAttributes should map to ta.userSet');
+  assert.ok(code.includes('ta.track("sign_up"'), 'camelCase signUp should map to sign_up');
+  assert.ok(code.includes('ta.logout()'), 'clearUserId should map to ta.logout');
+  assert.ok(!code.includes('gdp('), 'no source gdp calls may remain in switch mode');
+});
+
+test('L2 growingio web-v4-add (add): source calls kept, AE writes independent', async () => {
+  const code = await readFile(path.join(GOLDEN, 'growingio', 'web-v4-add', 'migrated', 'analytics.js'), 'utf8');
+  assert.ok(code.includes("gdp('track', 'purchase'"), 'add mode must keep source gdp.call');
+  assert.ok(code.includes("ta.track('purchase'"), 'AE track must be added alongside');
+  assert.ok(code.includes('// @tracking purchase'), 'migrated event needs @tracking marker');
+});
+
+test('L2 growingio web-v4-add-guarded (add): AE calls lifted out of source availability guard', async () => {
+  const code = await readFile(path.join(GOLDEN, 'growingio', 'web-v4-add-guarded', 'migrated', 'analytics.js'), 'utf8');
+  assert.ok(code.includes("import gdp from 'gio-webjs-sdk'"), 'add mode must keep source import');
+  assert.ok(code.includes("gio('setUserId', userId)"), 'source identity call must be kept');
+  assert.ok(code.includes("gio('track', 'signUp'"), 'source event call must be kept');
+  assert.ok(code.includes("gio('setGeneralProps', { channel })"), 'source super-property call must be kept');
+  assert.ok(code.includes("gio('setUserAttributes', { plan })"), 'source user-property call must be kept');
+  assert.ok(code.includes('ta.login(userId)'), 'AE login must be added');
+  assert.ok(code.includes('ta.track("sign_up"'), 'AE track must be added');
+  assert.ok(code.includes('ta.setSuperProperties({ channel })'), 'AE super property must be added');
+  assert.ok(code.includes('ta.userSet({ plan })'), 'AE user property must be added');
+  assert.ok(!code.includes('if (!gio) return;'), 'AE writes must not sit behind the source early-return guard');
+});
+
+test('L2 growingio web-v4-mixed (switch + staged add_after): per-entry action authoritative, dep kept', async () => {
+  const appCode = await readFile(path.join(GOLDEN, 'growingio', 'web-v4-mixed', 'migrated', 'app.js'), 'utf8');
+  const paymentCode = await readFile(path.join(GOLDEN, 'growingio', 'web-v4-mixed', 'migrated', 'payment.js'), 'utf8');
+  assert.ok(!appCode.includes('gdp('), 'replaced call sites must be removed from app.js');
+  assert.ok(appCode.includes('ta.login(user.id)'), 'replaced identity should map to ta.login');
+  assert.ok(appCode.includes('ta.track("sign_up"'), 'replaced event should map to ta.track');
+  assert.ok(paymentCode.includes("import gdp from 'gio-webjs-sdk'"), 'mixed run must keep source dependency');
+  assert.ok(paymentCode.includes("gdp('track', 'purchase'"), 'staged add_after site must keep source call');
+  assert.ok(paymentCode.includes('ta.track("purchase"'), 'staged add_after site must add AE call');
+});
+
+test('L2 growingio legacy-web (switch): gio calls converted, visitor.set → userSet, clearUserId → logout', async () => {
+  const code = await readFile(path.join(GOLDEN, 'growingio', 'legacy-web', 'migrated', 'analytics.js'), 'utf8');
+  assert.ok(code.includes('ta.login(user.id)'), 'gio setUserId should map to ta.login');
+  assert.ok(code.includes('ta.userSet({ plan: "pro" })'), 'people.set should map to ta.userSet');
+  assert.ok(code.includes('ta.userSet({ channel: "ads" })'), 'visitor.set should map to ta.userSet');
+  assert.ok(code.includes('ta.track("register_success"'), 'registerSuccess should map to register_success');
+  assert.ok(code.includes('ta.logout()'), 'gio clearUserId should map to ta.logout');
+  assert.ok(!code.includes('gio('), 'no source gio calls may remain in switch mode');
+});
+
+test('L2 growingio android-autotracker (switch): GrowingAutotracker → TDAnalytics', async () => {
+  const code = await readFile(path.join(GOLDEN, 'growingio', 'android-autotracker', 'migrated', 'AnalyticsHelper.kt'), 'utf8');
+  assert.ok(code.includes('import cn.thinkingdata.android.TDAnalytics'), 'AE Android import must be present');
+  assert.ok(code.includes('TDAnalytics.login(userId)'), 'setLoginUserId should map to TDAnalytics.login');
+  assert.ok(code.includes('TDAnalytics.track("view_item", properties)'), 'trackCustomEvent should map to TDAnalytics.track');
+  assert.ok(code.includes('TDAnalytics.setSuperProperties(superProperties)'), 'setGeneralProps should map to setSuperProperties');
+  assert.ok(code.includes('TDAnalytics.userSet(userProperties)'), 'setLoginUserAttributes should map to userSet');
+  assert.ok(code.includes('TDAnalytics.logout()'), 'cleanLoginUserId should map to logout');
+  assert.ok(!code.includes('GrowingAutotracker'), 'no source GrowingAutotracker calls may remain in switch mode');
+});
+
+test('L2 growingio ios (switch): Autotracker → TDAnalytics', async () => {
+  const code = await readFile(path.join(GOLDEN, 'growingio', 'ios', 'migrated', 'AnalyticsManager.swift'), 'utf8');
+  assert.ok(code.includes('import ThinkingSDK'), 'AE iOS import must be present');
+  assert.ok(code.includes('TDAnalytics.login(userId)'), 'setLoginUserId should map to TDAnalytics.login');
+  assert.ok(code.includes('TDAnalytics.track("view_item", properties: properties)'), 'track should map to TDAnalytics.track');
+  assert.ok(code.includes('TDAnalytics.setSuperProperties(["channel": channel])'), 'setGeneralProps should map to setSuperProperties');
+  assert.ok(code.includes('TDAnalytics.userSet(["plan": plan])'), 'setLoginUserAttributes should map to userSet');
+  assert.ok(code.includes('TDAnalytics.logout()'), 'cleanLoginUserId should map to logout');
+  assert.ok(!code.includes('Autotracker'), 'no source Autotracker calls may remain in switch mode');
+});
+
+test('L2 growingio react-native (switch): GrowingTracker → TDAnalytics object form', async () => {
+  const code = await readFile(path.join(GOLDEN, 'growingio', 'react-native', 'migrated', 'analytics.js'), 'utf8');
+  assert.ok(code.includes('import TDAnalytics from "react-native-thinking-data"'), 'AE RN import must be present');
+  assert.ok(code.includes('TDAnalytics.login(user.id)'), 'setLoginUserId should map to TDAnalytics.login');
+  assert.ok(code.includes('TDAnalytics.track({ eventName: "view_item"'), 'trackCustomEvent should map to TDAnalytics.track({eventName,...})');
+  assert.ok(code.includes('TDAnalytics.userSet({ plan })'), 'setLoginUserAttributes should map to userSet');
+  assert.ok(code.includes('TDAnalytics.logout()'), 'cleanLoginUserId should map to logout');
+  assert.ok(!code.includes('GrowingTracker'), 'no source GrowingTracker calls may remain in switch mode');
+});
+
+test('L2 growingio miniprogram (switch): gdp calls converted to mini-program AE SDK', async () => {
+  const code = await readFile(path.join(GOLDEN, 'growingio', 'miniprogram', 'migrated', 'app.js'), 'utf8');
+  assert.ok(code.includes('require("./tdanalytics.wx.min.js")'), 'AE mini-program SDK require must be present');
+  assert.ok(code.includes('TDAnalytics.login(user.id)'), 'setUserId should map to TDAnalytics.login');
+  assert.ok(code.includes('TDAnalytics.setSuperProperties({ channel: "wechat" })'), 'setGeneralProps should map to setSuperProperties');
+  assert.ok(code.includes('properties: { plan: "pro" }'), 'setUserAttributes should map to userSet properties');
+  assert.ok(code.includes('eventName: "add_to_cart"'), 'addToCart should map to add_to_cart');
+  assert.ok(!code.includes('gdp('), 'no source gdp calls may remain in switch mode');
+});
+
+test('L2 growingio miniprogram-add (add): source gdp calls kept, AE calls guarded', async () => {
+  const code = await readFile(path.join(GOLDEN, 'growingio', 'miniprogram-add', 'migrated', 'app.js'), 'utf8');
+  assert.ok(code.includes('require("gio-miniprogram-sdk")'), 'add mode must keep source dependency');
+  assert.ok(code.includes("gdp('setUserId', user.id)"), 'source identity call must be kept');
+  assert.ok(code.includes("gdp('track', 'addToCart'"), 'source event call must be kept');
+  assert.ok(code.includes('TDAnalytics.login(user.id)'), 'AE login must be added');
+  assert.ok(code.includes('eventName: "add_to_cart"'), 'AE track must be added');
+});
+
+test('L2 growingio android-autotracker-add (add): source calls kept in own try/catch, AE added', async () => {
+  const code = await readFile(path.join(GOLDEN, 'growingio', 'android-autotracker-add', 'migrated', 'AnalyticsHelper.kt'), 'utf8');
+  assert.ok(code.includes('GrowingAutotracker.get().setLoginUserId(userId)'), 'source identity call must be kept');
+  assert.ok(code.includes('GrowingAutotracker.get().trackCustomEvent("viewItem", attrs)'), 'source event call must be kept');
+  assert.ok(code.includes('TDAnalytics.login(userId)'), 'AE login must be added');
+  assert.ok(code.includes('TDAnalytics.track("view_item", properties)'), 'AE track must be added');
+  assert.ok(code.includes('catch (e: Exception)'), 'source and AE failures must be caught broadly');
+});
+
+test('L2 growingio flutter (switch): GrowingAutotracker → thinking_analytics TDAnalytics', async () => {
+  const code = await readFile(path.join(GOLDEN, 'growingio', 'flutter', 'migrated', 'analytics.dart'), 'utf8');
+  assert.ok(code.includes("import 'package:thinking_analytics/thinking_analytics.dart'"), 'AE Flutter import must be present');
+  assert.ok(code.includes('TDAnalytics.login(userId)'), 'setLoginUserId should map to TDAnalytics.login');
+  assert.ok(code.includes("TDAnalytics.track('view_item'"), 'viewItem should map to view_item');
+  assert.ok(code.includes("TDAnalytics.setSuperProperties(<String, dynamic>{'channel': channel})"), 'setGeneralProps should map to setSuperProperties');
+  assert.ok(code.includes("TDAnalytics.userSet(<String, dynamic>{'plan': plan})"), 'setLoginUserAttributes should map to userSet');
+  assert.ok(!code.includes('GrowingAutotracker'), 'no source GrowingAutotracker calls may remain in switch mode');
+});
+
+test('L2 growingio server-java (add): GioCdp* builders converted to per-event accountId', async () => {
+  const code = await readFile(path.join(GOLDEN, 'growingio', 'server-java', 'migrated', 'AnalyticsService.java'), 'utf8');
+  assert.ok(code.includes('GioCdpEventMessage'), 'add mode must keep source event builder');
+  assert.ok(code.includes('GioCdpUserMessage'), 'add mode must keep source user-attribute builder');
+  assert.ok(code.includes('te.track(userId, null, "user_signup", props)'), 'userSignup should map to user_signup with per-event accountId');
+  assert.ok(code.includes('te.userSet(userId, null, userProperties)'), 'login user attributes should map to te.userSet');
+});
+
 // Scaffold regression: every registered provider adapter must keep the 7-section
 // contract, and the SKILL.md registry must list each adapter. This is what makes the
-// suite extensible to the other four platforms.
-test('adapter contract: all 5 providers keep the 7-section structure and are registered', async () => {
+// suite extensible to the other platforms.
+test('adapter contract: all 6 providers keep the 7-section structure and are registered', async () => {
   const registry = await readFile(path.join(SKILL_DIR, 'SKILL.md'), 'utf8');
-  const providerNames = ['firebase', 'amplitude', 'sensors-data', 'mixpanel', 'ga4'];
+  const providerNames = ['firebase', 'amplitude', 'sensors-data', 'mixpanel', 'ga4', 'growingio'];
   for (const name of providerNames) {
     assert.ok(registry.includes(`references/providers/${name}.md`), `SKILL.md registry missing ${name}`);
   }

@@ -18,6 +18,8 @@ A share or conversion rate requires a verified subset relationship. Counts from 
 
 A sum of daily active users is user-days, not distinct period users. Use independent distinct totals for overlapping dates, groups or event sets. Never add totals to detail rows. Before joining sources, verify business keys, join cardinality, unmatched keys and duplicate amplification; display names and row positions are not stable keys.
 
+When multiple identity keys exist (such as anonymous/device IDs alongside authenticated account or login IDs), match the identity grain to the requested population; if an anonymous or device key diverges sharply from the authenticated key for a logged-in or member count, report the authenticated grain and disclose the gap rather than ranking silently by the inflated key. When aggregating distinct counts across sub-entities (such as servers, clusters, or workspaces), check whether the chosen key carries a sub-entity prefix or local scope: `COUNT(DISTINCT scoped_key)` equaling the sum of subgroup distincts can be an artifact of scoped IDs rather than proof of zero overlap, so verify or pair it with a cross-group identity when available and disclose any unresolved cross-group duplication.
+
 For compound conditions, preserve unknown: AND is false if any condition is confirmed false, true only if all are true; OR is true if any is true, false only if all are false. Otherwise the result is unknown, including negated unknown.
 
 ## Absolute contribution for additive metrics

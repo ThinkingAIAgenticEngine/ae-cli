@@ -1,0 +1,45 @@
+{
+  "provider": "growingio",
+  "variant": "flutter",
+  "mode": "switch",
+  "entries": [
+    {
+      "site_id": "cs-1",
+      "file": "src/analytics.dart",
+      "line": 5,
+      "source_call": "GrowingAutotracker.getContext().setLoginUserId(userId: userId)",
+      "ae_call": "login(accountId)",
+      "account_id_source": "user_account",
+      "action": "replace"
+    },
+    {
+      "site_id": "cs-2",
+      "file": "src/analytics.dart",
+      "line": 9,
+      "source_call": "GrowingAutotracker.getContext().trackCustomEvent(eventName: 'viewItem', attributes: {'item_id': itemId, 'price': price})",
+      "ae_event": "view_item",
+      "display_name": "浏览商品",
+      "platform": "client",
+      "ae_props": { "item_id": "string", "price": "number" },
+      "action": "replace"
+    },
+    {
+      "site_id": "cs-3",
+      "file": "src/analytics.dart",
+      "line": 13,
+      "source_call": "GrowingAutotracker.getContext().setGeneralProps(props: {'channel': channel})",
+      "ae_call": "set_super_properties",
+      "ae_props": { "channel": "string" },
+      "action": "replace"
+    },
+    {
+      "site_id": "cs-4",
+      "file": "src/analytics.dart",
+      "line": 17,
+      "source_call": "GrowingAutotracker.getContext().setLoginUserAttributes(attributes: {'plan': plan})",
+      "ae_call": "user_set",
+      "ae_props": { "plan": "string" },
+      "action": "replace"
+    }
+  ]
+}

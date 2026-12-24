@@ -1,0 +1,7 @@
+{
+  "name": "growingio-miniprogram-add-fixture",
+  "private": true,
+  "dependencies": {
+    "gio-miniprogram-sdk": "^4.0.0"
+  }
+}

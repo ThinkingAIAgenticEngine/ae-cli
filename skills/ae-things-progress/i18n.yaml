@@ -1,0 +1,12 @@
+zh:
+  name: 事项进展汇总
+  description: 汇总指定工作空间、负责人或事项集合的周期进展，生成日报和周报，并说明证据来源与数据覆盖范围。
+en:
+  name: Summarize Thread progress
+  description: Summarize progress in a workspace, by assignee or for selected Threads over a specified period. Generate daily and weekly reports with sources and coverage details.
+ja:
+  name: Thread の進捗まとめ
+  description: 指定したワークスペース、担当者、または複数の Thread を対象に、期間内の進捗をまとめ、情報源とデータの対象範囲を明示した日報や週報を作成します。
+ko:
+  name: Thread 진행 요약
+  description: 지정한 워크스페이스, 담당자 또는 선택한 Thread의 기간별 진행 상황을 요약하고, 출처와 데이터 범위를 명시한 일일 및 주간 보고서를 작성합니다.

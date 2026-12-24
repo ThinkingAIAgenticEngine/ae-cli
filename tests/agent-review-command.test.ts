@@ -546,15 +546,17 @@ test('Skill documents dynamic expansion and pending-only visible topics for recu
   const exportReference = readFileSync(new URL('../skills/ae-analysis/references/governance_recommendation_export.md', import.meta.url), 'utf8');
   const submitReference = readFileSync(new URL('../skills/ae-analysis/references/agent_review_submit_to_page.md', import.meta.url), 'utf8');
 
-  assert.match(skill, /select currently uncertified assets by business value and evidence/);
-  assert.match(skill, /target about 20-50 pending review assets/);
-  assert.match(skill, /hard cap around 80/);
-  assert.match(skill, /overflow left for later batches/);
-  assert.match(skill, /submit only business domains that still contain pending review assets/);
-  assert.match(skill, /Do not write long Agent summaries for hidden domains or pure authenticated context/);
-  assert.match(skill, /preserve optional location facts from Common/);
-  assert.match(skill, /Not every dashboard belongs to a space/);
-  assert.match(skill, /missing space fields are valid/);
+  const material = readFileSync(new URL('../skills/ae-analysis/references/agent_review_preflight.md', import.meta.url), 'utf8');
+  assert.ok(skill.includes('agent_review_preflight.md#review-material'));
+  assert.match(material, /select currently uncertified assets by business value and evidence/);
+  assert.match(material, /target about 20-50 pending review assets/);
+  assert.match(material, /hard cap around 80/);
+  assert.match(material, /overflow left for later batches/);
+  assert.match(material, /submit only business domains that still contain pending review assets/);
+  assert.match(material, /Do not write long Agent summaries for hidden domains or pure authenticated context/);
+  assert.match(material, /preserve optional location facts from Common/);
+  assert.match(material, /Not every dashboard belongs to a space/);
+  assert.match(material, /missing space fields are valid/);
   assert.match(skill, /auto-review.*read-only probes top-20\/top-50\/top-100 pending recommendation material.*CLI Agent builds one set of automatic certification decisions/s);
   assert.match(skill, /duplicate skips must name concrete conflicting asset targets/);
   assert.match(skill, /manual_review_handoff.*assets still uncertified after automatic review/s);

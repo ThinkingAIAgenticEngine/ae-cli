@@ -21,7 +21,7 @@ type Preview = {
 };
 const idPattern = '^[A-Za-z0-9_-]+$';
 const planPattern = '^wcp1_[a-f0-9]{64}$';
-const notice = 'Copied memories can be used by members and agents in the shared workspace.';
+const notice = 'Copied memories can be used by members and agents in the shared workspace. Copied Threads are readable by active members and retain their selected collaborators.';
 const guidance = 'Ask a company administrator to run workspace create --type shared with a same-company owner and an idempotency key. Use workspace provision show or retry with its task ID. Resume as a target Owner or Admin after initialization.';
 
 function selection(ctx: RuntimeContext): Category[] | undefined {
@@ -111,7 +111,7 @@ async function reviewInTerminal(ctx: RuntimeContext, scope: Scope) {
     }
     const selected = await promptMultiselect<Category>({
       title: 'Select the categories to copy', items: categories.map(value => ({
-        value, label: value, preselected: scope.categories.includes(value),
+        value, label: value === 'things' ? 'Threads' : value, preselected: scope.categories.includes(value),
       })),
     });
     scope.categories = categories.filter(value => selected.includes(value));
@@ -155,7 +155,7 @@ export const copyWorkspace: Command = {
   risk: 'write', flags: [
     { name: 'source-workspace-id', type: 'string', required: true, maxLength: 191, pattern: idPattern, desc: 'Explicit source personal AgentSpace ID' },
     { name: 'target-workspace-id', type: 'string', maxLength: 191, pattern: idPattern, desc: 'Ready shared AgentSpace ID' },
-    { name: 'categories', type: 'json', desc: 'JSON array of configuration, things, automations and/or assets' },
+    { name: 'categories', type: 'json', desc: 'JSON array of configuration, things (Threads), automations and/or assets' },
     { name: 'no-input', type: 'boolean', desc: 'Never prompt; return a preview or target choices unless explicitly submitting' },
     { name: 'reviewed-plan-id', type: 'string', pattern: planPattern, desc: 'Exact planId from a preview for this account and scope' },
     { name: 'confirm', type: 'boolean', desc: 'Submit the specified reviewed plan with the same target and categories' },

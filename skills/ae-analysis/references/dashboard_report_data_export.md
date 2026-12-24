@@ -1,6 +1,8 @@
 # analysis dashboard-report-data export
 
-Submit dashboard report data as a downloadable async artifact. Dashboard report data follows report-data model coverage: the 12 analysis report models from `ai_models.md` plus tag report data.
+Submit dashboard report data as a downloadable async artifact. Supported saved assets include [analysis models](ai_models.md) and tag reports. Use the saved definition to identify the model.
+
+For event results, read [event totals by metric](ai_models/event.md#event-totals-and-comparison-columns). Check `row_metadata` when present. If unavailable, verify the definition before treating an Overview value as a total.
 
 Reuse the selected dashboard and report IDs, resolve any unknown filters or requested physical route, then export with `--output <file>`. Read actual route fields from the exported result.
 

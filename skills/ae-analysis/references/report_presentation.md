@@ -53,3 +53,15 @@ Existing definition parameters `hide_incomplete_data`, `only_simultaneous_metric
 ## Compatibility
 
 Original event fields and dashboard-report inputs retain their behavior. New options require a server advertising this schema. If an older server rejects them, do not retry as raw QP or a guessed definition field; use the discovered schema and report missing server support.
+
+## Date markers on a report
+
+1. Only for a requested report, read `ae-cli analysis report get --project-id <project_id> --report-id <report_id>`. Check the model, chart, date range, time zone and `presentation.date_annotations`. A marker belongs to the project. Other matching reports can show it. Selecting a category can also reveal other markers. Do not promise single-report or single-marker isolation.
+2. [Create the marker](project_mark_time_create.md) with the requested tags or [edit its tags](project_mark_time_update.md). After either write, [list markers](project_mark_time_list.md) by project and verify the exact saved ID, names and visibility. Stop on failure. Do not silently change visibility, dates or chart type.
+3. Read the latest report. A tagged marker matches any selected key. An untagged marker uses `include_untagged`. If already matched, skip the write unless the user requested a specific category. Otherwise append only the required key to the ordered, deduplicated saved array. For example, if only Sale was selected, adding KR requires the full array below. Omit `include_untagged` to preserve it. When showing a cleared marker, send only `{"date_annotations":{"include_untagged":true}}`.
+
+```bash
+ae-cli analysis report update --project-id <project_id> --report-id <report_id> --report-version <fresh_version> --presentation '{"date_annotations":{"tag_keys":["Sale","KR"]}}'
+```
+
+4. After both creation and edits, re-read the target report and compare the saved selection to the verified marker. A newly tagged marker leaves the untagged category. If a report update fails, retain the marker ID and retry only the report step after a fresh read. Distinguish verified settings from actual rendering. Claim that the chart displays the marker only after checking the UI.

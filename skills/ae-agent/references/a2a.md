@@ -11,8 +11,13 @@ HTTP 401 clears only the selected host's process-local token cache, rereads its 
 1. Select the authorized AE host. A link alone never authorizes sending credentials to another deployment. For another deployment, use its explicit `--host` and log in there first. The target URL must be inside that host's configured application path (default `/agent`). Redirects are rejected. Card-advertised interface URLs are not followed.
 2. Read the Card to check the target's capabilities.
 3. Submit the user's task. This is a write operation: the remote Agent can execute tools on the user's behalf. Use a stable `--message-id` if a submission might need to be retried.
-4. Read the returned `task.id` and query it until the task reaches a terminal state. Space polls several seconds apart. Preserve and report the task ID if the task is still running when stopping. Never resubmit a task just because it is still running.
-5. Summarize the returned artifacts/history. `TASK_STATE_COMPLETED` succeeds; `TASK_STATE_FAILED`, `TASK_STATE_CANCELED`, and `TASK_STATE_REJECTED` are terminal failures. For `TASK_STATE_INPUT_REQUIRED`, ask for the required input and send it with the returned `contextId` and task ID. For `TASK_STATE_AUTH_REQUIRED`, report the requested authorization; do not keep polling blindly.
+4. Inspect each successful `+send` and `+get` response immediately. In the CLI JSON envelope, the Task is `data.task` for `+send` and `data` for `+get`. Keep its `id` and `contextId`. Decide what to do based on `task.status.state`:
+   - `TASK_STATE_SUBMITTED` or `TASK_STATE_WORKING`: wait 5 seconds after the last response, then call `+get` with the same task ID. Run polls sequentially. If you must stop while the task is still running, report its ID. Never resubmit the task just because it is still running.
+   - `TASK_STATE_INPUT_REQUIRED`: **immediately stop polling**, including any background polling loop. Display the full text of every `task.status.message.parts[*].text` to the user in order, preserving all questions, options, descriptions, and answer instructions. Wait for the user's explicit answer. If the response lacks the question text, tell the user that the task requires input but the question is missing. In either case, leave the task active and do not guess an answer or continue polling.
+   - `TASK_STATE_AUTH_REQUIRED`: stop polling immediately and report the requested authorization.
+   - `TASK_STATE_COMPLETED`: summarize the returned artifacts/history. `TASK_STATE_FAILED`, `TASK_STATE_CANCELED`, and `TASK_STATE_REJECTED`: stop and report the result.
+   - Any other state: report the unexpected state and stop polling.
+5. After the user answers an input-required question, call `+send` on the same host and Agent URL with the saved `--task-id` and `--context-id`, the user's answer as `--message`, and a new `--message-id` for this answer. Reuse that message ID if retrying the same answer. Omit `--model`. Immediately inspect the response as in step 4 and repeat if the task requests further input.
 
 ```bash
 ae-cli agent a2a +card --host https://ae.example.com \
@@ -25,6 +30,15 @@ ae-cli agent a2a +send --host https://ae.example.com \
 ae-cli agent a2a +get --host https://ae.example.com \
   --url https://ae.example.com/agent/api/a2a/agents/AGENT_ID/agent-card.json \
   --id TASK_ID
+```
+
+After receiving the user's answer to `TASK_STATE_INPUT_REQUIRED`, resume the original task:
+
+```bash
+ae-cli agent a2a +send --host https://ae.example.com \
+  --url https://ae.example.com/agent/api/a2a/agents/AGENT_ID/agent-card.json \
+  --task-id TASK_ID --context-id CONTEXT_ID \
+  --message 'USER_ANSWER' --message-id ANSWER_UUID
 ```
 
 The default Agent discovery link is `/agent/.well-known/agent-card.json` under the selected application path. `+card` reads that exact URL; `+send` and `+get` map it to `/agent/api/a2a/agents/system-default-agent`. Explicit Agent Card and RPC links remain supported with the same behavior. Custom deployment paths are preserved. Discovery never follows Card-advertised URLs.

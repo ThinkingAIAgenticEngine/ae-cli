@@ -1,0 +1,25 @@
+{
+  "provider": "growingio",
+  "variant": "gdp-miniprogram",
+  "platforms": ["wechat_mp"],
+  "call_sites": [
+    {
+      "id": "cs-1",
+      "file": "src/app.js",
+      "line": 4,
+      "kind": "identity",
+      "source_call": "gdp('setUserId', user.id)",
+      "resolved": true
+    },
+    {
+      "id": "cs-2",
+      "file": "src/app.js",
+      "line": 6,
+      "kind": "event",
+      "source_call": "gdp('track', 'addToCart', { product_id: 'p-1', quantity: 2 })",
+      "event_name": "addToCart",
+      "params": { "product_id": "p-1", "quantity": 2 },
+      "resolved": true
+    }
+  ]
+}

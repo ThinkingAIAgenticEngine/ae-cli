@@ -7,7 +7,6 @@ export const taskUpdate = createEngageActivityCapabilityCommand({
   command: 'update',
   capabilityId: 'engage-activity.task.update',
   description: 'Edit a standalone task from an OperationTaskOpDTO payload (includes taskId).',
-  helpText: 'For SMS use channelType 8 and serialize {"text":"Hello"} as each language item content. LMS requires title.',
   flags: [
     { name: 'project-id', type: 'number', required: true, alias: 'p', desc: 'Numeric project ID.' },
     {

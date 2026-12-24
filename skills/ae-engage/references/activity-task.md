@@ -27,7 +27,7 @@ ae-cli engage-activity task copy --project-id <project_id> --task-id <task_id> [
 | Command | Required flags | Notes |
 |---|---|---|
 | get | `--project-id`, `--task-id` | Only standalone tasks with an `activityId`; ordinary tasks use `engage-task task get`. |
-| create | `--project-id`, `--payload` | payload = `OperationTaskOpDTO`; set top-level `activityId` and leave `topicId` empty. Set `groupId` to select a task group. Only scheduled `triggerType` `0/1` is supported. |
+| create | `--project-id`, `--payload` | payload = `OperationTaskOpDTO`; set `activityId`, leave `topicId` empty. Only scheduled `triggerType` `0/1` is supported. |
 | update | `--project-id`, `--payload` | payload = `OperationTaskOpDTO` including `taskId`. Prefer get detail as base. Only scheduled `triggerType` `0/1` is supported. |
 | copy | `--project-id`, `--task-id` | `--new-name` optional (default source name + `_copy`). |
 
@@ -40,12 +40,10 @@ ae-cli engage-activity task copy --project-id <project_id> --task-id <task_id> [
 
 ## Payload notes (for copy / detail shape)
 
-When `groupId` is omitted, the CLI forwards the payload as provided and Hermes handles group selection and validation. To choose a group, discover project task groups with `ae-cli engage-task group list --project-id <project_id>` and pass an existing `groupId`. For an ungrouped task, pass `groupId: 0` if the server supports it. If the server requires an existing group, select one or create one with `ae-cli engage-task group create --project-id <project_id> --group-name <group_name>` when group creation is requested. After creating an activity task, confirm its ID with `ae-cli engage-activity activity info-list --project-id <project_id> --activity-id <activity_id>`.
-
 ### Channel content
 
 - `channelType` `1` = webhook, `2` = app_push, `3` = client_push, `4` = wechat, `5` = dou_yin`.
-- For SMS use the [serialized SMS object](save-task.md#sms-draft-content). Other channels require a JSON **array string** in `groupContentList[].contentList[].content`.
+- `groupContentList[].contentList[].content` must be a JSON **array string**.
 - **TEXT (rich text) params** must include both `value` and `config` (Slate.js JSON **string**). If `config` is missing, Hermes copy auto-fills  
   `config = [{"type":"paragraph","children":[{"text":"<value>"}]}]` as a JSON string.
 - Missing `expConfig` on create/update is auto-filled as `{"enableExp":false}` (same shape as task `get`).

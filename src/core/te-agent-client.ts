@@ -20,7 +20,7 @@ import { getActiveHost } from './config.js';
 import { PermissionError, isApiErrorType, type ApiErrorType } from './errors.js';
 import { internalCallSourceHeaders } from './internal-call-source.js';
 import { resolveTeClaudeBaseUrl } from './te-claude-base-url.js';
-import { externalCliTokenRequestOptions, readExternalCliToken, signedTaskHeaders } from './external-cli-token.js';
+import { externalCliTokenRequestOptions, readExternalCliToken } from './external-cli-token.js';
 
 export class TeAgentApiError extends Error {
   constructor(
@@ -130,37 +130,6 @@ function teClaudeBaseFromActiveHost(hostOverride?: string): string | undefined {
   return resolveTeClaudeBaseUrl(h);
 }
 
-const pageRunActionEndpoints = new Set([
-  'patch',
-  'patch-card',
-  'confirm',
-  'clone',
-  'publish-reference',
-]);
-
-// Only these workspace endpoints consume the signed identity of the active run.
-function isRunScopedWorkspaceRequest(method: TeAgentHttpMethod, pathname: string): boolean {
-  const tablePath = /^\/api\/cli\/workspace\/v1\/agent-spaces\/[A-Za-z0-9_-]{1,191}\/(meta|records|secrets)(?:\/([A-Za-z0-9_-]{1,191})(\/act)?)?$/.exec(pathname);
-  if (tablePath) {
-    const [, resource, recordId, act] = tablePath;
-    if (resource === 'records') return method === (recordId && !act ? 'PATCH' : 'POST');
-    return !recordId && (method === 'PUT' || (resource === 'secrets' && method === 'DELETE'));
-  }
-  if (method === 'PUT' && /^\/api\/cli\/workspace\/v1\/agent-spaces\/[A-Za-z0-9_-]{1,191}\/portal\/schedule$/.test(pathname)) return true;
-  if (method === 'POST' && /^\/api\/cli\/workspace\/v1\/agent-spaces\/[A-Za-z0-9_-]{1,191}\/scripts\/publish$/.test(pathname)) return true;
-  const match = /^\/api\/cli\/workspace\/v1\/agent-spaces\/[A-Za-z0-9_-]{1,191}\/pages(?:\/([A-Za-z0-9_-]{1,191})(?:\/([A-Za-z0-9_-]{1,191})(?:\/(bind|unbind|run|schedule))?)?)?$/.exec(pathname);
-  if (!match) return false;
-  const [, resource, action, child] = match;
-  if (resource === 'read-evidence' || resource === 'session-context') return !action && method === 'POST';
-  // The streamed draft belongs to the signed run, so the read must carry the run grant.
-  if (resource === 'stream-draft') return !action && method === 'GET';
-  if (!resource) return method === 'POST';
-  if (child) return action === 'datasources' && method === 'POST';
-  if (!action) return method === 'PATCH';
-  if (action === 'schedule') return method === 'PUT';
-  return method === 'POST' && pageRunActionEndpoints.has(action);
-}
-
 /**
  * Builds a signed request (including auth headers + URL).
  *
@@ -182,36 +151,12 @@ async function signRequest(
   // These legacy routes require sandbox identity for authentication or workspace side effects.
   const sandboxEndpoint = new Set([
     '/api/sandbox/models',
-    '/api/sandbox/onboarding/context',
     '/api/sandbox/models/select',
     '/api/sandbox/sync/push',
     '/api/sandbox/sync/push/skill',
     '/api/sandbox/sync/pull',
     '/api/sandbox/sync/pull/candidates',
   ]).has(path.split('?')[0]);
-  // External public research belongs to a standalone login. Keep recognized tasks on their
-  // own signed, turn-scoped network tools even if a caller skips command-level validation.
-  if (method === 'POST' && /^\/api\/cli\/workspace\/v1\/web\/?$/.test(path.split('?')[0]) &&
-      (external?.taskContext || process.env.TE_AGENT_CONVERSATION_ID?.trim())) {
-    throw new TeAgentApiError('Platform tasks must use their own turn-scoped web tools.', 403, 'WEB_TASK_NOT_SUPPORTED');
-  }
-  const recovery = method === 'POST' && /^\/api\/cli\/workspace\/v1\/agent-spaces\/[^/]+\/recover$/.test(path.split('?')[0]);
-  if (recovery && (external?.taskContext || process.env.TE_AGENT_CONVERSATION_ID?.trim()))
-    throw new TeAgentApiError('Workspace recovery requires an interactive user.',403,'WORKSPACE_INTERACTIVE_RECOVERY_REQUIRED');
-  // Carry the task identity even on remote-tool management endpoints. A task can read
-  // stored OAuth status, but these routes must not probe or modify a server on its behalf.
-  const mcpPath = path.split('?')[0];
-  const mcpManagement = /^\/api\/sandbox\/agent\/mcp-(?:servers|credentials)(?:\/[A-Za-z0-9_-]{1,191}){0,3}\/?$/.test(mcpPath);
-  if (mcpManagement && !external?.taskContext && process.env.TE_AGENT_CONVERSATION_ID?.trim()
-      && (method !== 'GET' || /\/(?:tools|mcp-token)\/?$/.test(mcpPath))) {
-    throw new TeAgentApiError('Platform tasks must use their approved tools. Use an independent administrator session for remote tool management.', 403, 'MCP_INTERACTIVE_ADMIN_REQUIRED');
-  }
-  const workspaceRunEndpoint = isRunScopedWorkspaceRequest(method, path.split('?')[0]);
-  // A recognized chat cannot silently switch to standalone identity for evidence or mutations.
-  if (workspaceRunEndpoint && !external?.taskContext && process.env.TE_AGENT_CONVERSATION_ID?.trim()
-      && method !== 'GET') {
-    throw new TeAgentApiError('The current chat needs a signed run context for this workspace operation. Retry from the active conversation.', 403, 'PAGE_RUN_CONTEXT_REQUIRED');
-  }
   const signalManagement = isSignalWebhookPath(path);
   const sandboxOnly = !hostOverride && sandboxEndpoint;
   const sandboxCred = external || (configuredHost && !sandboxOnly) ? null : tryLoadTeAgentSandboxCredentials();
@@ -257,8 +202,12 @@ async function signRequest(
     url: `${baseUrl.replace(/\/$/, '')}${path}`,
     headers: {
       'cli-token': cliToken,
-      ...((sandboxEndpoint || workspaceRunEndpoint || mcpManagement || signalManagement) && external?.taskContext
-        ? signedTaskHeaders(external.taskContext) : {}),
+      ...((sandboxEndpoint || signalManagement) && external?.taskContext ? {
+        'X-Task-CLI-Grant': external.taskContext.grant,
+        'X-Task-CLI-Execution': external.taskContext.executionId,
+        'X-Task-CLI-Company': external.taskContext.companyId,
+        'X-Task-CLI-Sandbox': external.taskContext.sandboxId,
+      } : {}),
       ...internalCallSourceHeaders(),
       ...contentTypeHeader,
     },
@@ -402,7 +351,6 @@ export async function postToMainApp<T = unknown>(
   hostOverride?: string,
   authMode: 'auto' | 'cli-token' = 'auto',
   headers?: HeadersInit,
-  timeoutMs?: number,
 ): Promise<T> {
   const rawBody = JSON.stringify(body);
   const response = await fetchSigned({
@@ -412,7 +360,6 @@ export async function postToMainApp<T = unknown>(
     hostOverride,
     headers,
     authMode,
-    timeoutMs,
   });
 
   return parseResponse<T>(response, 'Main app returned');

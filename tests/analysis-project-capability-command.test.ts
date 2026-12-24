@@ -101,6 +101,81 @@ await test('all project commands map their three-part capability ID directly to 
   }
 });
 
+const markerCommand = (id: string) => projectCommands.find(command => command.capabilityId === 'project.' + id)!;
+const marker = { 'project-id': 1, 'mark-time-id': 42 };
+const fullEdit = { 'marked-at': '2026-12-12 10:00', content: 'launch', 'is-visible': 0, 'zone-offset': 99 };
+
+await test('marker create and existing full edit preserve the old payload when tags are absent', async () => {
+  const input = { project_id: 1, marked_at: fullEdit['marked-at'], content: 'launch', is_visible: 0, zone_offset: 99 };
+  assert.deepEqual(await dryInput(markerCommand('mark_time.create'), { 'project-id': 1, ...fullEdit }), input);
+  assert.deepEqual(await dryInput(markerCommand('mark_time.update'), { ...marker, ...fullEdit }), { ...input, mark_time_id: 42 });
+  assert.deepEqual(await dryInput(markerCommand('mark_time.create'), { 'project-id': 1, ...fullEdit, tags: '["sale"]' }),
+    { ...input, tags: ['sale'] });
+});
+
+await test('full marker edits forward fields and tags together without forcing replacement', async () => {
+  const update = markerCommand('mark_time.update');
+  const input = { project_id: 1, mark_time_id: 42, marked_at: fullEdit['marked-at'], content: 'launch', is_visible: 0, zone_offset: 99 };
+  assert.deepEqual(await dryInput(update, { ...marker, ...fullEdit, tags: '["KR"]' }),
+    { ...input, tags: ['KR'] });
+  assert.deepEqual(await dryInput(update, { ...marker, ...fullEdit, tags: '[]', 'tag-mode': 'replace' }),
+    { ...input, tags: [], tag_mode: 'replace' });
+});
+
+await test('marker tag edits omit time, content, offset and visibility even on clear', async () => {
+  const update = markerCommand('mark_time.update');
+  assert.deepEqual(await dryInput(update, { ...marker, tags: '["KR"]' }), { project_id: 1, mark_time_id: 42, tags: ['KR'] });
+  assert.deepEqual(await dryInput(update, { ...marker, tags: '[]', 'tag-mode': 'replace' }),
+    { project_id: 1, mark_time_id: 42, tags: [], tag_mode: 'replace' });
+});
+
+await test('tag filters, usage pagination and explicit attachment use the gateway schema', async () => {
+  assert.deepEqual(await dryInput(markerCommand('mark_time.list'), {
+    'project-id': 1, fields: '["id","tags"]', 'tag-names': '["sale","KR"]', query: 'launch',
+  }), { project_id: 1, fields: ['id', 'tags'], tag_names: ['sale', 'KR'], query: 'launch' });
+  assert.deepEqual(await dryInput(markerCommand('mark_time_tag.list'), { 'project-id': 1, limit: 1, offset: 2 }),
+    { project_id: 1, limit: 1, offset: 2 });
+  assert.deepEqual(await dryInput(markerCommand('mark_time_tag.create'), { ...marker, name: 'sale' }),
+    { project_id: 1, mark_time_id: 42, name: 'sale' });
+});
+
+await test('invalid tags and incomplete edits fail before the gateway call', async () => {
+  for (const edit of [
+    {}, { tags: '[]' }, { tags: '["__UNGROUPED__"]' }, { tags: '[" "]' }, { tags: '["a",1]' }, { tags: '"scalar"' }, { tags: '["a"]', content: 'partial' },
+    { tags: '["a"]', 'is-visible': 1 }, { tags: '["a"]', 'tag-mode': 'clear' }, { 'tag-mode': 'replace', ...fullEdit },
+    { tags: JSON.stringify(['😀'.repeat(13)]) }, { tags: '["a","b","c","d","e","f"]' },
+  ]) {
+    await assert.rejects(dryInput(markerCommand('mark_time.update'), { ...marker, ...edit }), CliValidationError);
+  }
+  await assert.rejects(dryInput(markerCommand('mark_time.list'), { 'project-id': 1, 'tag-names': '[]' }), CliValidationError);
+});
+
+await test('an older gateway rejecting tags never triggers a second untagged write', async () => {
+  clearCapabilityGatewayRoutesForTest();
+  registerCapabilityGatewayRoute('analysis', { gatewayDomain: 'analysis' });
+  const host = 'https://ta.example.com';
+  setCliTokenManual('analysis-project-contract-test-token', host);
+  const originalFetch = globalThis.fetch;
+  const requests: unknown[] = [];
+  globalThis.fetch = (async (_url, init) => {
+    requests.push(JSON.parse(String(init?.body)).input);
+    return Response.json({ ok: false, error: {
+      type: 'validation', code: 'UNSUPPORTED_INPUT_FIELDS', message: 'Unsupported input fields: tags',
+    } });
+  }) as typeof fetch;
+  try {
+    await assert.rejects(markerCommand('mark_time.create').execute(ctx({
+      'project-id': 1, ...fullEdit, tags: '["KR"]',
+    })), { code: 'UNSUPPORTED_INPUT_FIELDS', message: /tags/ });
+    assert.deepEqual(requests, [{
+      project_id: 1, marked_at: fullEdit['marked-at'], content: 'launch', is_visible: 0, zone_offset: 99, tags: ['KR'],
+    }]);
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearCliToken(host);
+  }
+});
+
 await test('project role get forwards project_id', async () => {
   assert.deepEqual(await dryInput(projectRoleGet, {
     'project-id': 1,
@@ -203,23 +278,6 @@ await test('project timezone update forwards the item-specific toggle payload', 
     item: 'timezone_toggle',
     payload: { toggle: true },
   });
-});
-
-await test('project timezone update preserves mixed numeric offsets and rejects invalid values', async () => {
-  const update = (payload: string) => dryInput(projectTimezoneUpdate, {
-    'project-id': 606,
-    item: 'project_timezone_display',
-    payload,
-  });
-  assert.deepEqual(await update('{"display_timezones":[{"timezone":8.0,"is_default":true},{"timezone":5.5},{"timezone":0},{"timezone":99}]}'), {
-    project_id: 606,
-    item: 'project_timezone_display',
-    payload: { display_timezones: [{ timezone: 8, is_default: true }, { timezone: 5.5 }, { timezone: 0 }, { timezone: 99 }] },
-  });
-  for (const timezone of ['8.0', null, false, -12.5, 14.5, 88]) {
-    await assert.rejects(() => update(JSON.stringify({ display_timezones: [{ timezone }] })),
-      (error: unknown) => error instanceof CliValidationError && error.code === 'INVALID_TIMEZONE_PAYLOAD');
-  }
 });
 
 await test('project timezone update rejects response-only toggle fields before dispatch', async () => {

@@ -31,14 +31,11 @@ Do not use this command to build an old full `FlowSaveReqDTO`, `nodeList`, or `e
 - `event_split_flow` branch rules use `delayTime` and `delayTimeSymbol`; `branchType=1` also needs `targetClusterType`, and non-all-user branches need `clusterKey`.
 - Push nodes default `processType=1`, `enableChannelTouchLimits=0`, and `isOccasionUp=false`.
 - The validator normalizes compatible inputs before schema validation: apostrophe-prefixed field aliases, case-insensitive property aliases, `enableChannelTouchLimits` booleans, string `"0"`/`"1"` QP relations inside `targetClusterQp`, and `clusterPredictCount: null`.
-- For [sms_push](save-flow.md#sms_push), serialize the SMS object as a string.
-- For other push nodes, `contentList[].content` should be a JSON array; the validator also accepts a JSON-stringified array for compatibility. For push `OBJ_ARRAY` params, `value` must still be a JSON array and `objArray` must be copied from `query_channel_detail data.config.paramsList[].objArray`.
+- For push nodes, `contentList[].content` should be a JSON array; the validator also accepts a JSON-stringified array for compatibility. For push `OBJ_ARRAY` params, `value` must still be a JSON array and `objArray` must be copied from `query_channel_detail data.config.paramsList[].objArray`.
 
 ## Enum Notes
 
 ### `--node-type`
-
-Pass one explicit `--node-type` per request. If an older server warning suggests omitting the type, choose an explicit type from the documented examples instead. For an audience-based branch use `feature_split_flow`; for an A/B experiment use `ab_split_flow`.
 
 Schema-backed node types include:
 
@@ -48,8 +45,6 @@ Schema-backed node types include:
 - `feature_judge`
 - `event_judge`
 - `message_push`
-- `email_push`
-- `sms_push`
 - `wechat_push`
 - `webhook_push`
 - `time_control`
@@ -62,7 +57,6 @@ Schema-backed node types include:
 
 ```bash
 ae-cli engage-flow node-config schema --project-id 1 --node-type message_push
-ae-cli engage-flow node-config schema --project-id 1 --node-type email_push
 ```
 
 Typical flow:

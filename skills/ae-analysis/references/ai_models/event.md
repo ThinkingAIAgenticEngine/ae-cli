@@ -4,6 +4,8 @@ Shared input: [common building blocks](../ai_models.md#common-building-blocks).
 
 Use for event metrics, trends, grouping, filters, and comparisons.
 
+For a partial day, `effective_time_range` can echo the requested times even when the query scans the full day. Verify the event-time predicate or an equivalent exact restriction before reporting a value. If unverified, state the limitation. A finer grouping alone does not establish the window. Never sum per-bucket unique users to obtain a period distinct count.
+
 ## Analysis identity
 
 Ad-hoc event definitions can specify root `analysis_entity` for drilldown. For saved writes, inspect the event model branch of the connected server's `analysis.report.create` or `analysis.report.update` capability. When the write schema excludes this selector, supplying any value is rejected, including `#user_id` or `null`. New reports on those deployments use the project's default user identity (`#user_id`) for report-level drilldown. Use metric-level `quota_entities` for an individual metric's counting identity.
@@ -42,6 +44,20 @@ For two comparable periods, batch compatible metrics in one event definition. If
 ```
 
 Replace placeholders with the requested windows and specified event-measure definition; retain confirmed metadata bindings through `--resolutions`. Use `[{"mode":"previous_period"}]` only for the immediately preceding equal-length period. Check the first real response, then reuse it. Read [event result totals](#event-totals-and-comparison-columns) for column blocks and `period_values`; saved metrics and non-additive aggregates need their own verified total semantics.
+
+For a fixed start through seven days ago, compare the [preceding equal-length period and the same dates last year](../ai_models.md#report-time-range-round-trips) in the requested order. Supply no explicit dates on either derived comparison.
+
+```json
+{
+  "time_range": {"mode":"start_to_days_ago","start_time":"2026-12-10 00:00:00","end_days_ago":7,"end_clock":"23:59:59"},
+  "comparison_time_ranges": [
+    {"mode":"previous_period","display_name":"Previous period"},
+    {"mode":"year_ago","display_name":"Last year"}
+  ],
+  "time_particle_size": "day",
+  "metrics": [{"event":"payment","aggregation":"total_count"}]
+}
+```
 
 ```json
 {
@@ -170,6 +186,6 @@ Saved report filter round-trip rules:
 
 ## Event totals and comparison columns
 
-Pair `rows[i]` with `row_metadata[i]`. A row with `scope=total` and `total_query=true` is a total-query row; it need not have `period_values`. A day-grain stage row has `scope=total`; its `period_values` contains aggregation labels in metric order, such as `["dist", "sum"]`, not numbers. Read the numeric totals from the corresponding `rows[i]` cells: `dist` marks an independent period distinct count, `sum` marks a sum. `Overview` is localized display text, not a stable row identifier. Date rows have `drilldown_date`.
+Pair `rows[i]` with `row_metadata[i]`. A row with `scope=total` and `total_query=true` is a total-query row; it need not have `period_values`. A day-grain stage row has `scope=total`; its `period_values` contains aggregation labels in metric order, such as `["dist", "sum"]`, not numbers. Read the corresponding `rows[i]` cells by metric. `dist` marks an independent period distinct count, `sum` a sum, `anv` and `anv_integer` a period average, and `weight_avg` a weighted average. Call a period average a daily average only at day grain. `Overview` is localized display text and cannot determine the aggregation. Date rows have `drilldown_date`.
 
 With time comparison, titles and values contain a main-period block followed by each comparison block: time column, then the same metric titles again (group columns, if present, come first). Preserve column indexes and block identity; turning repeated titles into object keys loses a period. The stage row contains a total per metric per block, while date rows contain the paired daily values. Use each block's actual date columns; row metadata alone does not describe every comparison date. Missing metadata, truncated rows, or an unexpected aggregate leaves that total unverified; inspect the saved structure before choosing an additional query.

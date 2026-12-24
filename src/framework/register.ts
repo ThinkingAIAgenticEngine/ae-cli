@@ -15,7 +15,8 @@ export function registerCommands(program: CommanderCommand, commands: Command[])
     // Find or create service command
     let serviceCmd = program.commands.find(c => c.name() === service);
     if (!serviceCmd) {
-      serviceCmd = program.command(service).description(`${service} domain commands`);
+      const description = service === 'things' ? 'Manage workspace Threads' : `${service} domain commands`;
+      serviceCmd = program.command(service).description(description);
       serviceCmd.allowExcessArguments(false);
     }
 
@@ -44,17 +45,13 @@ export function registerCommands(program: CommanderCommand, commands: Command[])
           sub.option(flagStr, description, collectVariadic, []);
         } else if (flag.type === 'boolean') {
           const option = sub.createOption(flagStr, description);
-          if (flag.strictBoolean) {
-            // Route a missing value through the runner's structured validation.
-            option.preset('');
-          }
           // Declarative flags keep their literal names, including "no-wait".
           // Commander otherwise turns it into "wait: false", which RuntimeContext cannot read.
           if (flag.name.startsWith('no-')) {
             option.negate = false;
             option.attributeName = () => flag.name.replace(/-([a-z])/g, (_, letter: string) => letter.toUpperCase());
           }
-          option.argParser((value: string | undefined) => parseBooleanValue(value, flag.strictBoolean));
+          option.argParser((value: string | undefined) => parseBooleanValue(value, flag.name));
           sub.addOption(option);
         } else if (flag.default !== undefined) {
           sub.option(flagStr, description, String(flag.default));
@@ -102,11 +99,7 @@ function collectVariadic(value: string, previous: string[] | undefined): string[
   return (previous ?? []).concat([value]);
 }
 
-function parseBooleanValue(value: string | undefined, strictBoolean = false): boolean | string {
-  if (strictBoolean) {
-    if (value === 'true' || value === 'false') return value === 'true';
-    return value ?? '';
-  }
+function parseBooleanValue(value: string | undefined, flagName: string): boolean | string {
   if (value === undefined) {
     return true;
   }

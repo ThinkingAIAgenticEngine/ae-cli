@@ -8,7 +8,7 @@ export const addWorkspaceMember: Command = {
   resource: 'member',
   command: 'add',
   description: 'Add a company user to a shared AgentSpace',
-  flags: [...workspaceTargetFlags, { name: 'user-id', type: 'string', required: true, desc: 'Company user ID' }, { name: 'role', type: 'string', required: true, desc: 'ADMIN | MEMBER | VIEWER' }],
+  flags: [...workspaceTargetFlags, { name: 'user-id', type: 'string', required: true, desc: 'Company user ID' }, { name: 'role', type: 'string', required: true, desc: 'ADMIN | MEMBER' }],
   risk: 'high-risk-write',
   preflight: memberBody,
   validate: memberBody,

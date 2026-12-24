@@ -1,0 +1,51 @@
+{
+  "provider": "growingio",
+  "variant": "ios",
+  "platforms": ["ios"],
+  "call_sites": [
+    {
+      "id": "cs-1",
+      "file": "src/AnalyticsManager.swift",
+      "line": 5,
+      "kind": "identity",
+      "source_call": "Autotracker.setLoginUserId(userId)",
+      "resolved": true
+    },
+    {
+      "id": "cs-2",
+      "file": "src/AnalyticsManager.swift",
+      "line": 10,
+      "kind": "event",
+      "source_call": "Autotracker.track(\"viewItem\", attributes: props)",
+      "event_name": "viewItem",
+      "params": { "item_id": "itemId", "price": "price" },
+      "resolved": true
+    },
+    {
+      "id": "cs-3",
+      "file": "src/AnalyticsManager.swift",
+      "line": 14,
+      "kind": "super_property",
+      "source_call": "Autotracker.setGeneralProps([\"channel\": channel])",
+      "props": { "channel": "channel" }
+    },
+    {
+      "id": "cs-4",
+      "file": "src/AnalyticsManager.swift",
+      "line": 18,
+      "kind": "user_property",
+      "source_call": "Autotracker.setLoginUserAttributes([\"plan\": plan])",
+      "op": "set",
+      "prop": "plan",
+      "value": "plan"
+    },
+    {
+      "id": "cs-5",
+      "file": "src/AnalyticsManager.swift",
+      "line": 22,
+      "kind": "identity",
+      "source_call": "Autotracker.cleanLoginUserId()",
+      "resolved": true
+    }
+  ]
+}

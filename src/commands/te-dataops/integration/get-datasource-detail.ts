@@ -13,7 +13,7 @@ function buildArgs(ctx: RuntimeContext): Record<string, unknown> {
 export const getDatasourceDetail: Command = {
   service: 'dataops_integration',
   command: '+get_datasource_detail',
-  description: 'Get one datasource detail by exact name. Required: spaceCode, datasourceName. Returns datasourceId, dataSourceComponentName, dataSourceName, dataSourceRemark, dataSourceStatus, connectStatus, syncTaskNum, sharedConfig, masked connectConfig, connectFails, and lastConnectTime.',
+  description: 'Get one datasource detail by exact name. Returns datasourceId, dataSourceComponentName, dataSourceName, dataSourceRemark, dataSourceStatus, connectStatus, syncTaskNum, sharedConfig, masked connectConfig, connectFails, and lastConnectTime. Read connectConfig.envJsonList in [PROD, DEV] order.',
   flags: [
     { name: 'spaceCode', type: 'string', required: true, desc: 'Space code' },
     { name: 'datasourceName', type: 'string', required: true, desc: 'Exact datasource name within the space' },

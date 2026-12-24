@@ -27,7 +27,9 @@ Use `stat_type=lost` for lost-user analysis. User-count requests also use `count
 
 For a comparison across entry-date windows, one daily retention query can cover their combined entry range; partition its count rows by the requested dates locally. Use `rtn_rate_or_num=count` to obtain each cohort's denominator and D1 numerator. Read the actual titles and metric labels; count/rate rows and stage totals are separate. Do not query initial counts again when these rows already answer the same cohort-count question. Cohort counts do not replace distinct users across the entire period. No data-arrival watermark is guaranteed: unknown maturity stays unknown, and repeating the same query cannot establish it.
 
-Initial-event and return-event property filters use the retention-specific shape below. Put them inside `retention`; use `event_property_name` instead of a generic `field` object. Do not use top-level `filters`, `retention.filters`, or `initial_event_filters`.
+Use `retention.filters` for the overall population, for example a user region selected with a `field` object. Do not put `filters` at the definition root.
+
+Initial-event and return-event property filters use the retention-specific shape below. Use `retention.initial_filters` and `retention.return_filters` with `event_property_name`. Each applies only to its own event. The key `initial_event_filters` is invalid.
 
 ```json
 {
@@ -35,6 +37,9 @@ Initial-event and return-event property filters use the retention-specific shape
   "time_particle_size": "day",
   "retention": {
     "initial_event": "register",
+    "filters": [
+      {"field": {"name": "region", "type": "user_property"}, "operator": "eq", "values": ["East"]}
+    ],
     "initial_filters": [
       {"event_property_name": "case_id", "operator": "eq", "values": ["retention_test"]}
     ],

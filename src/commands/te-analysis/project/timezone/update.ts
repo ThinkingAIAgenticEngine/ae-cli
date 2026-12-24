@@ -91,9 +91,9 @@ function validateDisplayTimezones(value: unknown, item: TimezoneItem): void {
       throw invalidPayload(item, 'display_timezones entries must be objects', '{"display_timezones":[{"timezone":8,"is_default":true}]}');
     }
     allowOnly(entry, item, ['timezone', 'is_default']);
-    if (!Number.isFinite(entry.timezone)
+    if (!Number.isInteger(entry.timezone)
       || !((entry.timezone as number) >= -12 && (entry.timezone as number) <= 14 || entry.timezone === 99)) {
-      throw invalidPayload(item, 'display_timezones[].timezone must be a number from -12 through 14, or 99 for no fixed display timezone');
+      throw invalidPayload(item, 'display_timezones[].timezone must be an integer from -12 through 14, or 99 for no fixed display timezone');
     }
     if (entry.is_default !== undefined && typeof entry.is_default !== 'boolean') {
       throw invalidPayload(item, 'display_timezones[].is_default must be a boolean when provided');

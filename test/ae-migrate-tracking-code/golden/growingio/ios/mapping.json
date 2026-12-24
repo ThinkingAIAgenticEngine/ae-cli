@@ -1,0 +1,53 @@
+{
+  "provider": "growingio",
+  "variant": "ios",
+  "mode": "switch",
+  "entries": [
+    {
+      "site_id": "cs-1",
+      "file": "src/AnalyticsManager.swift",
+      "line": 5,
+      "source_call": "Autotracker.setLoginUserId(userId)",
+      "ae_call": "login(accountId)",
+      "account_id_source": "user_account",
+      "action": "replace"
+    },
+    {
+      "site_id": "cs-2",
+      "file": "src/AnalyticsManager.swift",
+      "line": 10,
+      "source_call": "Autotracker.track(\"viewItem\", attributes: props)",
+      "ae_event": "view_item",
+      "display_name": "浏览商品",
+      "platform": "client",
+      "ae_props": { "item_id": "string", "price": "number" },
+      "action": "replace"
+    },
+    {
+      "site_id": "cs-3",
+      "file": "src/AnalyticsManager.swift",
+      "line": 14,
+      "source_call": "Autotracker.setGeneralProps([\"channel\": channel])",
+      "ae_call": "set_super_properties",
+      "ae_props": { "channel": "string" },
+      "action": "replace"
+    },
+    {
+      "site_id": "cs-4",
+      "file": "src/AnalyticsManager.swift",
+      "line": 18,
+      "source_call": "Autotracker.setLoginUserAttributes([\"plan\": plan])",
+      "ae_call": "user_set",
+      "ae_props": { "plan": "string" },
+      "action": "replace"
+    },
+    {
+      "site_id": "cs-5",
+      "file": "src/AnalyticsManager.swift",
+      "line": 22,
+      "source_call": "Autotracker.cleanLoginUserId()",
+      "ae_call": "logout()",
+      "action": "replace"
+    }
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "meta": {
+    "app_type": "server",
+    "sdk_integration_mode": "server_only",
+    "server_language": "java",
+    "plan_name": "GrowingIO Java server migration (pilot)",
+    "user_identity": {
+      "account_id_source": "user_account",
+      "distinct_id_strategy": "auto"
+    },
+    "lang": "zh"
+  },
+  "events": [
+    {
+      "event_name": "user_signup",
+      "display_name": "用户注册",
+      "platform": "server",
+      "source": "codebase",
+      "prop_names": ["plan"]
+    }
+  ],
+  "event_properties": [
+    { "name": "plan", "display_name": "套餐", "type": "string", "source": "codebase" }
+  ],
+  "common_event_properties": [],
+  "user_properties": [
+    { "name": "tier", "display_name": "会员等级", "type": "string", "source": "codebase", "update_type": "user_set" }
+  ]
+}

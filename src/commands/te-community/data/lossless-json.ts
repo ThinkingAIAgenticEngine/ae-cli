@@ -1,6 +1,7 @@
-import JSONbig from 'json-bigint';
+import { createRequire } from 'node:module';
 
-const createJsonBigInt = JSONbig as unknown as (options: {
+const require = createRequire(import.meta.url);
+const createJsonBigInt = require('json-bigint') as (options: {
   strict: boolean;
   useNativeBigInt: boolean;
   protoAction: 'error';

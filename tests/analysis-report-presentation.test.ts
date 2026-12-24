@@ -306,7 +306,7 @@ test('card position uses explicit grid coordinates and can be combined with size
 test('card layout flags reject incomplete coordinates, invalid sizes and unsafe numbers before dispatch', () => {
   const cmd = command('analysis.dashboard_report.update');
   const base = { 'project-id': 1, 'dashboard-id': 22, 'report-id': 11, 'reports-version': 7 };
-  for (const size of ['small', 'invalid', '1']) {
+  for (const size of ['tiny', 'invalid', '1']) {
     assert.throws(() => cmd.validate!(context({ ...base, 'frame-size': size })), /frame-size/);
   }
   assert.throws(() => cmd.validate!(context({ ...base, 'position-x': 0 })), /position-x.*position-y/);
@@ -585,4 +585,52 @@ test('Agent routing and references separate report charts, result tables and das
   assert.match(eventPresentation, /A non-empty series-only patch requires an existing compatible trend/);
   assert.match(eventPresentation, /empty `series: \[\]`.*non-trend.*keeping that current chart type/);
   assert.match(eventPresentation, /previously valid chart unavailable.*before writing/s);
+});
+
+test('dashboard layout commands preserve string IDs, zero version, preview and explicit removal scope', async () => {
+  const board = { 'project-id': 1, 'dashboard-id': 22 };
+  const edit = { ...board, 'reports-version': 0 };
+  const changes = [{ id: '12', from: '11', frame_size: 'small' }, { id: 'note_4', w: 20, h: 2, new_row: true }];
+  assert.deepEqual((await dispatch('analysis.dashboard_layout.get', board, 'execute')).body.input, { project_id: 1, dashboard_id: 22 });
+  for (const mode of ['dryRun', 'validateInput', 'execute'] as const) {
+    const result = await dispatch('analysis.dashboard_layout.update', {
+      ...edit, changes, mode: 'top', preview: true, 'source-dashboard-id': 4,
+    }, mode);
+    assert.deepEqual(result.body.input, {
+      project_id: 1, dashboard_id: 22, reports_version: 0, mode: 'top', changes, preview: true, source_dashboard_id: 4,
+    });
+  }
+  assert.deepEqual((await dispatch('analysis.dashboard_layout.remove', { ...edit, 'card-ids': ['tag_7'] })).body.input.changes, [{ id: 'tag_7' }]);
+  assert.equal((await dispatch('analysis.dashboard_report.update', { ...edit, 'report-id': 12, 'frame-size': 'small' })).body.input.frame_size, 'small');
+  assert.equal((await dispatch('analysis.dashboard.update', { ...board, operation: 'note-upsert', 'copy-note-id': 4 })).body.input.copy_note_id, 4);
+  assert.deepEqual((await dispatch('analysis.dashboard_layout.update', { ...edit, mode: 'repair' })).body.input.changes, []);
+  for (const invalid of [{ mode: 'remove', changes }, { mode: 'repair', changes }, { mode: 'before', changes },
+    { changes: [{ id: 12 }] }, { changes: [{ id: '12' }, { id: '12' }] }, { mode: 'top', changes, 'reports-version': -1 }]) {
+    await assert.rejects(dispatch('analysis.dashboard_layout.update', { ...edit, ...invalid }), /mode|changes|anchor|card ID|reports-version/i);
+  }
+});
+
+test('layout preflight preserves mixed order and rejects invalid plans before dispatch', async () => {
+  const edit = { 'project-id': 1, 'dashboard-id': 22, 'reports-version': 3 };
+  const changes = [
+    { id: 'tag_1', add_tag: true },
+    { id: '4', add_report: true, frame_size: 'small' },
+    { id: '3', add_report: true, from: '8' },
+    { id: '5', add_report: true, frame_size: 'large', h: 17 },
+  ];
+  const result = await dispatch('analysis.dashboard_layout.update', { ...edit, changes }, 'execute');
+  assert.deepEqual(result.body.input.changes, changes);
+  assert.equal(result.body.input.mode, 'patch');
+  const cmd = command('analysis.dashboard_layout.update');
+  for (const change of [{ x: 0 }, { x: 20, y: 0 }, { x: 0, y: 1.2 }, { new_row: true }, { add_tag: true },
+    { from: 'note_3' }, { add_report: 'false' }]) {
+    assert.throws(() => cmd.preflight!(context({ ...edit, changes: [{ id: '3', ...change }] })));
+  }
+  for (const extra of [{ mode: 'before', anchor: '3' }, { mode: 'group' }, { 'source-dashboard-id': 7 }]) {
+    assert.throws(() => cmd.preflight!(context({ ...edit, changes: [{ id: '3' }], ...extra })));
+  }
+  const copy = command('analysis.dashboard.update');
+  for (const extra of [{ operation: 'settings' }, { 'note-id': 5 }, { 'note-title': '' }, { 'copy-note-id': 1.5 }]) {
+    assert.throws(() => copy.validate!(context({ ...edit, operation: 'note-upsert', 'copy-note-id': 4, ...extra })), /copy-note-id/);
+  }
 });

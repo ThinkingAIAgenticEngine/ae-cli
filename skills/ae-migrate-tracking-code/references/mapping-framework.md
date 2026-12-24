@@ -89,9 +89,9 @@ Use the provider adapter's operation table. Defaults:
 
 ## 6. Super property (common event property) mapping
 
-Third-party common-property APIs attach properties to **every event** (they are event properties, never user properties): Mixpanel `register` / `registerSuperProperties`, Sensors Data `register` / `registerSuperProperties`, Firebase `setDefaultEventParameters`. Map them to the AE **static** common event property `setSuperProperties({...})`.
+Third-party common-property APIs attach properties to **every event** (they are event properties, never user properties): Mixpanel `register` / `registerSuperProperties`, Sensors Data `register` / `registerSuperProperties`, Firebase `setDefaultEventParameters`, GrowingIO `setGeneralProps`. Map them to the AE **static** common event property `setSuperProperties({...})`.
 
-- `register({k:v})` / `registerSuperProperties({k:v})` / `setDefaultEventParameters({k:v})` → `set_super_properties` (`setSuperProperties({...})` at Phase 4), and the properties land in `draft.json`'s `common_event_properties` pool (name / `display_name` / type / `source: "codebase"`), exactly like event properties.
+- `register({k:v})` / `registerSuperProperties({k:v})` / `setDefaultEventParameters({k:v})` / `setGeneralProps({k:v})` → `set_super_properties` (`setSuperProperties({...})` at Phase 4), and the properties land in `draft.json`'s `common_event_properties` pool (name / `display_name` / type / `source: "codebase"`), exactly like event properties.
 - **Overwrite semantics**: AE `setSuperProperties` overwrites the whole common-property set each call, while third-party `register` **accumulates**. If the source calls `register` multiple times at different points, merge them into a single `setSuperProperties` (or flag for user confirmation) rather than emitting several overwriting calls that would drop earlier keys.
 - **No 1:1 equivalent** → `needs decision`:
   - Mixpanel `register_once({k:v})` — AE has no "first-write-wins" common property; `setSuperProperties` overwrites, so either accept the relaxed semantics or mark `needs decision`.

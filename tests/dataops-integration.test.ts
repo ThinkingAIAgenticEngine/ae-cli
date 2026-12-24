@@ -6,14 +6,19 @@
  */
 
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import type { Command, RuntimeContext } from '../src/framework/types.js';
 import { callDataopsApi, downloadDataopsApi } from '../src/commands/te-dataops/shared.js';
+import { addDatasource } from '../src/commands/te-dataops/integration/add-datasource.js';
+import { modifyDatasource } from '../src/commands/te-dataops/integration/modify-datasource.js';
+import { getDatasourceDetail } from '../src/commands/te-dataops/integration/get-datasource-detail.js';
 import { addSyncSolution } from '../src/commands/te-dataops/integration/add-sync-solution.js';
 import { saveSyncSolution } from '../src/commands/te-dataops/integration/save-sync-solution.js';
 import { getTableStructure } from '../src/commands/te-dataops/integration/get-table-structure.js';
+import { listDatasourceTables } from '../src/commands/te-dataops/integration/list-datasource-tables.js';
 import { getSqlQueryStatus } from '../src/commands/te-dataops/ide/get-sql-query-status.js';
 import { getTaskInstanceDetail } from '../src/commands/te-dataops/operations/get-task-instance-detail.js';
 import { clearCliToken, setCliTokenManual } from '../src/core/cli-token.js';
@@ -77,6 +82,83 @@ function withSuccessfulCliTokenRenew(handler: FetchHandler): typeof fetch {
 }
 
 console.log('dataops integration');
+
+await test('datasource help uses production first on create, edit and detail', () => {
+  for (const command of [addDatasource, modifyDatasource, getDatasourceDetail]) {
+    assert.ok(command.description.includes('[PROD, DEV]'), command.command);
+  }
+  for (const command of [addDatasource, modifyDatasource]) {
+    for (const name of ['envJsonList', 'sharedConfig']) {
+      const flag = command.flags.find((item) => item.name === name);
+      assert.ok(flag?.desc.includes('[PROD, DEV]'), `${command.command} --${name}`);
+    }
+  }
+});
+
+await test('ae-dataops documents the same environment order for both writes and masked detail', async () => {
+  const skill = await readFile(new URL('../skills/ae-dataops/SKILL.md', import.meta.url), 'utf8');
+  const reference = await readFile(new URL('../skills/ae-dataops/references/dataops-integration.md', import.meta.url), 'utf8');
+  assert.ok(skill.split('\n').some((line) => line.includes('envJsonList') && line.includes('[PROD, DEV]')));
+  for (const command of [addDatasource, modifyDatasource, getDatasourceDetail]) {
+    assert.ok(reference.split('\n').some((line) => line.includes(command.command) && line.includes('[PROD, DEV]')),
+      command.command);
+  }
+  assert.ok(!reference.includes('(DEV, PROD)'));
+});
+
+await test('datasource dry runs preserve independent, shared and legacy inputs without guessing the order', async () => {
+  const prod = { database: 'prod_db' };
+  const dev = { database: 'dev_db' };
+  for (const items of [[prod, dev], [dev, prod], [prod]]) {
+    const envJsonList = JSON.stringify(items);
+    const sharedConfig = items.length === 1;
+    const input = ctx({ spaceCode: 'demo', componentName: 'MySQL', dataSourceName: 'demo', envJsonList });
+    const add = await addDatasource.dryRun?.({ ...input, bool: () => sharedConfig });
+    assert.equal(add?.body?.sharedConfig, sharedConfig);
+    assert.equal(add?.body?.envJsonList, envJsonList);
+    const edit = spawnSync(process.execPath, [
+      '--import', 'tsx', 'src/index.ts', '--no-update-check', '--dry-run',
+      'dataops_integration', '+modify_datasource', '--host', 'https://example.test',
+      '--spaceCode', 'demo', '--dataSourceName', 'demo', '--sharedConfig', String(sharedConfig), '--envJsonList', envJsonList,
+    ], { encoding: 'utf8' });
+    assert.equal(edit.status, 0, edit.stderr);
+    const body = JSON.parse(edit.stdout).data.body;
+    assert.equal(body.sharedConfig, sharedConfig);
+    assert.equal(body.envJsonList, envJsonList);
+  }
+});
+
+await test('remark-only edit omits connection fields and detail keeps the existing flag spelling', async () => {
+  const input = { spaceCode: 'demo', dataSourceName: 'demo', dataSourceRemark: 'updated' };
+  const edit = await modifyDatasource.dryRun?.(ctx(input));
+  assert.deepEqual(edit?.body, input);
+  const detail = await getDatasourceDetail.dryRun?.(ctx({ spaceCode: 'demo', datasourceName: 'demo' }));
+  assert.deepEqual(detail?.params, { spaceCode: 'demo', dataSourceName: 'demo' });
+});
+
+for (const database of [undefined, '']) {
+  await test(`list_datasource_tables sends no database when the flag is ${database === undefined ? 'absent' : 'empty'}`, () => {
+    const result = spawnSync(process.execPath, [
+      '--import', 'tsx', 'src/index.ts', '--no-update-check', '--dry-run',
+      'dataops_integration', '+list_datasource_tables', '--host', 'https://example.test',
+      '--spaceCode', 'demo', '--datasourceId', 'ds1',
+      ...(database === undefined ? [] : ['--database', database]),
+    ], { encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    const { data } = JSON.parse(result.stdout);
+    assert.equal(data.method, 'GET');
+    assert.deepEqual(data.params, { spaceCode: 'demo', datasourceId: 'ds1' });
+    assert.equal(new URL(data.url).searchParams.has('database'), false);
+  });
+}
+
+await test('list_datasource_tables preserves database, catalog, env and required identifiers', () => {
+  const values = { spaceCode: 'demo', datasourceId: 'ds1', database: 'sales db', catalog: 'main', env: 'PROD' };
+  const request = listDatasourceTables.dryRun?.(ctx(values));
+  assert.deepEqual(request?.params, values);
+  const required = listDatasourceTables.flags.filter((flag) => flag.required).map((flag) => flag.name);
+  assert.deepEqual(required, ['spaceCode', 'datasourceId']);
+});
 
 await test('get_table_structure exposes catalog flag', () => {
   assert.ok(getTableStructure.flags.some((flag) => flag.name === 'catalog'));

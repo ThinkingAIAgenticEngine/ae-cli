@@ -1,0 +1,51 @@
+{
+  "provider": "growingio",
+  "variant": "android-autotracker",
+  "platforms": ["android"],
+  "call_sites": [
+    {
+      "id": "cs-1",
+      "file": "src/AnalyticsHelper.kt",
+      "line": 5,
+      "kind": "identity",
+      "source_call": "GrowingAutotracker.get().setLoginUserId(userId)",
+      "resolved": true
+    },
+    {
+      "id": "cs-2",
+      "file": "src/AnalyticsHelper.kt",
+      "line": 12,
+      "kind": "event",
+      "source_call": "GrowingAutotracker.get().trackCustomEvent(\"viewItem\", attrs)",
+      "event_name": "viewItem",
+      "params": { "item_id": "itemId", "price": "price" },
+      "resolved": true
+    },
+    {
+      "id": "cs-3",
+      "file": "src/AnalyticsHelper.kt",
+      "line": 18,
+      "kind": "super_property",
+      "source_call": "GrowingAutotracker.get().setGeneralProps(props)",
+      "props": { "channel": "channel" }
+    },
+    {
+      "id": "cs-4",
+      "file": "src/AnalyticsHelper.kt",
+      "line": 24,
+      "kind": "user_property",
+      "source_call": "GrowingAutotracker.get().setLoginUserAttributes(attrs)",
+      "op": "set",
+      "prop": "plan",
+      "value": "plan"
+    },
+    {
+      "id": "cs-5",
+      "file": "src/AnalyticsHelper.kt",
+      "line": 28,
+      "kind": "identity",
+      "source_call": "GrowingAutotracker.get().cleanLoginUserId()",
+      "resolved": true
+    }
+  ]
+}

@@ -24,13 +24,13 @@ function buildArgs(ctx: RuntimeContext) {
 export const modifyDatasource: Command = {
   service: 'dataops_integration',
   command: '+modify_datasource',
-  description: 'Modify datasource configuration. Requires spaceCode and dataSourceName. Optional fields dataSourceRemark, sharedConfig, and envJsonList update only the provided values. envJsonList uses the same JSON array format as +add_datasource. Changing connection parameters may affect running sync solutions.',
+  description: 'Modify a datasource. For separate connections, send both configs in [PROD, DEV] order even when changing only development. Omit sharedConfig and envJsonList to change only the remark. Connection changes may affect running sync solutions.',
   flags: [
     { name: 'spaceCode', type: 'string', required: true, desc: 'Space code' },
     { name: 'dataSourceName', type: 'string', required: true, desc: 'Datasource name' },
     { name: 'dataSourceRemark', type: 'string', required: false, desc: 'New remark (not passed means not modified)' },
-    { name: 'sharedConfig', type: 'boolean', required: false, desc: 'Whether to share configuration (not passed means not modified)' },
-    { name: 'envJsonList', type: 'string', required: false, desc: 'New environment config JSON array string (not passed means not modified)' },
+    { name: 'sharedConfig', type: 'boolean', required: false, desc: 'Use true for one shared config or false for two configs in [PROD, DEV] order' },
+    { name: 'envJsonList', type: 'string', required: false, desc: 'JSON array string with one shared config or two complete configs in [PROD, DEV] order, as in +add_datasource' },
   ],
   risk: 'write',
   dryRun: (ctx) => buildDataopsApiDryRun(ctx, toolName, buildArgs(ctx)),

@@ -72,6 +72,7 @@ try {
     );
   }) as typeof fetch;
   assert.equal(notificationCommands.length, 6);
+  assert.match(notificationSend.description, /workspace Thread.*ae-cli things remind/);
   for (const command of notificationCommands)
     assert.equal(
       command.risk,

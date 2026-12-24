@@ -35,7 +35,7 @@ export async function requestThings<T>(
   } catch (error) {
     if (error instanceof PermissionError)
       throw new PermissionError(
-        "You cannot access this workspace thing.",
+        "You cannot access this workspace Thread.",
         error.code,
       );
     if (error instanceof CapabilityGatewayError) {
@@ -43,27 +43,27 @@ export async function requestThings<T>(
         THING_REMINDER_RECIPIENT_CHANGED:
           "The recipient list changed. Refresh the recipient list and select eligible users again.",
         THING_VERSION_CONFLICT:
-          "The thing changed. Read it again and submit the current expected version.",
+          "The Thread changed. Read it again and submit the current expected version.",
         THING_TARGET_CONFLICT:
           "The requested target conflicts with the conversation or execution.",
         THING_CONTEXT_UNAVAILABLE:
           "The execution snapshot is missing or invalid. Start a new execution; do not fall back to live context.",
         THING_ASSET_UNAVAILABLE:
-          "A referenced file is missing or cannot be verified. Restore it or update the thing references.",
+          "A referenced file is missing or cannot be verified. Restore it or update the file references in the Thread.",
         THING_TARGET_REQUIRED:
           "Specify --agent-space-id or run inside a Web Agent conversation.",
         THING_NOT_FOUND:
-          "The thing does not exist or is not accessible in this space.",
+          "The Thread does not exist or is not accessible in this space.",
         THING_READ_ONLY:
           "The requested resource is read-only and cannot be modified.",
         THING_COMMAND_CONFLICT:
           "The command ID was already used with different input.",
         THING_INVALID_INPUT:
-          "Invalid thing input. Check identifiers, fields and limits.",
+          "Invalid Thread input. Check identifiers, fields and limits.",
       };
       throw new CapabilityGatewayError(
         messages[error.code ?? ""] ??
-          "Workspace thing request failed. Inspect the error code.",
+          "Workspace Thread request failed. Inspect the error code.",
         error.code,
         error.httpStatus,
       );

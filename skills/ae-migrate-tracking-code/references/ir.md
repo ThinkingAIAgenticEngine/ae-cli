@@ -64,6 +64,7 @@ Migration artifacts live under `.ae-cli/migration/`. They are JSON, written by t
   | sensors-data | `web`, `java`, `android` |
   | mixpanel | `javascript` (browser JS), `node`, `python`, `go`, `java`, `ruby`, `php`, `android`, `ios` (incl. Swift), `react-native`, `flutter`, `unity` |
   | ga4 | `gtag-web`, `datalayer`, `mp-server` |
+  | growingio | `gdp-web`, `gdp-miniprogram`, `gdp-uniapp`, `gdp-uniappx`, `android-autotracker`, `android-tracker`, `ios`, `flutter`, `react-native`, `harmonyos`, `server-java`, `server-python`, `server-go`, `server-php`, `legacy-web`, `legacy-miniprogram`, `legacy-h5`, `legacy-android`, `legacy-ios`, `legacy-flutter`, `legacy-rn`, `legacy-other-framework`, `legacy-server-java`, `legacy-server-php` |
 
   New providers/platforms add their token to this table alongside their adapter. **Tokens name every documented platform, not only the tested ones** — only a subset has a regression fixture (see `test/ae-migrate-tracking-code/README.md` §Coverage). A token without a fixture is still valid: Phase 1 records it, and the mapping/naming rules apply unchanged.
 

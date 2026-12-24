@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { describe, it } from 'node:test';
+import { beforeEach, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { compile } from '../src/commands/te-kb/compile.ts';
@@ -94,7 +94,17 @@ async function captureCompileRequest(commandArgs) {
 }
 
 describe('kb +compile command', () => {
-  it('forwards --model in dry-run and execute', async () => {
+  beforeEach((t) => {
+    const previous = process.env.TE_AGENT_CURRENT_MODEL_ID;
+    delete process.env.TE_AGENT_CURRENT_MODEL_ID;
+    t.after(() => {
+      if (previous === undefined) delete process.env.TE_AGENT_CURRENT_MODEL_ID;
+      else process.env.TE_AGENT_CURRENT_MODEL_ID = previous;
+    });
+  });
+
+  it('prefers --model over the current Agent model in dry-run and execute', async () => {
+    process.env.TE_AGENT_CURRENT_MODEL_ID = 'other-model-id';
     assert.deepEqual(
       compile.dryRun(
         context({
@@ -144,7 +154,21 @@ describe('kb +compile command', () => {
     );
   });
 
-  it('omits model when --model is absent', async () => {
+  it('inherits the current Agent model in dry-run and execute', async () => {
+    process.env.TE_AGENT_CURRENT_MODEL_ID = '  agent-model-id  ';
+    const preview = compile.dryRun(context({ name: 'Engineering Handbook' })).body;
+    assert.equal(preview.model, 'agent-model-id');
+    const received = await captureCompileRequest([]);
+    assert.deepEqual(received.body, preview);
+  });
+
+  it('preserves the Company Auto routing reference', () => {
+    process.env.TE_AGENT_CURRENT_MODEL_ID = 'virtual:company-auto:v1';
+    const preview = compile.dryRun(context({ name: 'Engineering Handbook' })).body;
+    assert.equal(preview.model, 'virtual:company-auto:v1');
+  });
+
+  it('omits model when neither an explicit nor a current model is available', async () => {
     assert.deepEqual(compile.dryRun(context({ name: 'Engineering Handbook' })).body, {
       name: 'Engineering Handbook',
       mode: 'incremental',
@@ -155,5 +179,11 @@ describe('kb +compile command', () => {
       name: 'Engineering Handbook',
       mode: 'incremental',
     });
+  });
+
+  it('ignores a whitespace-only current model', () => {
+    process.env.TE_AGENT_CURRENT_MODEL_ID = '   ';
+    const preview = compile.dryRun(context({ name: 'Engineering Handbook' })).body;
+    assert.ok(!Object.hasOwn(preview, 'model'));
   });
 });

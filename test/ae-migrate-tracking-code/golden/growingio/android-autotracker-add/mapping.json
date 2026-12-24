@@ -1,0 +1,27 @@
+{
+  "provider": "growingio",
+  "variant": "android-autotracker",
+  "mode": "add",
+  "entries": [
+    {
+      "site_id": "cs-1",
+      "file": "src/AnalyticsHelper.kt",
+      "line": 6,
+      "source_call": "GrowingAutotracker.get().setLoginUserId(userId)",
+      "ae_call": "login(accountId)",
+      "account_id_source": "user_account",
+      "action": "add_after"
+    },
+    {
+      "site_id": "cs-2",
+      "file": "src/AnalyticsHelper.kt",
+      "line": 17,
+      "source_call": "GrowingAutotracker.get().trackCustomEvent(\"viewItem\", attrs)",
+      "ae_event": "view_item",
+      "display_name": "浏览商品",
+      "platform": "client",
+      "ae_props": { "item_id": "string", "price": "number" },
+      "action": "add_after"
+    }
+  ]
+}

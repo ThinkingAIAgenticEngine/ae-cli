@@ -6,15 +6,15 @@ Open the selected model file directly from the registry and construct `definitio
 
 ## Capability coverage
 
-- `analysis adhoc run/export`: supports the 13 analysis models only.
-- `analysis report create/update`: supports the same 13 analysis models plus `tag` for saved tag report data.
+- `analysis adhoc run/export`: supports the 12 analysis models only.
+- `analysis report create/update`: supports the same 12 analysis models plus `tag` for saved tag report data.
 - `analysis report-data run/export`, `analysis dashboard-report-data run/export`, and `analysis bi-panel-page-data run/export`: execute existing saved assets. They do not accept `model_type`; use their own command references.
 
 Do not pass raw QP, `events`, `eventView`, `visualView`, frontend DTOs, schema-generated payloads, `scenario`, `history_tag`, or `cluster` as AI-facing `definition` or `model_type`.
 
 ## Model type registry
 
-Common analysis models (10):
+Common analysis models (9):
 
 - [`event`](ai_models/event.md): event analysis
 - [`retention`](ai_models/retention.md): retention analysis
@@ -25,7 +25,6 @@ Common analysis models (10):
 - [`path`](ai_models/path.md): path analysis
 - [`prop_analysis`](ai_models/prop_analysis.md): property analysis
 - [`sql`](ai_models/sql.md): SQL analysis
-- [`session`](ai_models/session.md): session analysis
 
 Scenario analysis models (3):
 
@@ -45,10 +44,12 @@ Time range:
 {"mode":"previous","unit":"day","value":7}
 ```
 
-- `mode`: `recent`, `previous`, `custom`, `start_to_today`, or `start_to_yesterday`.
+- `mode`: `recent`, `previous`, `offset_range`, `custom`, `start_to_today`, `start_to_yesterday`, or `start_to_days_ago`.
 - `recent` includes today/current unit; `previous` excludes today/current unit.
 - For `custom`, pass `start_time` and `end_time`.
 - For `start_to_today` and `start_to_yesterday`, pass `start_time`; omit `end_time` because the mode determines it.
+- For `start_to_days_ago`, supply a fixed `start_time` (date alone starts at midnight) and an integer `end_days_ago`. New main periods accept 2–10000 and comparisons accept 2–20001. Use `start_to_today` for 0 and `start_to_yesterday` for 1. The last day is inclusive and moves with the query date. Optional `end_clock` is `HH:mm:ss`. Omit `end_time`, `unit`, `value`, `start_offset` and `end_offset`.
+- For example, `{"mode":"start_to_days_ago","start_time":"2025-10-15 00:00:00","end_days_ago":7,"end_clock":"23:59:59"}` selects October 15, 2025 through seven days ago. On a retention report this selects cohort entry dates independently of `retention.unit_num`. On a historical tag report use `tag.time_range`.
 
 Examples after resolving the business interval and whether it includes today
 
@@ -205,6 +206,11 @@ Use verified canonical metadata when constructing an intent model. Discover miss
 
 ### Report time-range round trips
 
-Report definitions preserve dynamic day/week/month/quarter/year ranges, fixed-start ranges, and comparison periods when read and saved again. Disabled comparisons are omitted even if a report retains stale comparison configuration.
+Report definitions preserve dynamic day/week/month/quarter/year ranges, fixed-start ranges, and comparison periods when read and saved again. Disabled comparisons are omitted even if a report retains stale comparison configuration. Preserve the returned date modes, clocks, comparison names and order when editing unrelated fields. If an older server rejects a mode or reports `REPORT_DEFINITION_UNSUPPORTED`, explain the limitation and leave the saved definition unchanged. Never freeze a moving endpoint or substitute yesterday.
+
+Event reports and ranking reports (one comparison maximum for ranking) accept `start_to_days_ago` as an explicit comparison or the following derived modes in `comparison_time_ranges`. Derived items take only `mode` and an optional `display_name`.
+
+- `previous_period` selects the adjacent period of equal length. With a fixed start through today, yesterday or N days ago, a newly selected comparison follows the effective main range on each run, shifting both endpoints by the inclusive number of calendar days and preserving clock times.
+- `year_ago` is comparison-only. Selecting it or changing the main range shifts both endpoints back one calendar year, mapping February 29 to February 28. A fixed start with a moving end keeps a moving comparison end. Otherwise the saved comparison retains the dates calculated at selection.
 
 Use `mode: "offset_range"` with `unit`, `start_offset`, and `end_offset` for a range anchored before the current unit: offsets are inclusive and must satisfy `0 <= start_offset <= end_offset`. For example `{ "mode": "offset_range", "unit": "day", "start_offset": 7, "end_offset": 13 }` selects days 7 through 13 before today. The same fields are supported in `comparison_time_ranges`; `previous_period` remains the preferred way to compare with the immediately preceding equal-length period.

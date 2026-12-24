@@ -7,7 +7,6 @@ export const topicCreate = createEngageActivityCapabilityCommand({
   command: 'create',
   capabilityId: 'engage-activity.topic.create',
   description: 'Create a topic and its tasks under an activity from a TopicAddDTO payload.',
-  helpText: 'SMS tasks inherit channelType 8 and channelId from the topic. Serialize an SMS object per language.',
   flags: [
     { name: 'project-id', type: 'number', required: true, alias: 'p', desc: 'Numeric project ID.' },
     {

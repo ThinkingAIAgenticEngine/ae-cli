@@ -16,7 +16,7 @@ Output is the gateway envelope. `data` contains `project_id`, `dashboard_id`, `r
 
 For an authorized display change, use [`dashboard-report update`](dashboard_report_update.md). Get is read-only and does not alter the source definition, card, or other dashboards.
 
-The response also includes `reports_version`, the dashboard's layout version, and `frame_size` when readable. Historical small cards can return `small`; updates currently accept only `medium` or `large`. A valid saved layout adds `position: {x,y}` and `layout_size: {w,h}`. Coordinates and dimensions are grid units on a 20-column board, not pixels; x/y are zero-based. Missing geometry means the saved layout is uninitialized or unreadable, not position `(0,0)`. Preserve that uncertainty. Non-event cards omit event `presentation`.
+The response also includes `reports_version`, the dashboard's layout version, and `frame_size` when readable. Use [dashboard-layout get](dashboard_layout_get.md) to check which cards accept `small`, `medium` or `large`. A valid saved layout adds `position: {x,y}` and `layout_size: {w,h}`. Coordinates and dimensions are grid units on a 20-column board, not pixels; x/y are zero-based. Missing geometry means the saved layout is uninitialized or unreadable, not position `(0,0)`. Preserve that uncertainty. Non-event cards omit event `presentation`.
 
 Use the fresh `reports_version` for size or position writes; this is not the source report's `version`. Conflicts require a new read and a deliberate update, not an automatic retry. Read-only permission does not authorize layout edits.
 

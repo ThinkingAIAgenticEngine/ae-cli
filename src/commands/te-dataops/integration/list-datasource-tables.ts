@@ -16,12 +16,12 @@ function buildArgs(ctx: RuntimeContext) {
 export const listDatasourceTables: Command = {
   service: 'dataops_integration',
   command: '+list_datasource_tables',
-  description: 'List tables under a datasource database. Required: spaceCode, datasourceId, database. Optional: catalog, env (DEV default or PROD). Returns an array of table metadata with database, tableName, tableType, tableComment, engine, disabled, disabledReasons, sameVersion, and supportSharding.',
+  description: 'List tables for a datasource. Required: spaceCode, datasourceId. Optional: catalog, database (depends on the datasource), env (DEV default or PROD). Returns an array of table metadata with database, tableName, tableType, tableComment, engine, disabled, disabledReasons, sameVersion, and supportSharding.',
   flags: [
     { name: 'spaceCode', type: 'string', required: true, desc: 'Space code' },
     { name: 'datasourceId', type: 'string', required: true, desc: 'Datasource ID' },
     { name: 'catalog', type: 'string', required: false, desc: 'Catalog name for catalog-based datasources such as Databricks' },
-    { name: 'database', type: 'string', required: true, desc: 'Database/schema name' },
+    { name: 'database', type: 'string', required: false, desc: 'Database/schema name if required by the datasource. Empty strings are omitted' },
     { name: 'env', type: 'string', required: false, desc: 'Environment: DEV (default) or PROD' },
   ],
   risk: 'read',

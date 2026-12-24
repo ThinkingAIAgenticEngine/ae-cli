@@ -10,7 +10,7 @@ import { sourceLoggedFetch } from './source-logged-fetch.js';
 
 import { clearCliTokenCache, getCliToken } from './cli-token.js';
 import { safeJsonParse, stringifyJsonRequest } from './json-utils.js';
-import { CliValidationError, PermissionError } from './errors.js';
+import { PermissionError } from './errors.js';
 import { SecureStoreAuthError } from './secure-store.js';
 import { internalCallSourceHeaders } from './internal-call-source.js';
 import {
@@ -20,8 +20,7 @@ import {
 } from './cli-agent-context.js';
 import { readFile } from 'node:fs/promises';
 import { basename } from 'node:path';
-import { resolveTeClaudeBaseUrl } from './te-claude-base-url.js';
-import { externalCliTokenRequestOptions, readExternalCliToken, signedTaskHeaders } from './external-cli-token.js';
+import { externalCliTokenRequestOptions, readExternalCliToken } from './external-cli-token.js';
 
 export type CapabilityApiMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
@@ -54,7 +53,6 @@ export class CapabilityGatewayError extends Error {
     readonly hint?: string,
     readonly meta?: Record<string, unknown>,
     readonly type: 'api' | 'validation' = 'api',
-    readonly details?: Record<string, unknown>,
   ) {
     super(message);
     this.name = 'CapabilityGatewayError';
@@ -106,7 +104,7 @@ async function permissionError(resp: Response): Promise<PermissionError> {
   return new PermissionError(
     typeof message === 'string' && message ? message : 'Permission denied for this resource (HTTP 403)',
     code,
-    nonEmptyString(error?.hint) ?? nonEmptyString(body?.hint),
+    nonEmptyString(error?.hint),
     undefined,
     isRecord(body?.meta) ? body.meta : undefined,
   );
@@ -155,7 +153,6 @@ function parseCapabilityEnvelope(body: any, acceptCommunityLegacyEnvelope = fals
       hint,
       isRecord(body.meta) ? body.meta : undefined,
       err.type === 'validation' ? 'validation' : 'api',
-      isRecord(err.details) ? err.details : undefined,
     );
   }
   const legacyReturnCode = acceptCommunityLegacyEnvelope ? body.return_code ?? body.returnCode : undefined;
@@ -216,7 +213,6 @@ function buildCapabilityHttpError(resp: Response, body: any): CapabilityGatewayE
         hint,
         isRecord(body.meta) ? body.meta : undefined,
         err.type === 'validation' ? 'validation' : 'api',
-        isRecord(err.details) ? err.details : undefined,
       );
     }
   }
@@ -239,28 +235,6 @@ async function throwCapabilityHttpError(resp: Response): Promise<never> {
   throw error;
 }
 
-// Bind mutations to the same run as workspace page writes. A signed task must
-// never fall back to a standalone login or share its grant with another service.
-function thingsWriteHeaders(host: string, url: string, domain: string, method: CapabilityApiMethod) {
-  if (domain !== 'things' || method === 'GET') return {};
-  const external = readExternalCliToken(host);
-  const task = external?.taskContext;
-  if (!task) {
-    if (process.env.TE_AGENT_CONVERSATION_ID?.trim()) {
-      throw new CliValidationError('This chat needs a signed run context for Things writes.', {
-        code: 'THING_RUN_CONTEXT_REQUIRED',
-      });
-    }
-    return {};
-  }
-  const endpoint = new URL(url);
-  const expected = new URL(resolveTeClaudeBaseUrl(external.url) + '/api/cli/things/v1/');
-  if (endpoint.origin !== new URL(external.url).origin || !endpoint.pathname.startsWith(expected.pathname)) {
-    throw new CliValidationError('Unexpected Things write endpoint for the current run.');
-  }
-  return signedTaskHeaders(task);
-}
-
 // Limit task proof to authenticated snapshot reads. Live reads and target resolution use only the CLI token.
 function thingSnapshotHeaders(url: string, method: CapabilityApiMethod, token: string): Record<string, string> {
   if (method !== 'GET' || !url.includes('/api/cli/things/v1/')) return {};
@@ -272,14 +246,18 @@ function thingSnapshotHeaders(url: string, method: CapabilityApiMethod, token: s
   const external = readExternalCliToken();
   const task = external?.taskContext;
   if (!task || external.token !== token || new URL(external.url).origin !== endpoint.origin) return {};
-  return signedTaskHeaders(task);
+  return {
+    'X-Task-CLI-Grant': task.grant,
+    'X-Task-CLI-Execution': task.executionId,
+    'X-Task-CLI-Company': task.companyId,
+    'X-Task-CLI-Sandbox': task.sandboxId,
+  };
 }
 
 async function requestOnce(
   url: string,
   method: CapabilityApiMethod,
   token: string,
-  taskHeaders: Record<string, string>,
   body: any,
   accept = 'application/json',
   includeClientContextInBody = true,
@@ -289,7 +267,6 @@ async function requestOnce(
   const headers: Record<string, string> = {
     'cli-token': token,
     'Accept': accept,
-    ...taskHeaders,
     ...internalCallSourceHeaders(),
     ...cliAgentContextHeaders(agentContext),
     ...thingSnapshotHeaders(url, method, token),
@@ -299,12 +276,7 @@ async function requestOnce(
     headers['Content-Type'] = 'application/json';
     init.body = stringifyJsonRequest(includeClientContextInBody ? withCliAgentContextBody(body, agentContext) : body);
   }
-  return sourceLoggedFetch(url, {
-    ...init,
-    ...externalCliTokenRequestOptions(url),
-    ...(signal ? { redirect: 'error' as const } : {}),
-    signal,
-  });
+  return sourceLoggedFetch(url, { ...init, ...externalCliTokenRequestOptions(url), signal });
 }
 
 async function requestMultipartOnce(url: string, token: string, form: FormData): Promise<Response> {
@@ -356,16 +328,14 @@ async function callGatewayWithEnvelope(
   options: CapabilityApiRequestOptions = {},
 ): Promise<CapabilityGatewaySuccess> {
   const url = buildCapabilityGatewayUrl(options.apiBaseUrl ?? host, domain, pathAfterV1, queryParams, options.apiVersion);
-  const taskHeaders = thingsWriteHeaders(host, url, domain, method);
   const token = await getCliToken(host, options.signal);
 
-  options.signal?.throwIfAborted();
-  let resp = await requestOnce(url, method, token, taskHeaders, body, 'application/json', options.includeClientContextInBody, options.signal);
+  let resp = await requestOnce(url, method, token, body, 'application/json', options.includeClientContextInBody, options.signal);
   // Explicit opt-in only: reread host-scoped credentials once without minting or deleting them.
   if (resp.status === 401 && options.retryOnUnauthorized === true) {
     await resp.body?.cancel();
     clearCliTokenCache(host);
-    resp = await requestOnce(url, method, await getCliToken(host, options.signal), taskHeaders, body, 'application/json', options.includeClientContextInBody, options.signal);
+    resp = await requestOnce(url, method, await getCliToken(host, options.signal), body, 'application/json', options.includeClientContextInBody, options.signal);
   }
   if (resp.status === 403) {
     const error = await permissionError(resp);
@@ -395,10 +365,9 @@ export async function fetchCapabilityGateway(
   options: CapabilityApiRequestOptions = {},
 ): Promise<Response> {
   const url = buildCapabilityGatewayUrl(options.apiBaseUrl ?? host, domain, pathAfterV1, {}, options.apiVersion);
-  const taskHeaders = thingsWriteHeaders(host, url, domain, method);
   const token = await getCliToken(host, options.signal);
 
-  const resp = await requestOnce(url, method, token, taskHeaders, body, accept, options.includeClientContextInBody, options.signal);
+  const resp = await requestOnce(url, method, token, body, accept, options.includeClientContextInBody, options.signal);
 
   if (resp.status === 403) {
     const error = await permissionError(resp);
@@ -480,9 +449,8 @@ export async function executeCapability(
   domain: string,
   capabilityId: string,
   input: Record<string, unknown> = {},
-  options: CapabilityApiRequestOptions = {},
 ): Promise<any> {
-  return callGateway(host, domain, `capabilities/${capabilityId}/execute`, 'POST', { input }, {}, options);
+  return callGateway(host, domain, `capabilities/${capabilityId}/execute`, 'POST', { input });
 }
 
 export async function executeCapabilityWithEnvelope(
@@ -490,9 +458,8 @@ export async function executeCapabilityWithEnvelope(
   domain: string,
   capabilityId: string,
   input: Record<string, unknown> = {},
-  options: CapabilityApiRequestOptions = {},
 ): Promise<CapabilityGatewaySuccess> {
-  return callGatewayWithEnvelope(host, domain, `capabilities/${capabilityId}/execute`, 'POST', { input }, {}, options);
+  return callGatewayWithEnvelope(host, domain, `capabilities/${capabilityId}/execute`, 'POST', { input });
 }
 
 export async function dryRunCapability(

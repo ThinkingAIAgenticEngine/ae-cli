@@ -1,13 +1,14 @@
 ---
 name: ae-things-review
-description: "Workspace Thing reviews: use ae-cli things titles, descriptions, statuses and complete timelines to assess scope drift, missing recorded effective updates, work breakdown, ownership and completion evidence. Read-only by default."
+version: 1.0.1
+description: "Review workspace Threads with ae-cli things. Use titles, descriptions, statuses and complete timelines to assess scope drift, missing recorded effective updates, work breakdown, ownership and completion evidence. Read-only by default."
 ---
 
-# Thing progress review
+# Thread progress review
 
-Apply the evidence-based review method from aha-links using TE space permissions, three statuses and separate archiving. Read [Thing operations](../ae-things/SKILL.md) and the [collection contract](../ae-things/references/cli.md) first. Never guess Thing, space or assignee IDs. Write the review in the user's language.
+Apply the evidence-based review method from aha-links using TE space permissions, three statuses and separate archiving. Read [Thread operations](../ae-things/SKILL.md) and the [collection contract](../ae-things/references/cli.md) first. Never guess Thread, space or assignee IDs. Write the review in the user's language.
 
-When working with the Thing bound to this run, first read its execution snapshot as described in [Execution snapshots and live context](../ae-things/references/cli.md#execution-snapshots-and-live-context). Then collect the latest review or period facts using the workflow below, and describe these sources separately. Without a binding, use only the scope explicitly specified by the user.
+When working with the Thread bound to this run, first read its execution snapshot as described in [Execution snapshots and live context](../ae-things/references/cli.md#execution-snapshots-and-live-context). Then collect the latest review or period facts using the workflow below, and describe these sources separately. Without a binding, use only the scope explicitly specified by the user.
 
 ## Collect facts
 
@@ -17,9 +18,9 @@ ae-cli things +digest --agent-space-id <space-id> --format json
 ae-cli things +digest --agent-space-id <space-id> --thing-ids <id-a>,<id-b> --format json
 ```
 
-Supported scopes are the current space, an assignee or an explicit set of Things. Do not import watchlist or Feishu-group scopes. Screen broad scopes first, then review at most 20 Things deeply per batch. Disclose both the screening count and the deep-review count.
+Supported scopes are the current space, an assignee or an explicit set of Threads. Do not import watchlist or Feishu-group scopes. Screen broad scopes first, then review at most 20 Threads deeply per batch. Disclose both the screening count and the deep-review count.
 
-Check `fetchedCount`, `truncated`, `consistency` and `collectedAt`. Missing fields indicate an incompatible contract. When collection is truncated or resources are unreadable, limit conclusions to the facts covered; the first 100 Things are not a complete collection. For `changed_during_collection`, reread affected Things. `non_transactional` still does not mean a strict snapshot at one instant. Explicitly disclose unread attachments, private history and missing original goals.
+Check `fetchedCount`, `truncated`, `consistency` and `collectedAt`. Missing fields indicate an incompatible contract. When collection is truncated or resources are unreadable, limit conclusions to the facts covered; the first 100 Threads are not a complete collection. For `changed_during_collection`, reread affected Threads. `non_transactional` still does not mean a strict snapshot at one instant. Explicitly disclose unread attachments, private history and missing original goals.
 
 ## Review sequence
 
@@ -35,8 +36,8 @@ Always identify the timezone when citing timestamps. To determine calendar days 
 
 ## Output and boundaries
 
-Classify each review as healthy / needs attention / high risk / insufficient information. Include the goal baseline, evidence (Thing links and dates), impact, confidence and at most three priority actions. For a space review, present common issues before per-Thing summaries. Do not evaluate individual performance or invent an overall score.
+Classify each review as healthy / needs attention / high risk / insufficient information. Include the goal baseline, evidence (Thread links and dates), impact, confidence and at most three priority actions. For a space review, present common issues before individual Thread summaries. Do not evaluate individual performance or invent an overall score.
 
 Diagnose only by default, without changing status or assignees. For specific changes the user explicitly asks you to implement, reread the version and execute without asking for the same authorization again. Present inferred changes as proposals awaiting confirmation. Do not automatically send messages or create scheduled tasks.
 
-File evidence: +detail/+digest automatically paginate asset associations. Files with availability=missing or verification_failed are not available deliverables. Even available only means the reference is available, not that its contents were read or acceptance passed. Disclose unread files and non-transactional collection limits. Read private conversation sources only when the current user has access. Cite shared Thing facts in the report; do not automatically disclose private history.
+File evidence: +detail/+digest automatically paginate asset associations. Files with availability=missing or verification_failed are not available deliverables. Even available only means the reference is available, not that its contents were read or acceptance passed. Disclose unread files and non-transactional collection limits. Read private conversation sources only when the current user has access. Cite shared Thread facts in the report; do not automatically disclose private history.

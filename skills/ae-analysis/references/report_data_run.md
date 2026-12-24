@@ -8,7 +8,9 @@ Routing: read [`analysis_data_retrieval.md`](analysis_data_retrieval.md) before 
 
 Do not use this command for full, unknown-size, larger than the current runtime synchronous maximum, or long-running report data; use `report-data export`.
 
-This gateway report-data capability executes saved reports with model-specific overrides. It covers the 12 analysis report models from `ai_models.md` plus tag report data; tags are report-data only and are not ad-hoc `model_type` values.
+This gateway report-data capability executes saved reports with model-specific overrides. Supported saved assets include [analysis models](ai_models.md) and tag reports. Use the saved definition to identify the model. The ad-hoc model registry excludes `tag`.
+
+For event results, read [event totals by metric](ai_models/event.md#event-totals-and-comparison-columns). Check `row_metadata` when present. If unavailable, verify the definition before treating an Overview value as a total.
 
 Before adding any query-condition override, reuse each report definition already read or call `analysis report get` for the missing `report_id` and branch on `data.model_type`:
 
@@ -41,7 +43,7 @@ For each saved path report queried through this command on deployments with comp
 Timezone contract:
 
 - Omit `--zone-offset` to match the report UI for the current user. The backend uses that user's selected timezone when it is available for the project, otherwise the project default.
-- Pass a fixed UTC offset enabled in the project, from `-12` through `14` hours. For example, `--zone-offset 5.5` means UTC+05:30.
+- Pass an integer from `-12` through `14` for a fixed UTC offset that is enabled in the project.
 - Pass `--zone-offset 99` for local-time mode: event timestamps retain their reported local time instead of being converted to one fixed UTC offset. `99` is a mode identifier, not `UTC+99`.
 - The option changes only this execution. It does not update the saved report or the user's UI preference.
 

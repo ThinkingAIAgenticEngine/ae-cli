@@ -58,7 +58,9 @@ const workflowReferences = [
 ];
 
 const commands = deduplicate([
-  ...analysisCommands,
+  ...analysisCommands.filter(
+    ({ service, resource }) => !(service === 'analysis' && resource === 'ad-integration'),
+  ),
   ...personalSemanticPreferenceCommands,
   contextPrepare,
 ])

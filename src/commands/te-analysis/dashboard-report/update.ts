@@ -17,9 +17,9 @@ export const dashboardReportUpdate = createAnalysisCapabilityCommand({
     projectIdFlag,
     { name: 'dashboard-id', type: 'number', required: true, desc: 'Dashboard containing the report card.' },
     { name: 'report-id', type: 'number', required: true, desc: 'Existing report ID on that dashboard. Chart and table settings require an event report.' },
-    { name: 'frame-size', type: 'string', required: false, desc: 'Card frame size: medium or large. Omit to preserve. Requires the current --reports-version from dashboard-report get.' },
+    { name: 'frame-size', type: 'string', required: false, desc: 'Card frame size: small, medium or large. Omit to preserve. Requires the current --reports-version from dashboard-report get.' },
     { name: 'position-x', type: 'number', required: false, desc: 'Zero-based horizontal grid coordinate, 0..19 on a 20-column board. Supply with --position-y and --reports-version. Must fit the saved card width; occupied destinations are rejected.' },
-    { name: 'position-y', type: 'number', required: false, desc: 'Zero-based vertical grid coordinate, 0..10000, not pixels. Supply with --position-x and --reports-version. Requires an initialized saved board layout; the page may vertically compact gaps.' },
+    { name: 'position-y', type: 'number', required: false, desc: 'Zero-based vertical grid coordinate, 0..10000, not pixels. Supply with --position-x and --reports-version. Missing positions are filled automatically on supported servers; the page may vertically compact gaps.' },
     { name: 'reports-version', type: 'number', required: false, desc: 'Fresh dashboard layout version from dashboard-report get. Required for frame-size or position changes; stale versions are rejected without partial writes. This is not the source report version.' },
     { name: 'chart-type', type: 'string', required: false, desc: 'Card chart type: line, combo, bar, stacked, cumulative, pie, or table. Combo inherits existing source-report series; this command cannot edit series. A pure line card requires resetting source combo first. Gateway validates compatibility with the saved event definition.' },
     { name: 'table-layout', type: 'string', required: false, desc: 'Table layout: date, event, or group. Omit to preserve it.' },
@@ -34,8 +34,8 @@ export const dashboardReportUpdate = createAnalysisCapabilityCommand({
     const x = optionalNumber(ctx, 'position-x');
     const y = optionalNumber(ctx, 'position-y');
     const version = optionalNumber(ctx, 'reports-version');
-    if (frameSize !== undefined && !['medium', 'large'].includes(frameSize)) {
-      throw new Error('--frame-size must be medium or large.');
+    if (frameSize !== undefined && !['small', 'medium', 'large'].includes(frameSize)) {
+      throw new Error('--frame-size must be small, medium or large.');
     }
     if ((x === undefined) !== (y === undefined)) {
       throw new Error('--position-x and --position-y must be supplied together.');

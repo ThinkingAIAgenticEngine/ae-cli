@@ -203,6 +203,49 @@ await test('wait follows RUNNING to SUCCEEDED/COMPLETED with short inspect calls
   assert.equal(result.artifact_status, 'COMPLETED');
 });
 
+await test('wait rechecks the same run when the artifact finishes first', async () => {
+  const pending = { run_id: 'run_abc', artifact_id: 'artifact_xyz', status: 'RUNNING' };
+  const completed = { ...pending, artifact_status: 'COMPLETED' };
+  const ready = { ...completed, status: 'SUCCEEDED' };
+  const states = [completed, ready];
+  let inspections = 0;
+  const result = await waitForAnalysisRun('https://ta.example.com', pending.run_id, {
+    initialDescriptor: { ...pending, artifact_status: 'RUNNING' },
+    expectedArtifactId: pending.artifact_id,
+    inspect: async (_host, runId) => {
+      assert.equal(runId, pending.run_id);
+      return states[inspections++]!;
+    },
+    sleep: async () => undefined,
+  });
+  assert.equal(inspections, 2);
+  assert.deepEqual(result, ready);
+});
+
+await test('a completed artifact cannot mask a failed or canceled run', async () => {
+  for (const status of ['FAILED', 'CANCELED']) {
+    const artifact = { artifact_id: 'artifact_xyz', status: 'COMPLETED' };
+    await assert.rejects(waitForAnalysisRun('https://ta.example.com', 'run_abc', {
+      initialDescriptor: { run_status: 'RUNNING', artifact },
+      inspect: async () => ({ run_status: status, artifact }),
+      sleep: async () => undefined,
+    }), { code: 'ASYNC_RUN_TERMINAL_FAILURE' });
+  }
+});
+
+await test('artifact-first polling still rejects mismatched identities and unknown states immediately', async () => {
+  for (const [artifact_id, status, code] of [
+    ['artifact_other', 'RUNNING', 'ARTIFACT_RUN_MISMATCH'],
+    ['artifact_xyz', 'UNKNOWN', 'ASYNC_RUN_PROTOCOL_ERROR'],
+  ]) {
+    await assert.rejects(waitForAnalysisRun('https://ta.example.com', 'run_abc', {
+      expectedArtifactId: 'artifact_xyz',
+      initialDescriptor: { status, artifact_id, artifact_status: 'COMPLETED' },
+      sleep: async () => assert.fail('invalid descriptors must not be retried'),
+    }), { code });
+  }
+});
+
 await test('client wait timeout stops locally with resumable lifecycle metadata', async () => {
   let now = 0;
   await assert.rejects(
@@ -252,6 +295,27 @@ await test('wait fails nonzero semantics on a terminal run without suggesting a 
       return true;
     },
   );
+});
+
+await test('artifact-first polling respects the earlier of the local timeout and one shared grace period', async () => {
+  for (const waitTimeoutSeconds of [2, 600]) {
+    let now = 0;
+    const pending = { status: 'RUNNING', artifact_status: 'COMPLETED', artifact_id: 'artifact_xyz' };
+    await assert.rejects(waitForAnalysisRun('https://ta.example.com', 'run_abc', {
+      waitTimeoutSeconds,
+      now: () => now,
+      inspect: async () => pending,
+      sleep: async (ms) => { now += ms; },
+    }), (error: unknown) => {
+      assert.ok(error instanceof CapabilityGatewayError);
+      assert.equal(error.code, waitTimeoutSeconds === 2 ? 'ASYNC_WAIT_TIMEOUT' : 'ASYNC_WAIT_DEADLINE_REACHED');
+      assert.equal(error.meta?.remote_run_canceled, false);
+      assert.equal(error.meta?.artifact_status, 'COMPLETED');
+      assert.match(String(error.meta?.resume_command), /analysis run wait --run-id run_abc/);
+      return true;
+    });
+    assert.equal(now, Math.min(waitTimeoutSeconds * 1_000, 60_000));
+  }
 });
 
 await test('SUCCEEDED/RUNNING artifact materialization has a bounded grace period', async () => {

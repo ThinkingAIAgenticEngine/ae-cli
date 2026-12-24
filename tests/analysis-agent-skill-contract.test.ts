@@ -9,36 +9,63 @@ import personalSemanticCommands from '../src/commands/personal-semantic-preferen
 
 const skillsRoot = fileURLToPath(new URL('../skills/', import.meta.url));
 const analysisRoot = join(skillsRoot, 'ae-analysis');
+const adIntegrationRoot = join(skillsRoot, 'ae-ad-integration');
+const adIntegrationIndex = readFileSync(join(adIntegrationRoot, 'references', 'command_index.md'), 'utf8');
 for (const command of [...analysisCommands, ...personalSemanticCommands]) {
   const resource = ['project', 'system'].includes(command.service)
     ? `${command.service} ${command.resource}`
     : command.resource;
-  const name = (resource ? `${resource}_${command.command}` : `${command.service}_${command.command.replace(/^\+/, '')}`)
-    .replaceAll('-', '_').replaceAll(/\s+/g, '_');
-  const source = readFileSync(join(analysisRoot, 'references', `${name}.md`), 'utf8');
+  const isAdIntegration = command.service === 'analysis' && command.resource === 'ad-integration';
+  const name = isAdIntegration
+    ? command.command
+    : (resource ? `${resource}_${command.command}` : `${command.service}_${command.command.replace(/^\+/, '')}`)
+      .replaceAll('-', '_').replaceAll(/\s+/g, '_');
+  const referenceRoot = isAdIntegration ? adIntegrationRoot : analysisRoot;
+  const source = readFileSync(join(referenceRoot, 'references', `${name}.md`), 'utf8');
+  if (isAdIntegration) {
+    const fullName = `ae-cli analysis ad-integration ${command.command}`;
+    assert.ok(source.includes(fullName), `${name}.md: missing canonical command path ${fullName}`);
+    for (const { name: flag } of command.flags.filter((item) => item.required)) {
+      assert.ok(source.includes(`--${flag}`), `${name}.md: missing required flag --${flag}`);
+      if (flag === 'payload') {
+        assert.ok(!source.includes("--payload '{}'"), `${name}.md: required payload example must not be an empty object`);
+      }
+    }
+    for (const phrase of [
+      'Do not use this command for unrelated analysis queries',
+      'Output is the gateway envelope. `data` contains the common-service capability result.',
+    ]) {
+      assert.ok(!source.includes(phrase), `${name}.md: replace generic reference text with command-specific guidance`);
+    }
+    assert.match(source, /do not|don't use|not use|only when|instead of/i, `${name}.md: missing command-specific non-use guidance`);
+    assert.match(source, /output|return|response|result/i, `${name}.md: missing output interpretation`);
+    if (name === 'export' || name === 'import') {
+      const fields = name === 'export' ? ['ids', 'id'] : ['total', 'error_count', 'errors'];
+      for (const field of fields) {
+        assert.ok(source.includes(`\`meta.${field}\``), `${name}.md: missing meta.${field}`);
+      }
+    }
+    const row = adIntegrationIndex.split('\n').find((line) => line.startsWith(`| \`${fullName}\` |`));
+    assert.ok(row?.endsWith(`| ${command.risk} | [${name}.md](${name}.md) |`),
+      `Missing or incorrect command index entry for ${fullName}`);
+  }
   const declared = [...source.matchAll(/^Capability id:\s*`?([a-z_]+\.[a-z_]+\.[a-z_]+)`?\.?$/gmi)].map((match) => match[1]);
   if (declared.length) assert.ok(declared.includes(command.capabilityId ?? ''), `${name}: missing registered capability ID ${command.capabilityId}`);
 }
 
-for (const name of readdirSync(analysisRoot, { recursive: true }).filter((name) => String(name).endsWith('.md'))) {
-  const file = join(analysisRoot, String(name));
-  for (const [, target] of readFileSync(file, 'utf8').matchAll(/\]\(([^)\n]+)\)/g)) {
-    if (/^[a-z]+:/i.test(target) || target.startsWith('#')) continue;
-    const linked = resolve(dirname(file), target.split('#')[0]);
-    assert.ok(!relative(skillsRoot, linked).startsWith('..'), `${name}: link must be available in the packaged Skills: ${target}`);
-    assert.ok(existsSync(linked), `${name}: missing linked file: ${target}`);
+for (const [skillRoot, linkRoot] of [[analysisRoot, skillsRoot], [adIntegrationRoot, adIntegrationRoot]]) {
+  for (const name of readdirSync(skillRoot, { recursive: true }).filter((name) => String(name).endsWith('.md'))) {
+    const file = join(skillRoot, String(name));
+    for (const [, target] of readFileSync(file, 'utf8').matchAll(/\]\(([^)\n]+)\)/g)) {
+      if (/^[a-z]+:/i.test(target) || target.startsWith('#')) continue;
+      const linked = resolve(dirname(file), target.split('#')[0]);
+      assert.ok(!relative(linkRoot, linked).startsWith('..'), `${name}: link must be available in the packaged Skills: ${target}`);
+      assert.ok(existsSync(linked), `${name}: missing linked file: ${target}`);
+    }
   }
 }
 
 const skill = readFileSync(new URL('../skills/ae-analysis/SKILL.md', import.meta.url), 'utf8');
-const plgSkill = readFileSync(new URL('../skills/ae-onboarding/SKILL.md', import.meta.url), 'utf8');
-const plgGrowth = readFileSync(new URL('../skills/ae-onboarding/references/onboarding_growth.md', import.meta.url), 'utf8');
-assert.doesNotMatch(skill, /onboarding_follow_up|Try the Demo choice|preview URL/);
-assert.match(plgSkill, /references\/onboarding_growth\.md/);
-assert.match(plgGrowth, /analysis onboarding growth --session-id/);
-assert.match(plgGrowth, /session's Demo project, item and sample dates[\s\S]*private `cohort_path`/);
-assert.doesNotMatch(plgSkill, /analysis adhoc run|sql-table columns/);
-assert.match(plgSkill, /--confirm-business-project-id[\s\S]*project-specific real-time data link/);
 const dashboardCreate = readFileSync(
   new URL('../skills/ae-analysis/references/dashboard_create.md', import.meta.url),
   'utf8',
@@ -100,7 +127,7 @@ const artifactDownload = readFileSync(new URL('../skills/ae-analysis/references/
 const assetUrl = readFileSync(new URL('../skills/ae-analysis/references/asset_url_get.md', import.meta.url), 'utf8');
 const aiCommon = readFileSync(new URL('../skills/ae-analysis/references/ai_models.md', import.meta.url), 'utf8');
 const modelRefs = [...aiCommon.matchAll(/\]\((ai_models\/[^)]+\.md)\)/g)].map((match) => match[1]);
-assert.equal(modelRefs.length, 14, 'all supported models have directly readable references');
+assert.equal(modelRefs.length, 13, 'all supported models have directly readable references');
 const modelDocs = modelRefs.map((ref) => readFileSync(join(analysisRoot, 'references', ref), 'utf8'));
 const aiModels = [aiCommon, ...modelDocs].join('\n');
 const audienceModels = readFileSync(
@@ -191,7 +218,7 @@ assert.match(skill, /plain recommendation request and a recommendation-plus-page
 assert.match(skill, /review-page submission.*agent_review_submit_to_page\.md.*agent-review submit-to-page\|list\|detail\|records\|review\|retry/i);
 assert.match(skill, /Common returns the deterministic evidence packet.*Agent owns the fixed human approval display/is);
 assert.match(skill, /Complete the mandatory personal-semantic initialization below/);
-assert.match(skill, /Complete the default two-stage context preparation, including public semantics; do not use project-semantic or project-KB management commands as prerequisite governance evidence/);
+assert.match(skill, /Complete global and project preparation, including public semantics.*Do not use project-semantic or project-KB management commands as prerequisite governance evidence/);
 assert.match(skill, /open `references\/project_semantic_knowledge_wiki\.md`/);
 assert.match(skill, /The retired governed project-semantic candidate and release lifecycle is not part of this knowledge-base build path/);
 assert.match(skill, /Personal preferences never authorize certification decisions/);
@@ -215,16 +242,18 @@ assert.match(skill, /asset-authentication rows and metric-candidate rows in the 
 assert.match(skill, /Default recommendation export includes completed\/authenticated context/);
 assert.match(skill, /place returned `\[已认证\]` and `\[未认证\]` asset rows together/);
 assert.match(skill, /not an Agent-side pending-only filter/);
-assert.match(skill, /select currently uncertified assets by business value and evidence/);
+const reviewMaterial = readFileSync(join(analysisRoot, 'references/agent_review_preflight.md'), 'utf8');
+assert.match(reviewMaterial, /^## Review material$/m);
+assert.match(reviewMaterial, /select currently uncertified assets by business value and evidence/);
 assert.match(skill, /Do not query review history to select candidates/);
-assert.match(skill, /target about 20-50 pending review assets/);
-assert.match(skill, /hard cap around 80/);
-assert.match(skill, /overflow left for later batches/);
-assert.match(skill, /submit only business domains that still contain pending review assets/);
-assert.match(skill, /Do not write long Agent summaries for hidden domains or pure authenticated context/);
-assert.match(skill, /preserve optional location facts from Common/);
-assert.match(skill, /Not every dashboard belongs to a space/);
-assert.match(skill, /missing space fields are valid/);
+assert.match(reviewMaterial, /target about 20-50 pending review assets/);
+assert.match(reviewMaterial, /hard cap around 80/);
+assert.match(reviewMaterial, /overflow left for later batches/);
+assert.match(reviewMaterial, /submit only business domains that still contain pending review assets/);
+assert.match(reviewMaterial, /Do not write long Agent summaries for hidden domains or pure authenticated context/);
+assert.match(reviewMaterial, /preserve optional location facts from Common/);
+assert.match(reviewMaterial, /Not every dashboard belongs to a space/);
+assert.match(reviewMaterial, /missing space fields are valid/);
 assert.match(skill, /show asset names as clickable Markdown links/);
 assert.match(skill, /first use each asset row's `source_evidence\[\]\.markdown_link`\/`raw_url`/);
 assert.match(skill, /for metric rows, use `source_report\.markdown_link`\/`raw_url`/);
@@ -527,12 +556,10 @@ assert.match(userTagCreate, /Every metric tag requires `metric\.time_range`/);
 assert.match(userTagCreate, /Median metric tag for the previous 30 days[\s\S]*"aggregation":"median"[\s\S]*"time_range":\{"mode":"previous","unit":"day","value":30\}/);
 assert.match(userTagCreate, /First\/last tag for this month/);
 assert.match(userTagCreate, /"mode":"recent","unit":"month","value":1/);
-assert.match(aiModels, /`session_interval` must be a positive integer/);
-assert.match(aiModels, /`second`: `1\.\.3600`/);
-assert.match(aiModels, /`minute`: `1\.\.1440`/);
-assert.match(aiModels, /`hour`: `1\.\.168`/);
-assert.match(aiModels, /`day`: `1\.\.180`/);
-assert.doesNotMatch(aiModels, /Do not use `day`/);
+assert.match(aiModels, /`second`: `1\.\.999`/);
+assert.match(aiModels, /`minute`: `1\.\.999`/);
+assert.match(aiModels, /`hour`: `1\.\.24`/);
+assert.match(aiModels, /Do not use `day`.*`session_interval=24`.*`session_unit=hour`/);
 assert.match(aiModels, /never relabel it as `user_property`/);
 assert.match(aiModels, /`use_timezone`.*boolean.*default.*`false`/i);
 assert.match(aiModels, /only valid for `part_date`/i);
@@ -568,19 +595,23 @@ assert.match(adhocRun, /effective `cluster_date_policy`/);
 assert.match(aiModels, /`event`: without property use `total_count`, `user_count`, or `per_user_count`/);
 assert.match(aiModels, /`retention` simultaneous metrics: without property use `total_count`, `user_count`, or `per_user_count`/);
 assert.match(aiModels, /Initial-event and return-event property filters use the retention-specific shape/i);
-assert.match(aiModels, /Do not use top-level `filters`, `retention\.filters`, or `initial_event_filters`/);
+assert.match(aiModels, /`retention\.filters` for the overall population/);
+assert.doesNotMatch(aiModels, /Do not use top-level `filters`, `retention\.filters`/);
 const retentionFilterExampleMatch = aiModels.match(
   /Initial-event and return-event property filters use the retention-specific shape[\s\S]*?```json\n([\s\S]*?)\n```/i,
 );
 assert.ok(retentionFilterExampleMatch, 'retention filter example must contain a JSON block');
 const retentionFilterExample = JSON.parse(retentionFilterExampleMatch[1]) as {
   retention: {
+    filters: Array<{ field: { type: string } }>;
     initial_filters: Array<{ event_property_name: string }>;
     initial_filter_relation: string;
     return_filters: Array<{ event_property_name: string }>;
     return_filter_relation: string;
   };
 };
+assert.ok(!('filters' in retentionFilterExample));
+assert.equal(retentionFilterExample.retention.filters[0]?.field.type, 'user_property');
 assert.equal(retentionFilterExample.retention.initial_filters[0]?.event_property_name, 'case_id');
 assert.equal(retentionFilterExample.retention.initial_filter_relation, 'and');
 assert.equal(retentionFilterExample.retention.return_filters[0]?.event_property_name, 'case_id');
@@ -596,7 +627,7 @@ assert.doesNotMatch(aiModels, /Distribution count-like metrics:.*`total_count`/)
 assert.doesNotMatch(aiModels, /"target_aggregation": "user_count"/);
 assert.match(aiModels, /Do not use top-level `filters` or `relation` in a distribution definition/);
 assert.match(commandIndex, /global filters support user_property, cluster, and tag only/);
-assert.match(commandIndex, /session_unit accepts second \(1\.\.3600\), minute \(1\.\.1440\), hour \(1\.\.168\), or day \(1\.\.180\)/);
+assert.match(commandIndex, /express one day as session_interval=24 and session_unit=hour/);
 assert.match(commandIndex, /Search-only fallback/);
 assert.match(commandIndex, /Never load or print this exhaustive file in full/);
 assert.match(adhocRun, /validate that exact definition once.*run the same definition once/is);
@@ -610,6 +641,16 @@ assert.match(aiCommon, /Do not rename it to `filters`/);
 assert.match(aiCommon, /at most one compound group level, with leaf-only, non-empty `items`/);
 assert.match(aiCommon, /capability schema rejects deeper or empty groups as `INVALID_CAPABILITY_INPUT`/);
 assert.match(aiCommon, /Omit `definition` for an unrelated metadata update/);
+for (const name of ['report_data_run', 'report_data_export', 'dashboard_report_data_run', 'dashboard_report_data_export']) {
+  const guide = readFileSync(join(analysisRoot, 'references', name + '.md'), 'utf8');
+  assert.doesNotMatch(guide, /\d+ analysis report models/);
+  assert.ok(guide.includes('(ai_models/event.md#event-totals-and-comparison-columns)'));
+}
+assert.match(eventExamples, /`anv`.*`anv_integer`.*`weight_avg`/);
+assert.match(eventExamples, /`effective_time_range`.*event-time predicate/);
+assert.match(aiModels, /conversion window of one day spans 24 elapsed hours/);
+assert.match(aiModels, /Both initial and return events are restricted to the analysis time range/);
+assert.match(aiModels, /`payUsers`.*on that day.*`cumPayUsers`.*distinct payers/);
 assert.match(eventExamples, /Preserve this tree on read/);
 assert.match(eventExamples, /shared saved-report boundary/);
 assert.match(eventExamples, /never flatten a deeper historical tree/);
@@ -679,7 +720,11 @@ assert.doesNotMatch(aiModels, /`cluster_name`.*tag-report name field/);
 // Guard the initialization and capture requirements independently of command transport tests.
 assert.ok(skill.indexOf('## Default prerequisite for every business action') < skill.indexOf('## Capability contract'));
 assert.match(skill, /Before ANY business action[\s\S]*asset writes, governance, semantic management and historical review/);
-assert.match(skill, /context prepare` BEFORE selecting or discovering a project/);
+assert.match(skill, /verified project ID.*`ae-cli context prepare --project-id <id>`/i);
+assert.match(skill, /default project.*`ae-cli context prepare`.*before project selection/i);
+assert.doesNotMatch(skill, /even when the user has already named one/);
+assert.match(skill, /agent_review_preflight\.md#review-material/);
+assert.doesNotMatch(skill, /presentation_snapshot\.topics/);
 assert.match(skill, /disabled or unavailable KB policy NEVER skips company\/project backgrounds/);
 assert.match(skill, /Existing business commands do not automatically fetch or enforce context/);
 assert.match(skill, /Never inherit a previous conversation's file\/session ID/);
@@ -694,7 +739,17 @@ assert.match(skill, /Before project discovery.*load global personal semantics/is
 assert.match(skill, /After any project selection or switch, reuse.*retained catalog/is);
 assert.match(skill, /Only for an unseen scope, run.*context prepare --project-id/is);
 assert.match(skill, /clear user-provided calculation definition is a high-priority capture signal/i);
-assert.match(skill, /If it is unclear whether the information should persist, ask one focused question/);
+assert.match(skill, /without a separate save prompt/i);
+assert.match(skill, /one-off.*session only/i);
+assert.match(skill, /do not overwrite.*exception/i);
+assert.match(skill, /no write.*no save question/i);
+for (const operation of ['add', 'update', 'list']) {
+  const guide = readFileSync(join(analysisRoot, 'references/personal_semantic_preference_' + operation + '.md'), 'utf8');
+  assert.ok(guide.includes('business_semantics_workspace.md#automatic-capture'));
+}
+const deletion = readFileSync(join(analysisRoot, 'references/user_cluster_delete.md'), 'utf8');
+assert.match(deletion, /prefix.*exact.*impact/i);
+assert.match(deletion, /recheck.*new confirmation/i);
 assert.match(skill, /After a successful write, tell the user briefly what was saved or updated/);
 assert.match(skill, /temporary project selection does not update the global default/i);
 
@@ -723,6 +778,10 @@ const semanticUpdate = readFileSync(new URL('../skills/ae-analysis/references/pe
 assert.doesNotMatch(semanticUpdate, /First read[^\n]*`personal-semantic-preference get --mark-used`/);
 assert.match(semanticUpdate, /Maintenance is not adoption and must not increment usage/);
 const semanticWorkspace = readFileSync(new URL('../skills/ae-analysis/references/business_semantics_workspace.md', import.meta.url), 'utf8');
+assert.match(semanticWorkspace, /## Automatic capture/);
+assert.match(semanticWorkspace, /user-authored.*first occurrence/i);
+assert.match(semanticWorkspace, /unchanged.*skip the write/i);
+assert.match(semanticWorkspace, /report.*does not establish.*preference/i);
 assert.match(semanticWorkspace, /subject or measure, applicability conditions and key exclusions/);
 assert.match(semanticWorkspace, /distinctive business phrases[\s\S]*often 2–5, with no quota/);
 assert.match(semanticWorkspace, /never filter or search the complete Agent catalog/);
@@ -751,6 +810,14 @@ assert.match(analysisInterpretation, /Top 10 primary-entity ranking and growth d
 assert.match(analysisInterpretation, /when no project semantics define one yet, the verified primary entity or grouping dimension/);
 assert.match(analysisInterpretation, /Structural movers/);
 assert.match(analysisInterpretation, /Observed health\/quality\/structure signals and grounded actions/);
+assert.match(
+  analysisInterpretation,
+  /match the identity grain to the requested population[\s\S]*report the authenticated grain and disclose the gap rather than ranking silently by the inflated key/,
+);
+assert.match(
+  analysisInterpretation,
+  /carries a sub-entity prefix or local scope[\s\S]*artifact of scoped IDs rather than proof of zero overlap[\s\S]*verify or pair it with a cross-group identity when available/,
+);
 assert.match(analysisDataRetrieval, /## Query safety and delivery guardrails/);
 assert.match(analysisDataRetrieval, /execute zero business data queries/);
 assert.match(analysisDataRetrieval, /when defined; otherwise use the verified entity key matching the requested granularity/);

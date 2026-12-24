@@ -1,6 +1,8 @@
 # analysis dashboard-report-data run
 
-Execute bounded inline dashboard report data queries. Dashboard report data follows report-data model coverage: the 12 analysis report models from `ai_models.md` plus tag report data.
+Execute bounded inline dashboard report data queries. Supported saved assets include [analysis models](ai_models.md) and tag reports. Use the saved definition to identify the model.
+
+For event results, read [event totals by metric](ai_models/event.md#event-totals-and-comparison-columns). Check `row_metadata` when present. If unavailable, verify the definition before treating an Overview value as a total.
 
 Typical closed loop: find the dashboard -> inspect its dashboard context and reports -> resolve exact filter values when needed -> optionally resolve a physical query route -> run -> verify actual route and per-report warnings -> drill down through the returned report source.
 

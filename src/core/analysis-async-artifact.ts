@@ -204,13 +204,11 @@ export async function waitForAnalysisRun(
   let delayMs = 1_000;
   let transientFailures = 0;
   let lastState = '';
-  let materializationStartedAt: number | undefined;
+  let finalizationDeadline: number | undefined;
   let descriptor = options.initialDescriptor;
   let lastDescriptor = descriptor;
 
-  const lifecycleDeadline = () => materializationStartedAt === undefined
-    ? deadline
-    : Math.min(deadline, materializationStartedAt + MATERIALIZATION_GRACE_MS);
+  const lifecycleDeadline = () => Math.min(deadline, finalizationDeadline ?? Infinity);
   const checkWaitBoundary = () => {
     throwIfAborted(options.signal, runId);
     if (now() < Math.min(clientDeadline, lifecycleDeadline())) return;
@@ -321,12 +319,9 @@ export async function waitForAnalysisRun(
     if (artifactStatus && artifactStatus !== 'RUNNING' && artifactStatus !== 'COMPLETED') {
       throw protocolError(`Unknown async artifact status: ${artifactStatus}.`, runId);
     }
-    if (runStatus === 'RUNNING' && artifactStatus === 'COMPLETED') {
-      throw protocolError('Artifact is COMPLETED while its run is still RUNNING.', runId);
-    }
-
-    if (runStatus === 'SUCCEEDED' && materializationStartedAt === undefined) {
-      materializationStartedAt = now();
+    // The run and artifact are published separately. Bound the wait from the first side to finish.
+    if (runStatus === 'SUCCEEDED' || artifactStatus === 'COMPLETED') {
+      finalizationDeadline ??= now() + MATERIALIZATION_GRACE_MS;
     }
     checkWaitBoundary();
     const effectiveDeadline = Math.min(clientDeadline, lifecycleDeadline());

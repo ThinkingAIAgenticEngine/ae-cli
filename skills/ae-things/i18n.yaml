@@ -1,0 +1,12 @@
+zh:
+  name: 事项管理
+  description: 通过 ae-cli 在明确的工作空间中创建、查询、更新和推进事项，管理负责人、进展、会话关联和交付附件。
+en:
+  name: Manage Threads
+  description: Use ae-cli to create, find and update Threads in a specified workspace. Manage assignees, progress, linked conversations and deliverables.
+ja:
+  name: Thread 管理
+  description: ae-cli を使って、指定したワークスペースで Thread を作成、検索、更新し、担当者、進捗、関連する会話、添付した成果物を管理します。
+ko:
+  name: Thread 관리
+  description: ae-cli로 지정한 워크스페이스에서 Thread를 만들고 조회하고 업데이트하며 담당자, 진행 상황, 연결된 대화 및 첨부한 결과물을 관리합니다.

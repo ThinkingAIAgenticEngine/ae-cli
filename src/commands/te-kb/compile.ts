@@ -20,7 +20,7 @@ function buildBody(ctx: RuntimeContext): Record<string, unknown> {
   };
   const scope = getExternalKnowledgeBaseTargetScope(ctx);
   if (scope) body.scope = scope;
-  const model = ctx.str('model');
+  const model = ctx.str('model') || process.env.TE_AGENT_CURRENT_MODEL_ID?.trim();
   if (model) body.model = model;
   const contentLanguage = requestedContentLanguage(ctx);
   if (contentLanguage) body.contentLanguage = contentLanguage;
@@ -36,7 +36,7 @@ export const compile: Command = {
     { name: 'name', type: 'string', required: true, desc: 'Knowledge base name' },
     { name: 'mode', type: 'string', required: false, default: 'incremental', desc: 'Compile mode: incremental | full (default: incremental)' },
     { name: 'scope', type: 'string', required: false, desc: 'Exact knowledge base scope: personal | company (omit for personal → company fallback)' },
-    { name: 'model', type: 'string', required: false, desc: 'Optional model reference: Model.id, legacy modelId, or modelId::scope' },
+    { name: 'model', type: 'string', required: false, desc: 'Optional model reference: Model.id, legacy modelId, or modelId::scope. Defaults to the current Agent model when available, otherwise the server default.' },
   ],
   risk: 'write',
   validate: (ctx) => {

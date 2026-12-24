@@ -54,6 +54,15 @@ test('kb discovery prioritizes project_semantic for live project analysis while 
   assert.match(discovery, /`kbKind: "project_semantic"`[\s\S]*`targetType: project`/);
   assert.match(discovery, /If the target project has no bound `project_semantic` KB, do not block/);
   assert.match(discovery, /Never substitute unrelated company-wide static archive KBs or daily-snapshot KBs for live project data queries/);
+  assert.doesNotMatch(discovery, /unless[\s\S]{0,120}confirm (?:that )?the (?:requested )?module is untracked/);
+  assert.match(
+    discovery,
+    /untracked or out of scope, report that boundary directly rather than expanding to other KBs to backfill numbers[\s\S]*explicitly direct you to that specific target/,
+  );
+  assert.match(
+    discovery,
+    /untracked or out of scope, state that boundary directly instead of searching other KBs for a proxy, unless those semantics explicitly point to a specific external source or project/,
+  );
   assert.match(discovery, /preserve the full zero-manual-selection global auto-discovery and ranking workflow/);
 });
 
@@ -329,7 +338,9 @@ test('ae-kb skill contract > documents compile and schema model references', () 
   assert.match(management, /`modelId::scope`/);
   assert.match(management, /ae-cli kb \+schema --name engineering-handbook --scope company\n/);
   assert.match(management, /ae-cli kb \+compile --name engineering-handbook --scope company --mode incremental\n/);
-  assert.match(management, /By default, omit `--model` \/ `--model-id`/);
+  assert.match(management, /By default, omit `--model`/);
+  assert.match(management, /`\+compile` inherits .*?`TE_AGENT_CURRENT_MODEL_ID`/);
+  assert.match(management, /`\+schema` uses the server default/);
   assert.match(management, /Preserve an explicit choice from the user or task configuration/);
   assert.match(management, /Never infer a model reference from the assistant's self-description/);
   assert.match(management, /`virtual:company-auto:v1`/);

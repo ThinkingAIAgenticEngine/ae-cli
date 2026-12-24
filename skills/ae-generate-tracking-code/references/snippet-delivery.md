@@ -350,7 +350,8 @@ Prepare upload compatibility copies for unsupported code/config extensions, then
 - Event names / property names strictly from plan, do not modify
 - Add comment above each code block describing trigger timing
 - Do NOT add try/catch
-- User identity calls: `login()` / `identify()` generated based on `meta.user_identity`
+- User identity calls: generate `login()` based on `meta.user_identity.account_id_source`; generate `identify()` / `setDistinctId()` only when `distinct_id_strategy` is `custom` or `device_id` (one-time call immediately after SDK init, before any event; for `device_id` pass the SDK's device ID). Never emit it for `auto`
+- `login` event rule: when the plan contains a `login` event, report it only when the account ID changes (keep the last reported account ID and compare); do not call `track("login", ...)` on every page load or SDK init. The SDK `login()` API only sets `#account_id` and does not emit a `login` event
 
 ### Property Placeholder Value Rules (based on plan `type` field)
 

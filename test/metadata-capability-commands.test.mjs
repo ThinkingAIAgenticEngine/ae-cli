@@ -99,7 +99,9 @@ async function captureCapabilityDryRun(cmd, opts) {
   try {
     const result = await cmd.dryRun(makeCtx(opts));
     assert.equal(JSON.stringify(result), JSON.stringify({ dry_run: true }));
-    return { url: capturedUrl, body: capturedBody };
+    // Agent telemetry varies by host. Keep the business envelope assertions exact.
+    const { client_context: _clientContext, ...businessBody } = capturedBody;
+    return { url: capturedUrl, body: businessBody };
   } finally {
     globalThis.fetch = prevFetch;
     clearCliToken(HOST);
@@ -1488,7 +1490,8 @@ await test('analysis-meta governance-recommendation export keeps approval presen
   assert.doesNotMatch(reference, /--presentation/);
   assert.match(reference, /Agent owns business-domain grouping/);
   assert.match(reference, /Agent display is mandatory/);
-  assert.match(reference, /Do not call project-semantic, project-KB, or personal-semantic-preference commands as prerequisite context/);
+  assert.match(reference, /mandatory personal-semantic initialization through \[context preparation\]\(context_prepare\.md\)/);
+  assert.match(reference, /Do not call project-semantic or project-KB management commands as prerequisite governance evidence/);
   assert.match(reference, /业务主题域/);
   assert.match(reference, /completed\/authenticated context included by default/);
   assert.match(reference, /Do not split the final answer into separate top-level sections/);

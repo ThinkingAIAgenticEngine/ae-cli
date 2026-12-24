@@ -46,8 +46,6 @@ const command = (resource: string | undefined, action: string) =>
 const saved = Object.fromEntries(
   [
     "SANDBOX_RUNTIME_ROOT",
-    "AE_CLI_TOKEN",
-    "AE_CLI_TOKEN_FILE",
     "TE_AGENT_CONVERSATION_ID",
     "TE_CLAUDE_BASE_PATH",
     "AE_API_PREFIX",
@@ -72,6 +70,14 @@ try {
       ),
     /100/,
   );
+  for (const item of thingsCommands) {
+    assert.equal(item.service, "things");
+    const copy = [item.description, ...item.flags.map((flag) => flag.desc)].join(" ");
+    assert.doesNotMatch(copy, /\bthings?\b/i);
+  }
+  assert.match(command(undefined, "create").description, /\bThread\b/);
+  const scopeFlag = command(undefined, "+digest").flags.find((flag) => flag.name === "thing-ids");
+  assert.match(scopeFlag?.desc ?? "", /Thread IDs/);
   assert.throws(() => thingBody(ctx({ status: "closed" })), /status/);
   assert.throws(() => thingBody(ctx({ assigneeId: "null" })), /Assignee/);
   for (const action of ["claim", "release", "checkpoint", "handoff"])
@@ -129,16 +135,12 @@ try {
     (error) =>
       error instanceof Error &&
       !error.message.includes("CONFIDENTIAL") &&
-      error.message.includes("Invalid thing JSON"),
+      error.message.includes("Invalid Thread JSON"),
   );
   mkdirSync(join(temp, ".ae-config"));
-  delete process.env.AE_CLI_TOKEN;
-  process.env.AE_CLI_TOKEN_FILE = join(temp, ".ae-config/cli-token.json");
   writeFileSync(
-    process.env.AE_CLI_TOKEN_FILE,
-    JSON.stringify({ url: host, token: "cli_contract_fixture", taskContext: {
-      version: 1, grant: "signed.task", executionId: "run", sandboxId: "sandbox", companyId: "company",
-    } }),
+    join(temp, ".ae-config/cli-token.json"),
+    JSON.stringify({ url: host, token: "cli_contract_fixture" }),
   );
   process.env.SANDBOX_RUNTIME_ROOT = temp;
   delete process.env.TE_CLAUDE_BASE_PATH;
@@ -227,8 +229,6 @@ try {
     "cli_contract_fixture",
   );
   assert.equal(businessRequests[1].headers.get("Authorization"), null);
-  assert.equal(businessRequests[0].headers.get("x-task-cli-grant"), null);
-  assert.equal(businessRequests[1].headers.get("x-task-cli-grant"), "signed.task");
   assert.deepEqual(JSON.parse(businessRequests[1].body!), {
     title: "goal",
     description: "Investigate goal",
@@ -511,7 +511,7 @@ try {
     ),
     (error: unknown) =>
       error instanceof Error &&
-      error.message.includes("Read it again") &&
+      error.message.includes("Thread changed. Read it again") &&
       "code" in error &&
       error.code === "THING_VERSION_CONFLICT",
   );

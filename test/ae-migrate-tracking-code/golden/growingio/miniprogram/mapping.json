@@ -1,0 +1,45 @@
+{
+  "provider": "growingio",
+  "variant": "gdp-miniprogram",
+  "mode": "switch",
+  "entries": [
+    {
+      "site_id": "cs-1",
+      "file": "src/app.js",
+      "line": 4,
+      "source_call": "gdp('setUserId', user.id)",
+      "ae_call": "login(accountId)",
+      "account_id_source": "user_account",
+      "action": "replace"
+    },
+    {
+      "site_id": "cs-2",
+      "file": "src/app.js",
+      "line": 6,
+      "source_call": "gdp('setGeneralProps', { channel: 'wechat' })",
+      "ae_call": "set_super_properties",
+      "ae_props": { "channel": "string" },
+      "action": "replace"
+    },
+    {
+      "site_id": "cs-3",
+      "file": "src/app.js",
+      "line": 8,
+      "source_call": "gdp('setUserAttributes', { plan: 'pro' })",
+      "ae_call": "user_set",
+      "ae_props": { "plan": "string" },
+      "action": "replace"
+    },
+    {
+      "site_id": "cs-4",
+      "file": "src/app.js",
+      "line": 10,
+      "source_call": "gdp('track', 'addToCart', { product_id: 'p-1', quantity: 2 })",
+      "ae_event": "add_to_cart",
+      "display_name": "加入购物车",
+      "platform": "client",
+      "ae_props": { "product_id": "string", "quantity": "number" },
+      "action": "replace"
+    }
+  ]
+}

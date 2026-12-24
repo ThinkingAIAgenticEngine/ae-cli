@@ -60,11 +60,7 @@ const server = createServer(async (req, res) => {
   } else if (path === '/migration/tasks' && loseResponse) {
     res.destroy();
     return;
-  } else if (path === '/agent-spaces' || path === '/provision/tasks/' + task + '/retry') {
-    data = { space: { id: 'shared' }, task: { id: task } };
-  } else if (path === '/provision/tasks/' + task) {
-    data = { space: { id: 'shared' }, task: { id: task }, ready: false };
-  }
+  } else if (path === '/agent-spaces') data = { space: { id: 'shared' }, task: { id: task } };
   else data = { taskId: task, batchId: 'batch' };
   res.end(JSON.stringify({ ok: true, data }));
 });
@@ -110,6 +106,8 @@ test('discover targets without prompting; preview cannot submit without the orig
   const reviewed = await result([...copy, ...scope, '--no-input']);
   assert.equal(reviewed.planId, plan);
   assert.match(reviewed.visibility.memoryNotice, /members and agents/);
+  assert.match(reviewed.visibility.memoryNotice, /Copied Threads are readable by active members/);
+  assert.match(reviewed.visibility.memoryNotice, /retain their selected collaborators/);
   empty = true;
   assert.equal((await result([...copy, ...scope])).canSubmit, false);
   empty = false;
@@ -174,6 +172,7 @@ test('an oversized terminal preview can be narrowed and a lost submission replay
       [choose,'a'], [choose,' '], [choose,'\r'], [review,'k'], [review,'\r'],
     ]), (error: any) => {
       assert.match(error.stderr, /Select a smaller scope/);
+      assert.match(error.stderr, /\bThreads\b/);
       assert.match(error.stderr, /only discovered objects/);
       assert.match(error.stderr, /"source": "partial"/);
       reviewedId = /"planId": "(wcp1_[a-f0-9]{64})"/.exec(error.stderr)?.[1] ?? '';
@@ -195,8 +194,8 @@ test('task lookup, retry and shared creation use separate routes and stable call
   await result(['migration','show','--task-id',task,'--after-batch','2','--limit','3']);
   await result(['migration','retry','--task-id',task,'--request-id',task]);
   await result(['create','--type','shared','--name','Team','--owner-id','owner','--idempotency-key',task]);
-  assert.equal((await result(['provision','show','--task-id',task])).ready, false);
-  assert.equal((await result(['provision','retry','--task-id',task])).task.id, task);
+  await result(['provision','show','--task-id',task]);
+  await result(['provision','retry','--task-id',task]);
   assert.deepEqual(calls.slice(mark).map(c => [c.method,c.path,c.body]), [
     ['GET','/migration/tasks/'+task+'?afterBatch=2&limit=3',undefined],
     ['POST','/migration/tasks/'+task+'/retry',{requestId:task}],

@@ -63,6 +63,11 @@ assert.equal(contextResult.ok, true);
 assert.equal(contextResult.data.method, "GET");
 assert.match(contextResult.data.url, /things\/fixture-thing\/context$/);
 assert.equal(contextResult.data.params.query, "[REDACTED]");
+const progressSkill = readFileSync("skills/ae-things-progress/SKILL.md", "utf8");
+assert.match(progressSkill, /--title "Threads weekly report \|/);
+assert.match(progressSkill, /Things weekly report/);
+assert.match(progressSkill, /Threads daily report/);
+assert.match(progressSkill, /Things daily report/);
 for (const file of [
   "skills/ae-things/SKILL.md",
   "skills/ae-things/references/cli.md",
@@ -77,6 +82,12 @@ for (const file of [
 console.log(
   "PASS things actual CLI registration, JSON output, dry-run privacy and Skill flags",
 );
+
+const threadHelp = execFileSync(process.execPath, [
+  "--import", "tsx", "src/index.ts", "--no-update-check", "things", "--help",
+], { encoding: "utf8" });
+assert.match(threadHelp, /Usage: ae-cli things\b/);
+assert.match(threadHelp, /Manage workspace Threads/);
 
 const conversationHelp = execFileSync(
   process.execPath,

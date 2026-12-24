@@ -1,6 +1,8 @@
 # analysis report-data export
 
-Submit saved report data as a downloadable async artifact. It covers the 12 analysis report models from `ai_models.md` plus tag report data; tags are report-data only and are not ad-hoc `model_type` values.
+Submit saved report data as a downloadable async artifact. Supported saved assets include [analysis models](ai_models.md) and tag reports. Use the saved definition to identify the model. The ad-hoc model registry excludes `tag`.
+
+For event results, read [event totals by metric](ai_models/event.md#event-totals-and-comparison-columns). Check `row_metadata` when present. If unavailable, verify the definition before treating an Overview value as a total.
 
 Reuse the verified report definition; resolve unknown filter values or an explicitly requested physical route, then export once with `--output <file>`.
 
@@ -33,7 +35,7 @@ Saved-report JSONL records (`schema`, `row`, `empty`, `error`) carry `report_id`
 
 The downloaded report-data artifact contains report rows and per-report markers, not `actual_cluster_query_scope` metadata. Therefore resolve an allowed route first, keep the submitted scope/ID with the run record, and do not infer route from row contents.
 
-Timezone contract is identical to `report-data run`: omit `--zone-offset` to match the current user's report UI timezone (falling back to the project default); use an enabled fixed UTC offset from `-12` through `14` hours, including fractional values such as `5.5`; use `--zone-offset 99` for local-time mode, where rows are not converted to one fixed UTC offset. `99` is a mode identifier, not `UTC+99`, and the option is not persisted.
+Timezone contract is identical to `report-data run`: omit `--zone-offset` to match the current user's report UI timezone (falling back to the project default); use an enabled integer from `-12` through `14` for a fixed UTC offset; use `--zone-offset 99` for local-time mode, where rows are not converted to one fixed UTC offset. `99` is a mode identifier, not `UTC+99`, and the option is not persisted.
 
 Override model:
 

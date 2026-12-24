@@ -48,8 +48,8 @@ conversions) live as dedicated `L2 <provider>` tests at the bottom of the runner
 
 ## Coverage
 
-Amplitude was the pilot provider; the other four have been replicated over their common SDK
-variants. Modes: `switch` removes the source SDK, `add` keeps it for dual-write.
+Amplitude was the pilot provider; the other providers have been replicated over their common
+SDK variants. Modes: `switch` removes the source SDK, `add` keeps it for dual-write.
 
 | Platform | Provider | Mode | Surface |
 |---|---|---|---|
@@ -77,6 +77,19 @@ variants. Modes: `switch` removes the source SDK, `add` keeps it for dual-write.
 | `sensors-data/android` | Sensors Data | switch | Android (Kotlin) |
 | `mixpanel/ios` | Mixpanel | switch | iOS (Swift) |
 | `ga4/datalayer` | GA4 | add | dataLayer push (ESM) |
+| `growingio/web-v4` | GrowingIO | switch | web v4 `gdp` SDK — track/identity/user attrs/general props (ESM) |
+| `growingio/web-v4-add` | GrowingIO | add | web v4 `gdp` SDK — dual-write, AE writes independent (ESM) |
+| `growingio/web-v4-add-guarded` | GrowingIO | add | web v4 `gdp` — availability guard / early-return, AE writes lifted out (ESM) |
+| `growingio/web-v4-mixed` | GrowingIO | switch + staged | web v4 `gdp` — per-entry replace vs `add_after`, source dep kept (ESM) |
+| `growingio/legacy-web` | GrowingIO | switch | legacy 2.x `gio` web — people/visitor vars, registerSuccess naming (ESM) |
+| `growingio/android-autotracker` | GrowingIO | switch | Android v4 `GrowingAutotracker` (Kotlin) |
+| `growingio/android-autotracker-add` | GrowingIO | add | Android v4 `GrowingAutotracker` — dual-write with independent try/catch (Kotlin) |
+| `growingio/ios` | GrowingIO | switch | Apple v4 `Autotracker` (Swift) |
+| `growingio/react-native` | GrowingIO | switch | React Native v4 `GrowingTracker` (ESM) |
+| `growingio/miniprogram` | GrowingIO | switch | WeChat mini-program v4 `gdp` (CJS) |
+| `growingio/miniprogram-add` | GrowingIO | add | WeChat mini-program v4 `gdp` — dual-write with source dep kept (CJS) |
+| `growingio/flutter` | GrowingIO | switch | Flutter v4 `GrowingAutotracker` (Dart) |
+| `growingio/server-java` | GrowingIO | add | Java server `GioCdpEventMessage` / `GioCdpUserMessage` |
 
 ### Documented but untested
 
@@ -87,5 +100,6 @@ covered by the mapping/naming rules and the 7-section contract only, not by L1/L
 - `firebase/ios`, `firebase/flutter`, `firebase/unity`, `firebase/cpp`
 - `amplitude/legacy-js`, `amplitude/python`, `amplitude/go`, `amplitude/java`, `amplitude/android`, `amplitude/ios`, `amplitude/react-native`, `amplitude/flutter`, `amplitude/unity`
 - `mixpanel/python`, `mixpanel/go`, `mixpanel/java`, `mixpanel/ruby`, `mixpanel/php`, `mixpanel/android`, `mixpanel/react-native`, `mixpanel/flutter`, `mixpanel/unity`
+- `growingio/gdp-uniapp`, `growingio/gdp-uniappx`, `growingio/android-tracker`, `growingio/harmonyos`, `growingio/server-python`, `growingio/server-go`, `growingio/server-php`, `growingio/legacy-miniprogram`, `growingio/legacy-h5`, `growingio/legacy-android`, `growingio/legacy-ios`, `growingio/legacy-flutter`, `growingio/legacy-rn`, `growingio/legacy-other-framework`, `growingio/legacy-server-java`, `growingio/legacy-server-php`
 
 Add a fixture per §Adding a platform to promote one of these to tested.

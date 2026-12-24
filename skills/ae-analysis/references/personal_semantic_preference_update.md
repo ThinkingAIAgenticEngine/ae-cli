@@ -16,7 +16,7 @@ The update replaces all editable fields. Include the full intended `title`, `sum
 
 Apply the [capture quality rules](business_semantics_workspace.md#capture-quality) when updating summaries and keywords or retaining a conditional method based on changing environment facts. Preserve existing context types unless the user explicitly requests reclassification.
 
-This command updates only the current-user preference; it does not update, approve, or publish project semantics. Do not block the update merely because the same content may benefit other users, and do not imply that the saved preference is shared authority. Keep project-candidate recommendation separate and ask before submitting it.
+This command updates only the current-user preference. Do not block the update merely because the same content may benefit other users, and do not imply that the saved preference is shared authority.
 
 Keep future governance and lifecycle handling out of the stored content. Do not use this command for shared knowledge, standalone metadata facts, reports, dashboards, transient task details, one-off analysis results, or automatic stale/expired preference handling.
 
@@ -24,7 +24,7 @@ Output is the gateway envelope. `data.preference` contains the full updated pref
 
 ## Calculation definitions and acknowledgment
 
-A clear user-defined calculation meaning or correction (for example, active users mean login users rather than registered users) must be actively captured when its scope and applicability are clear, without requiring a separate request to remember it. Resolve and bind the canonical event/property identity. If persistence intent or scope is uncertain, ask a focused save question; do not store one-off dates/results. Tell the user what was saved or updated and its scope only after success.
+Apply [automatic capture](business_semantics_workspace.md#automatic-capture) to stable user definitions and corrections without a separate save prompt. Temporary constraints stay in-session. Bind canonical assets, skip equivalent records and report the scope only after success.
 
 Always discover asset references rather than guessing them: `analysis-meta catalog list` returns the exact `resource_type`/`resource_key`. Virtual properties use `event_property` or `user_property` with canonical `prop_name`, not `virtual_property` or a numeric property ID. Global asset contexts may reference verified same-company projects only: `{"resource_type":"project","resource_key":"195","display_name":"System usage data"}`. A default query-project record describes that default in title/summary/content; a temporary project switch must not overwrite it.
 

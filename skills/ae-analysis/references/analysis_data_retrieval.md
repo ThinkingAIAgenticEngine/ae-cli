@@ -14,6 +14,8 @@ Saved history-tag reports allow at most 1000 tag-value groups per preview. Their
 
 ## Preserve and interpret results
 
+For discovery, keep only identity, name, match evidence and paging fields once the response shape is known. For `analysis asset search` use `--jq '.items |= map({asset_type,asset_id,asset_name,matched_queries,matched_fields,rank_reasons,authentication_status})'` to narrow each item while retaining the other directory fields. Check the actual command schema first. Retain any additional scope, status or completeness fields it returns. Never drop partial failures, preview limits or warnings. For query results keep titles, metric order, row metadata, group keys, units and effective scope together. Never aggregate a truncated preview as a full result.
+
 Use the tool response directly for bounded query data and small metadata search results. Save original JSON only when the user requests a file or necessary local processing requires one.
 
 When saving a result, follow the [JSON redirection rule](../SKILL.md#global-ae-cli-rules) and retain stderr separately for diagnostics. Use the CLI exit status reported by the tool. Do not append `; echo "EXIT:$?"` because the shell would report echo's exit status. Process saved JSON only after the CLI command succeeds. On failure, read the structured error from stderr and correct the reported input before resubmitting.

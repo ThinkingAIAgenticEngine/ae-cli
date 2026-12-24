@@ -24,6 +24,7 @@ const GOLDEN = path.join(__dirname, 'golden');
 // mapping.json `ae_call` (snake_case) → migrated-code method name (camelCase).
 const CALL_NAME = {
   login: 'login', // identity entries carry ae_call: "login(accountId)"
+  logout: 'logout', // identity entries carry ae_call: "logout()"
   user_set: 'userSet',
   user_setOnce: 'userSetOnce',
   user_add: 'userAdd',
@@ -72,7 +73,7 @@ for (const platform of platforms) {
     for (const entry of mapping.entries ?? []) {
       if (entry.ae_event) events.push(entry.ae_event);
       if (entry.ae_call) {
-        const name = entry.ae_call === 'login(accountId)' ? 'login' : entry.ae_call;
+        const name = entry.ae_call === 'login(accountId)' ? 'login' : entry.ae_call === 'logout()' ? 'logout' : entry.ae_call;
         assert.ok(CALL_NAME[name], `mapping ${platform}: unknown ae_call "${entry.ae_call}"`);
         calls.push(CALL_NAME[name]);
       }

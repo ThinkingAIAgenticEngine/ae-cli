@@ -151,9 +151,9 @@ export function createContextPrepareCommand(overrides: Partial<Dependencies> = {
     service: 'context',
     command: 'prepare',
     description: 'Prepare company/global personal context, then optional project background and full personal/public catalogs. Reuse a private session snapshot.',
-    helpText: 'Before every business workflow, use prepare without a project, consume all pages, select the project, then prepare --project-id. Existing business commands do not initialize context automatically.',
+    helpText: 'For a verified project in the current account and company, pass --project-id directly to include global context. For discovery or a default, first prepare without a project and resolve it. Consume all pages in either path. Business commands do not initialize context automatically.',
     flags: [
-      { name: 'project-id', type: 'number', desc: 'Optional selected project. Omit until project selection; global preparation always precedes a new project scope.' },
+      { name: 'project-id', type: 'number', desc: 'Optional verified project ID. Global context loads first even with this flag.' },
       { name: 'session-id', type: 'string', desc: 'Stable conversation ID. Defaults to agent_session_id from the effective CLI Agent context.' },
       { name: 'page', type: 'number', desc: 'One-based bounded output page. Consume every page from the same cached snapshot. Default: 1.' },
       { name: 'refresh', type: 'boolean', desc: 'Explicitly replace this scope and its global snapshot after context changes. Not needed for ordinary follow-up actions.' },

@@ -29,7 +29,3 @@ ae-cli metadata data-table csv-write --project-id <project_id> --operation repla
 - Do not invent `input_file_id` or `data_table_id`; use upload/list outputs.
 - If you provide `--data-table-name`, it must include the project segment, for example `datatable_2_orders`.
 - This is an ordinary `write` command and does not require CLI confirmation.
-
-## Verify visibility without duplicating a write
-
-After a positive write count, retain the invocation ID and table ID. Report accepted and failed counts separately. When verification is requested, use the same table, business key and business period for each bounded check. Use an authorized uncached read (for ad hoc SQL use `--use-cache false`). Compare the submitted keys or a matching batch marker, not only the row count. Stop when the matching rows appear. After at most three checks within 30 seconds, or without an authorized verification key, state the last check time and that visibility remains unconfirmed. Do not resubmit the append or change timezone or filters to force a match.

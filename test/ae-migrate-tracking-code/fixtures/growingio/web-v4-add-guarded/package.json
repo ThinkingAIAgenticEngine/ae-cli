@@ -1,0 +1,8 @@
+{
+  "name": "growingio-web-v4-add-guarded-fixture",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "gio-webjs-sdk": "^4.0.0"
+  }
+}

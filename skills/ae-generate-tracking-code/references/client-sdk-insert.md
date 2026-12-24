@@ -172,6 +172,7 @@ After each batch Edit, perform language style checks on modified files:
 - Prefix each track call with `// @tracking <event_name>` comment
 - Do NOT add try/catch
 - Event names / property names strictly from plan, do not modify
+- `login` event: insert the track call only when the account ID changes (compare with the last reported account ID). Do NOT emit it on every initialization or page load. The SDK `login()` API only sets `#account_id` and does not emit a `login` event
 - Astro: SDK init goes in `<script>` block of `src/layouts/BaseLayout.astro`; page_view uses middleware or `Astro.url.pathname` listener
 
 ## Pre-check

@@ -1,3 +1,4 @@
+import archiver from 'archiver';
 import { createWriteStream, readdirSync, statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 
@@ -7,7 +8,6 @@ import { join, relative, sep } from 'node:path';
  * archive is written 0o600 like the package contents it wraps.
  */
 export async function zipPackage(dir: string, zipPath: string): Promise<void> {
-  const { default: archiver } = await import('archiver');
   await new Promise<void>((resolvePromise, rejectPromise) => {
     const output = createWriteStream(zipPath, { mode: 0o600 });
     const zip = archiver('zip', { zlib: { level: 9 } });

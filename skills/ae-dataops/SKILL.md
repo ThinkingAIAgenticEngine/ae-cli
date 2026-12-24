@@ -1,6 +1,6 @@
 ---
 name: ae-dataops
-version: 2.4.0
+version: 2.4.2
 description: "Use ae-cli for DataOps warehouse tables/views and fields, recycling, resource-group table authorization to spaces and projects, workflow configuration (SQL, Python, integration, and instance-check nodes) and release, execution troubleshooting, backfill, SQL queries, and data integration."
 metadata:
   requires:
@@ -179,6 +179,7 @@ Key constraints:
 Detailed datasource, metadata browsing, sync solution, execution, and monitoring workflows live in [`references/dataops-integration.md`](references/dataops-integration.md).
 
 Key constraints:
+- For datasource creation and edits, send `--envJsonList` in `[PROD, DEV]` order with `--sharedConfig false`. Read masked details in the same order. With `--sharedConfig true`, send one config for both environments.
 - Generate `sourceConfig`, `sinkConfig`, `channelConfig`, and `fieldsMapping` from the reference templates; do not invent keys.
 - MySQL Source read partitioning uses `sourceConfig.splitColumn`; `fieldsMapping.shardingKey` is column metadata and must not be used for it.
 - `+save_sync_solution` is not a partial patch. Current `+get_sync_detail --withParams true` returns a summary plus used parameters, not complete editable configs. Do not reconstruct missing settings from it; see the integration reference's update boundary. `syncName` is accepted for compatibility but ignored.

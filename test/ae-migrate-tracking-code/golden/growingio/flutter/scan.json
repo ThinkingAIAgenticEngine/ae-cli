@@ -1,0 +1,43 @@
+{
+  "provider": "growingio",
+  "variant": "flutter",
+  "platforms": ["flutter"],
+  "call_sites": [
+    {
+      "id": "cs-1",
+      "file": "src/analytics.dart",
+      "line": 5,
+      "kind": "identity",
+      "source_call": "GrowingAutotracker.getContext().setLoginUserId(userId: userId)",
+      "resolved": true
+    },
+    {
+      "id": "cs-2",
+      "file": "src/analytics.dart",
+      "line": 9,
+      "kind": "event",
+      "source_call": "GrowingAutotracker.getContext().trackCustomEvent(eventName: 'viewItem', attributes: {'item_id': itemId, 'price': price})",
+      "event_name": "viewItem",
+      "params": { "item_id": "itemId", "price": "price" },
+      "resolved": true
+    },
+    {
+      "id": "cs-3",
+      "file": "src/analytics.dart",
+      "line": 13,
+      "kind": "super_property",
+      "source_call": "GrowingAutotracker.getContext().setGeneralProps(props: {'channel': channel})",
+      "props": { "channel": "channel" }
+    },
+    {
+      "id": "cs-4",
+      "file": "src/analytics.dart",
+      "line": 17,
+      "kind": "user_property",
+      "source_call": "GrowingAutotracker.getContext().setLoginUserAttributes(attributes: {'plan': plan})",
+      "op": "set",
+      "prop": "plan",
+      "value": "plan"
+    }
+  ]
+}

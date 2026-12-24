@@ -1,0 +1,28 @@
+{
+  "provider": "growingio",
+  "variant": "server-java",
+  "platforms": ["java"],
+  "call_sites": [
+    {
+      "id": "cs-1",
+      "file": "src/AnalyticsService.java",
+      "line": 8,
+      "kind": "event",
+      "source_call": "GioCdpEventMessage msg = new GioCdpEventMessage.Builder().eventKey(\"userSignup\").loginUserId(userId).addEventVariable(\"plan\", plan).build();",
+      "event_name": "userSignup",
+      "params": { "plan": "plan" },
+      "user_id": "userId",
+      "resolved": true
+    },
+    {
+      "id": "cs-2",
+      "file": "src/AnalyticsService.java",
+      "line": 13,
+      "kind": "user_property",
+      "source_call": "GioCdpUserMessage msg = new GioCdpUserMessage.Builder().loginUserId(userId).addUserVariable(\"tier\", tier).build();",
+      "op": "set",
+      "prop": "tier",
+      "value": "tier"
+    }
+  ]
+}

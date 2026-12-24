@@ -247,7 +247,7 @@ export const notificationRecipients = command(
 );
 export const notificationSend = command(
   'send',
-  'Send a standalone message to explicit recipients. To remind someone to view a workspace Thing, use ae-cli things remind.',
+  'Send a standalone message to explicit recipients. To remind someone to view a workspace Thread, use ae-cli things remind.',
   [
     flag(
       'to-user-ids',

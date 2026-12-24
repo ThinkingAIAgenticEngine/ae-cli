@@ -13,3 +13,5 @@ ae-cli analysis dashboard create --project-id <project_id> --dashboard-name <nam
 Input sends `project_id`, `dashboard_name`, and optional `space_id`, `folder_id`, `initial_report_id`, `payload`.
 
 Output is the gateway envelope. `data` contains the created analysis-board identity or backend create result.
+
+On supported servers newly attached cards receive grid positions automatically. Use [dashboard-layout get](dashboard_layout_get.md) to verify and [dashboard-layout update](dashboard_layout_update.md) to reposition cards.

@@ -21,6 +21,8 @@ Use for revenue cohort metrics such as LTV, ROI, revenue, and cost.
 
 `cost_metric` is optional when the user does not ask for cost/ROI.
 `selected_metrics` supports `payUsers`, `payAmount`, `cumPayUsers`, `cumPayAmount`, `payRate`, `cumPayRate`, `ltv`, `ltvMultiple`, `rollingLtv`, and `roi`.
+
+For a cohort on day Dn, `payUsers` counts payers on that day and `cumPayUsers` counts distinct payers from D0 through Dn. A user who paid only on D0 still contributes to the cumulative count on D1. Summing daily counts can double-count returning payers.
 Select at most four metrics per query. The semantic compiler rejects more than four selections and requires `cost_metric` when `roi` is selected. If more metrics are required, split the selections into non-overlapping batches with the same definition and scope, then join results by verified cohort/group keys. Check returned titles for every requested metric; a successful response alone does not prove full metric coverage.
 
 ## Aggregation

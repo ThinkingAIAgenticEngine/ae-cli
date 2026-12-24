@@ -13,3 +13,5 @@ Run the command with `--dry-run` first. Review the company, targets, and request
 Supply 1 to 200 member open IDs and a future timestamp with an explicit timezone. The command generates a Token when no valid CLI Token is active. An active CLI Token keeps its original expiration.
 
 The output lists `generated`, `skipped`, or `failed` for each member, with counts and effective expiration when available. It never returns Token values.
+
+A disabled or locked member fails with `CLI_ACCESS_DISABLED` on clusters that enforce member access at issuance. Other eligible members can still succeed. Check each item before requesting a credential. Do not retry a denied member or change their permissions.

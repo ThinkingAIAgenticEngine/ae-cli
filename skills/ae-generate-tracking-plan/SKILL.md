@@ -1,6 +1,6 @@
 ---
 name: ae-generate-tracking-plan
-version: 1.0.2
+version: 1.0.6
 description: "Create and upload an AE tracking plan from requirements or a tracking template. Guide the user through anchor, draft, refine, token, and upload to create the plan in AE."
 ---
 
@@ -118,7 +118,7 @@ Choose your source material (up to 2):
 
 1 - Product document (local path, image file, or folder) — Extract events and properties from product docs; supports md/pdf/docx/xlsx/pptx/URL/images (png/jpg/jpeg/webp)
 2 - Detailed description (conversational) — Describe app business flow, core features, user behaviors, monetization model, etc.
-3 - Codebase (local project path; hidden in sandbox) — Analyze source code to extract events and properties
+3 - Codebase (local project path(s); hidden in sandbox) — Analyze source code to extract events and properties
 4 - Pre-built template (built-in industry and game genre templates) — Select a built-in template
 5 - Modify existing tracking plan (local AE format xlsx file) — Import an existing tracking plan xlsx as baseline for modification; can be combined with Product doc / Description / Codebase, but NOT with Pre-built template
 6 - Data sample / file profile (from ae-data-integration inspect) — Map data columns (CSV/Excel/JSONL) to events & properties from an inspect profile; single-source path, not combinable with other options
@@ -149,7 +149,7 @@ Canonical source material options (non-sandbox numbering):
 
 1. **Product document** ****(****local path, sandbox workspace path, uploaded attachment, URL, image file, or folder) — Extract events and properties from product docs; supports md/pdf/docx/xlsx/pptx/URL/images (png/jpg/jpeg/webp)
 2. **Detailed description** (conversational) — Describe app business flow, core features, user behaviors, monetization model, etc.
-3. **Codebase** (local project path; hidden in sandbox) — Analyze source code to extract events and properties
+3. **Codebase** (local project path(s); hidden in sandbox) — Analyze source code to extract events and properties
 4. **Pre-built template** (built-in industry and game genre templates) — Select a built-in template (run `AE_LANG=<user_lang> ae-cli tracking plan list-templates --json` to see available templates)
 
 Based on user selection, determine source material type and record to `meta.source_type`:
@@ -191,7 +191,7 @@ Based on user selection, determine source material type and record to `meta.sour
   You can also attach/upload relevant files here, and I will read them from the sandbox workspace if available.
   ```
 - Detailed description → If too vague, follow up on core features, user behaviors, business flows, monetization
-- Codebase → ask **"What is the project directory path?"**, then scan source to extract business logic
+- Codebase → ask **"What is the project directory path? Multiple paths are supported; provide frontend and backend project paths separately (comma or newline separated) if they live in different directories."**, then scan each path to extract business logic
 - Pre-built template → display matching templates for user confirmation
 - Modify existing tracking plan → ask **"Please provide the xlsx file path of your existing tracking plan"**, then follow the flow below
 - Data sample → ask **"Please provide the path of the inspect profile JSON (or the run directory containing it)"**, then read the `ae-local-data-profile/v1` product and follow the "Data-path (source_type = data)" flow below
@@ -240,15 +240,19 @@ Based on user selection, determine source material type and record to `meta.sour
 
 **Codebase analysis flow** (when source_type includes `codebase`):
 
-1. User provides project directory path
-2. Scan directory structure, identify tech stack (engine/framework/language)
-3. Read core business modules (game logic, scene management, UI interaction, state/data models, networking/payment, etc.)
-4. Extract from code:
+1. User provides one or more project directory paths (comma or newline separated; a monorepo path or separate frontend/backend paths)
+2. For each path, scan directory structure and identify project type and tech stack (client SDK platform/framework/language vs server language/framework):
+   - if one path contains both frontend and backend modules, analyze them separately by module
+   - if a path's project type is still ambiguous, confirm with the user
+3. Read core business modules per path (game logic, scene management, UI interaction, state/data models, networking/payment, etc.)
+4. Extract from code per path:
    - **Events**: Player interaction actions (click/swipe/trigger), scene transitions, game state changes (start/pause/end), business flow nodes (purchase/upgrade/unlock)
    - **Event Properties**: Action parameters (bullet type/enemy level/item ID), state values (score/HP/coins), context (level ID/difficulty/mode)
    - **User Properties**: Persistent state (level/experience/VIP/cumulative spend)
-5. Map extracted results to AE naming conventions (event names lowercase by default, uppercase only on request; property names `snake_case`; + `display_name` in user's language)
-6. Confirm extracted results with user, supplement missing items
+   - **Platform**: assign `platform` from the project type — client project → `client`; server project → `server`; when the same event appears in both client and server projects, merge it with `platform: "both"`
+5. If only client code is provided and extracted properties include attributes that clearly depend on backend facts (e.g. first-time / new-device flags, order or payment state, server verification results), ask the user during result confirmation to confirm their source instead of silently treating them as client properties; keep them as client properties only if the client legitimately receives them from a backend API, otherwise confirm whether to remove them from the client plan or add server-side events/properties (ask the user for the backend path if needed)
+6. Map extracted results to AE naming conventions (event names lowercase by default, uppercase only on request; property names `snake_case`; + `display_name` in user's language)
+7. Confirm extracted results with user, supplement missing items
 
 **Business Dimension Confirmation**:
 
@@ -348,13 +352,13 @@ Use the baseline source's inference method as primary. Supplementary sources (es
 
 | Baseline | Supplementary | Phase 0 for supplementary |
 |---|---|---|
-| existing_plan | codebase | Collect path + quick tech stack detection |
+| existing_plan | codebase | Collect path(s) + quick tech stack detection (frontend/backend paths supported) |
 | existing_plan | prd | Collect path |
 | existing_plan | chat | Collect description; participates in dimension inference |
-| template | codebase | Collect path + quick tech stack detection; template matching/import deferred to Phase 1.2 |
+| template | codebase | Collect path(s) + quick tech stack detection (frontend/backend paths supported); template matching/import deferred to Phase 1.2 |
 | template | prd | Collect path; template matching/import deferred to Phase 1.2 |
 | template | chat | Collect description |
-| codebase | prd | Collect path |
+| codebase | prd | Collect path(s) (frontend/backend paths supported) |
 | codebase | chat | Collect description |
 | prd | chat | Collect description |
 | codebase | template | Same as template+codebase row above (template is baseline per merge priority) |
@@ -518,8 +522,10 @@ Ask: **"What is the visitor ID generation strategy?"**
 
 Options:
 - `auto` — SDK auto-generates (default, suitable for most scenarios)
-- `device_id` — Use device ID (iOS IDFV / Android AndroidID)
-- `custom` — Custom visitor ID (must call `identify()` immediately after SDK init)
+- `device_id` — Use device ID (iOS IDFV / Android AndroidID) as visitor ID; set it once after SDK init and before any event
+- `custom` — Custom visitor ID (only when it must match an existing visitor ID, e.g. migration or legacy alignment; set once via `identify()` immediately after SDK init and before any event is uploaded)
+
+> Default to `auto` (SDK-managed). Use `custom` only when the visitor ID must match an existing ID system; setting it after events have been uploaded can cause user-matching failures. Do not call `identify()` / `setDistinctId()` without a clear need.
 
 Follow-up: chose `custom` → ask **"What value should the visitor ID use? e.g.: device ID / UUID / guest temp ID"**
 
@@ -535,6 +541,12 @@ Options:
 Follow-up:
 - chose `user_account` → ask **"What specific value for account ID? e.g.: user_id (user ID), phone (phone number), email (email address)"**
 - chose `role_id` → explain **"Role ID is suitable for games — one account can create multiple roles, enabling finer-grained per-role behavior analysis"**
+
+**Weak / guest account check**: If the app auto-assigns guest accounts (e.g. backend-assigned account ID on first open, reset on cache clear) or has no strong login state, confirm:
+- Whether the guest ID is written to `#account_id` via `login()` or kept as `#distinct_id`;
+- That the `login` event is reported only on real login / when `account_id` changes — not on every page load or initialization.
+
+Do not invent new-user / browsing-user metric definitions; `#distinct_id` (visitor/guest) and `#account_id` (account) are different identity scopes.
 
 Record to `meta.user_identity`:
 
@@ -678,7 +690,7 @@ Earlier sources take precedence — same-name events keep the earlier version, l
   - ⚠️ **Use `src/tracking/i18n` for localization owned by the CLI**: `AE_LANG=<user_lang>` + `draft.meta.lang` control CLI messages, xlsx sheet names, xlsx headers, property type display values, and auto-track/i18n-owned labels. If these are wrong, inspect the existing translations under `src/tracking/i18n`, then regenerate with the intended locale instead of editing labels by hand.
   - ⚠️ **No model-invented translations for template labels**: When replacing or explaining a localized template-owned label, use the exact value from `src/tracking/i18n` resources. If no corresponding resource exists, preserve the template text and ask the user before changing semantics.
   - ⚠️ **event_tag is not free-form model translation**: Do not manually map `业务事件`/`系统事件` to another language. Preserve template tags, or rely on `src/tracking/i18n` and autotrack generation for system labels when the CLI owns them.
-- **codebase**: Scan project source directory, extract events/properties from business logic; **same-name events merge prop_names without overwriting existing fields**; new items `source: "codebase"`
+- **codebase**: Scan project source directories (frontend and/or backend paths), extract events/properties from business logic; same-name events keep `platform: "both"` when present in both client and server projects and **merge prop_names without overwriting existing fields**; new items `source: "codebase"`
 - **prd**: Read all user-provided product documents (md / pdf / docx / xlsx / pptx / URL / images), extract events and properties from each file; **same-name events merge prop_names without overwriting existing fields**; image files analyzed via multimodal interpretation of UI elements and interaction flows; all new items `source: "prd"`
   - **Read each format with the table below.** Preferred tool first; when it is missing, fall back rather than fail the read.
     | Format | Read via |
@@ -1394,6 +1406,34 @@ The tracking plan has been uploaded successfully. Would you like to generate tra
 
 - **Yes** → guide user to use the `ae-generate-tracking-code` skill
 - **No** → inform user of plan archive location: `plans/<date>-<plan_name>.xlsx`; can continue anytime
+
+### 4.6 Data Processing Rules (report validation mode)
+
+After upload and display-name synchronization, guide the user to configure
+Project Management → Project Settings → Integration Config → Data Processing Rules.
+
+Recommended configuration: **Custom mode** —
+- Block: properties (event or user) whose type differs from the tracking plan.
+- Allow: events not in the plan; event properties not in the plan; user properties not in the plan.
+
+Do not recommend Strict validation by default: this skill's workflow creates or updates the plan before generating
+tracking code, and blocking new events/properties risks data loss when the plan lags behind a release, during
+offline import / backfill, or across multiple data sources. Type-mismatch validation remains the key safeguard
+against wrong metadata created by a first report.
+
+Limitations: the rule applies only when the plan is non-empty, and only to newly reported events/properties that
+have no existing metadata.
+
+Before enabling, output a checklist using existing commands:
+- Plan side: `ae-cli tracking plan get --project-id <projectId> --host <host>`
+- Metadata side: `ae-cli analysis-meta event list --project-id <projectId>` and
+  `ae-cli analysis-meta property list --project-id <projectId> --scope event` / `--scope user`
+- Summarize: events/properties in metadata but not in the plan; events/properties in the plan but with no metadata yet;
+  same-name properties with different types; who monitors rejected data.
+
+After enabling, periodically check `ae-cli tracking ingest-error list` and
+`ae-cli tracking ingest summary`; when legitimate data is blocked, fix the plan or reported type and re-report it
+(rejected data is not stored).
 
 ## Prohibitions
 

@@ -1,7 +1,7 @@
 ---
 name: ae-migrate-tracking-code
-version: 1.0.2
-description: "Migrate existing tracking from Firebase, Amplitude, Sensors Data, Mixpanel, GA4, gtag, or another analytics SDK to the ThinkingAI AE SDK. Use when replacing a provider, converting calls such as logEvent to track, reimplementing existing tracking in AE, or dual-writing alongside the source SDK. Uses provider-specific adapters and reuses ae-generate-tracking-plan and ae-generate-tracking-code."
+version: 1.1.0
+description: "Migrate existing tracking from Firebase, Amplitude, Sensors Data, Mixpanel, GA4, GrowingIO, gtag, or another analytics SDK to the ThinkingAI AE SDK. Use when replacing a provider, converting calls such as logEvent to track, reimplementing existing tracking in AE, or dual-writing alongside the source SDK. Uses provider-specific adapters and reuses ae-generate-tracking-plan and ae-generate-tracking-code."
 ---
 
 # ae-migrate-tracking-code
@@ -32,7 +32,7 @@ description: "Migrate existing tracking from Firebase, Amplitude, Sensors Data, 
 
 ## When to Trigger
 
-Trigger when user says: "migrate Firebase tracking to AE / replace Amplitude with ThinkingAI / my project already has Firebase/Amplitude tracking, switch it to AE SDK / add AE tracking alongside existing analytics" etc. — e.g. 把当前工程里的 xx SDK 切换到数数、把已有埋点用数数实现一遍、用数数替换 xx SDK、集成数数并参考已有的 xx SDK 埋点.
+Trigger when user says: "migrate Firebase tracking to AE / replace Amplitude with ThinkingAI / my project already has Firebase/Amplitude/GrowingIO tracking, switch it to AE SDK / add AE tracking alongside existing analytics" etc. — e.g. 把当前工程里的 xx SDK 切换到数数、把已有埋点用数数实现一遍、用数数替换 xx SDK、集成数数并参考已有的 xx SDK 埋点、GrowingIO 迁移、把 GrowingIO 切换到数数.
 
 The **target AE SDK** may be referred to by any of: 数数 / 数数 SDK / ThinkingAI / ThinkingAI SDK / Agentic Engine / Agentic Engine SDK / AE / AE SDK — they are one SDK. The trigger signal is "an **existing third-party source SDK** + 迁移/切换/替换/实现一遍", or "集成/接入数数 **并参考已有的 xx SDK 埋点**". A bare 接入数数 SDK / 加数数埋点 with no source SDK is greenfield — it belongs to `ae-generate-tracking-code`, not this skill.
 
@@ -54,6 +54,7 @@ The core is provider-agnostic. Each third-party platform is one adapter file. **
 | Sensors Data (神策) | `references/providers/sensors-data.md` | Web, Android, iOS, Harmony, macOS/tvOS, C++, React Native, Flutter, Unity, Unreal, Cocos2d-x, mini-programs (WeChat/other), QuickApp, APICloud, uni-app, Weex, Egret, LayaAir + server SDKs (Java/Python/Go/Node/PHP/Ruby/C/.NET/Lua) | `sensorsdata.min.js`, `sensors.init`, `sensors.track`, `SensorsDataAPI`, `SensorsAnalyticsSDK`, `profileSet`, `setProfile` (legacy), server `sa-sdk-*` (Python/Go/Node/PHP/Ruby/C/.NET/Lua) |
 | Mixpanel | `references/providers/mixpanel.md` | JavaScript, Node, Python, Go, Java, Ruby, PHP, Android, iOS, Swift, React Native, Flutter, Unity | `mixpanel-browser`, `mixpanel.init`, `mixpanel.track`, `mixpanel.identify`, `mixpanel.people`, `MixpanelAPI`, `mixpanel.NewApiClient` (Go), `Mixpanel::Tracker` (Ruby), `Mixpanel::getInstance` (PHP), `mp.track` / `people_set` (Python) |
 | Google Analytics 4 | `references/providers/ga4.md` | Web (gtag.js / dataLayer), Measurement Protocol (server) | `gtag('event'`, `gtag('config'`, `gtag('set'`, `dataLayer` (GA4 only when `gtag(`/`G-` also present), `G-XXXXXXX`, Measurement Protocol `mp/collect` |
+| GrowingIO | `references/providers/growingio.md` | v3/v4: Web (`gdp`), mini-program, uni-app / uni-app x, Android (`GrowingAutotracker` / `GrowingTracker`), Apple (`Autotracker` / `Tracker`), HarmonyOS (`GrowingAnalytics`), React Native (`GrowingTracker`), Flutter, server (Java / Python / Go / PHP). Legacy 2.x: Web / mini-program / H5 (`gio`), Android (`GrowingIO.getInstance`), Apple (`[Growing ...]`), Flutter, React Native, other cross-platform frameworks, server (Java / PHP) | `gdp('init'`, `gdp('track'`, `gio('init'`, `gio('track'`, `GrowingAutotracker`, `GrowingTracker`, `GrowingAnalytics`, `trackCustomEvent`, `setLoginUserId`, `setGeneralProps`, `GrowingIO.getInstance`, `assets.giocdn.com/sdk/webjs/gdp.js`, `assets.giocdn.com/2.1/gio.js`, `GioCdpEventMessage`, `growingio_tracker`, `growingio-sdk-go`, `growingio/php-sdk` |
 
 Adapter contract (required fields per adapter) is defined in `references/providers/README.md`.
 
@@ -67,6 +68,7 @@ Adapter contract (required fields per adapter) is defined in `references/provide
 2. Match against the registry above. Read the matching adapter's **Recognition** section to confirm the provider and pin the version variant:
    - Firebase: v8 namespaced vs v9 modular (web), plus Android/iOS/Flutter native forms.
    - Amplitude: legacy (`getInstance().logEvent`) vs SDK 2.x (`amplitude.track` / `@amplitude/analytics-browser`).
+   - GrowingIO: legacy 2.x SaaS (`gio(...)`, `GrowingIO.getInstance()`, `[Growing ...]`, `GIOEventMessage`) vs v3/v4 CDP/new SaaS (`gdp(...)`, `GrowingAutotracker` / `GrowingTracker`, `Autotracker` / `Tracker`, `GrowingAnalytics`, `GioCdpEventMessage`). A v4 Web/mini-program project may rename the global `gdp` to `gio` — detect by the `init(accountId, dataSourceId, ...)` signature, not the global name alone.
 3. If multiple providers are present, list them and ask which to migrate first (one provider per run keeps mapping clean). **Exception — GA4 and Firebase Analytics are the same data stream**: GA4 is Firebase's web layer (one measurement ID is both a GA4 property and a Firebase project). If `gtag(...)` and `logEvent(...)` coexist in one project, they are **not two providers** — merge them into a single migration run: one scan, one `draft.json` / `mapping.json`, one dedup pass over the shared event / property / user-id names. Never produce two drafts for one Google data stream.
 4. If no registry match but tracking code exists → show the found calls, ask the user for the provider name, and (per `references/providers/README.md`) collect a minimal adapter from the user-provided docs/snippet before continuing.
 
@@ -128,7 +130,7 @@ Hand off to `ae-generate-tracking-code` (insert mode), but **insertion sites com
 
 **Mode `add`** (dual-write):
 - Keep the source call untouched; add the AE `track(...)` call immediately adjacent (before or after, matching surrounding style).
-- **Keep the two SDKs independent — in both directions.** Dual-write means two independent writes, for **every provider / every SDK** (Firebase, Amplitude, Sensors Data, Mixpanel, GA4, …), not a source-guarded AE write:
+- **Keep the two SDKs independent — in both directions.** Dual-write means two independent writes, for **every provider / every SDK** (Firebase, Amplitude, Sensors Data, Mixpanel, GA4, GrowingIO, …), not a source-guarded AE write:
   - The AE `track()` / `login()` / user-property / `setSuperProperties()` call must NOT be nested inside the source SDK's availability guard, early-return, or error path — e.g. after `if (!analytics) return`, behind `isSupported()`, or inside the source's `try/catch`. If the source call sits behind such a guard, lift the AE call out so it runs unconditionally.
   - Give **each SDK its own `try/catch`** around its write: a source-SDK failure (unavailable, `isSupported() === false`, or a thrown error) must never suppress the AE write, and an AE failure must never suppress (or crash) the source write.
   - The guard must cover the source SDK's **full failure surface, not a single exception type**. A pre-existing narrow catch (e.g. Python `except ValueError` for 400 validation, Java `catch (IllegalArgumentException)`) is **not** the independence guard — other failures (unconfigured API key → `RuntimeError`, network/timeout) still escape and crash before the AE write. Broaden the catch to all exceptions, run the AE write, then re-raise the source exception so the original status/error semantics (400/503) are unchanged.
@@ -194,3 +196,4 @@ Ask the user once in Phase 2 which mode to use. **Default to `add` (dual-write):
 - `references/providers/sensors-data.md` — Sensors Data (神策) adapter.
 - `references/providers/mixpanel.md` — Mixpanel adapter.
 - `references/providers/ga4.md` — Google Analytics 4 (gtag.js / Measurement Protocol) adapter.
+- `references/providers/growingio.md` — GrowingIO (v3/v4 CDP + legacy 2.x SaaS) adapter.

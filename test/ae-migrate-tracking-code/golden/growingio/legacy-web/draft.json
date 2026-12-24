@@ -1,0 +1,32 @@
+{
+  "meta": {
+    "app_type": "web",
+    "sdk_integration_mode": "client_only",
+    "client_platforms": ["javascript"],
+    "client_languages": ["javascript"],
+    "plan_name": "GrowingIO legacy 2.x Web migration (pilot)",
+    "user_identity": {
+      "account_id_source": "user_account",
+      "account_id_field": "userId",
+      "distinct_id_strategy": "auto"
+    },
+    "lang": "zh"
+  },
+  "events": [
+    {
+      "event_name": "register_success",
+      "display_name": "注册成功",
+      "platform": "client",
+      "source": "codebase",
+      "prop_names": ["method"]
+    }
+  ],
+  "event_properties": [
+    { "name": "method", "display_name": "注册方式", "type": "string", "source": "codebase" }
+  ],
+  "common_event_properties": [],
+  "user_properties": [
+    { "name": "plan", "display_name": "套餐", "type": "string", "source": "codebase", "update_type": "user_set" },
+    { "name": "channel", "display_name": "渠道", "type": "string", "source": "codebase", "update_type": "user_set" }
+  ]
+}

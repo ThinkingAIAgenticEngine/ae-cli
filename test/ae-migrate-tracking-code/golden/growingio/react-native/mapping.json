@@ -1,0 +1,44 @@
+{
+  "provider": "growingio",
+  "variant": "react-native",
+  "mode": "switch",
+  "entries": [
+    {
+      "site_id": "cs-1",
+      "file": "src/analytics.js",
+      "line": 4,
+      "source_call": "GrowingTracker.setLoginUserId(user.id)",
+      "ae_call": "login(accountId)",
+      "account_id_source": "user_account",
+      "action": "replace"
+    },
+    {
+      "site_id": "cs-2",
+      "file": "src/analytics.js",
+      "line": 8,
+      "source_call": "GrowingTracker.trackCustomEvent('viewItem', { item_id: item.id, price: item.price })",
+      "ae_event": "view_item",
+      "display_name": "浏览商品",
+      "platform": "client",
+      "ae_props": { "item_id": "string", "price": "number" },
+      "action": "replace"
+    },
+    {
+      "site_id": "cs-3",
+      "file": "src/analytics.js",
+      "line": 12,
+      "source_call": "GrowingTracker.setLoginUserAttributes({ plan })",
+      "ae_call": "user_set",
+      "ae_props": { "plan": "string" },
+      "action": "replace"
+    },
+    {
+      "site_id": "cs-4",
+      "file": "src/analytics.js",
+      "line": 16,
+      "source_call": "GrowingTracker.cleanLoginUserId()",
+      "ae_call": "logout()",
+      "action": "replace"
+    }
+  ]
+}

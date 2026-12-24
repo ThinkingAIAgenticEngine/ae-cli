@@ -20,7 +20,7 @@ For `operation=settings`:
 - identify one dashboard with `dashboard_id`, or a batch with `dashboard_ids`;
 - `refresh_type` is integer `0` (real-time) or `1` (scheduled);
 - `dashboard_status` is string `normal` or `freeze`;
-- `zone_offset` accepts an enabled UTC offset from `-12` to `14` hours, including `5.5` for UTC+05:30.
+- `zone_offset` is an integer hour offset from `-12` to `14`;
 - complex settings belong in snake_case `payload`: `time_config_open` boolean and object fields `time_config`, `cache_config`, `schedule_ui_config`; use `refresh_type:1` with the schedule UI configuration returned by the product for scheduled refresh;
 - legacy `reports_version`, `dashboard_job_schedule`, and settings `ui_config` remain accepted for compatibility but do not change dashboard settings. The server reports them in `meta.deprecated_fields` and `meta.warnings`. Do not use a cron string in place of `schedule_ui_config`. Note-upsert `ui_config` remains effective.
 
@@ -41,3 +41,5 @@ All three filter operations require raw QP, not report-intent filters. The root 
 A compound condition is `{"filter_type":"COMPOUND","relation":"1","filts":[...]}` (`"1"` = and, `"0"` = or). Children follow the same raw QP contract. Existing scalar `ftv` values are also supported; existence and boolean operators do not require a value. `lack_value:true` preserves a selectable field without applying a comparison; it may omit `calcu_symbol` and `ftv`. A SIMPLE condition may omit `filts` or set it to null, while COMPOUND requires an array.
 
 Common validates the dashboard filter format on the server; ae-cli forwards the filter without local QP validation. Follow the contract above when constructing input. Use `capability inspect analysis.dashboard.update` to inspect the target environment's schema, and use `--validate` when server-side parameter validation is needed. Both command entry points preserve explicit server `error.type:"validation"` errors, including the returned hint and metadata. Correct the input using those details before retrying. After writing, read back the dashboard and verify condition fields, operators, and values instead of relying only on `ok:true`.
+
+With note-upsert, use --copy-note-id to copy an existing note from a readable board in this project. Omit editing flags when copying. Note ui_config controls style only. On supported servers newly attached cards receive grid positions automatically. Use [dashboard-layout get](dashboard_layout_get.md) to verify and [dashboard-layout update](dashboard_layout_update.md) to reposition cards.
