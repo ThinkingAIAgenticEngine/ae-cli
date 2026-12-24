@@ -8,7 +8,7 @@
     "date-presets.js": "a37b1f3d88a4b0d268354052577de11dfd951e3b70f150db7164cdca679b1493",
     "workflow.js": "26958a81f8e64458d399c9a2c6bdc068a5ae763b87c523ccaadaf7b9b9e09434",
     "advanced-analysis.js": "cf53368a5a58557facbdc6a47ec2bf8b2de726a864b29aa6c6474181b83bea03",
-    "schema.js": "0f7ce953371f94f616a3541dcfe0cc9d81b5bb96cec6ae80073752b63dfe4e37",
+    "schema.js": "b5f4f42232d4ed36d966acb58fe650016273139efb3c00984c0f670fe42e71ee",
     "stream-nodes.js": "8d220b84d2fe65f9980aa3e529f8a682e16d4c191e4bc7387d6d239d6e50fe17",
     "pdf-evidence.js": "779a21869f7fdca561ca94e418e61b95fb645ce4589b67c514f2e3e72cde5e9e",
     "constants.js": "6b18217473998252629c7eaa044a801702331e7d9a69098bfa6c5e8343a9e32c"
@@ -23,10 +23,10 @@
     "src/lib/assistant-ui/interactive-ui/date-presets.ts": "b6ab713abc481ac43424f50bfa61e98659b3549858d3e627d708128470263632",
     "src/lib/assistant-ui/interactive-ui/workflow.ts": "20316c27b96dc8473ba25bff73e599d609575fae78742a818b09e856d69fa913",
     "src/lib/assistant-ui/interactive-ui/advanced-analysis.ts": "90e9180c4e4de48ab04df1dab4b5d129d08c438c285a6d432b69dbc6fef1a4f4",
-    "src/lib/assistant-ui/interactive-ui/schema.ts": "b737f1c7c25abe3483b7a1f252cbf9c5fbd3b75fa69580bbfcb93c8a8919479b",
+    "src/lib/assistant-ui/interactive-ui/schema.ts": "fd6c7e5fb5fd944dd18e1da013d87bff11bb15deed56a966511a88af1d0df533",
     "src/lib/assistant-ui/interactive-ui/stream-nodes.ts": "b28b250862b087a025b03036681eef0a558666cc4411d4a28441871477d6f72b",
     "src/lib/file-preview/pdf-evidence.ts": "779a21869f7fdca561ca94e418e61b95fb645ce4589b67c514f2e3e72cde5e9e",
     "src/lib/constants.ts": "228583062de947db5e12925d53d0ca4140ec218184de739417dc53d53913ab32"
   },
-  "sha256": "6ce9a1ec4d6587d85b6e329ca8e5ffcadcaa9988430e743b300feb48a634ad48"
+  "sha256": "8937e78896e712d513c810035b3fe97f8bcde0ce54e4463f3cb26049ceb9325e"
 }

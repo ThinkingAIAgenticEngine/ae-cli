@@ -1,3 +1,10 @@
+### 6.1.58
+**Date:** 2026-12-24
+
+**Changes:**
+
+* Fixed an issue that prevented you from creating or updating a portal page when a donut chart used custom labels (`donutLabel`). Charts without custom labels keep their default settings.
+
 ### 6.1.57
 **Date:** 2026-12-24
 

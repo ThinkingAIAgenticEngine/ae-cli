@@ -296,3 +296,44 @@ test('non-regular UI inputs fail without blocking on a named pipe', { skip: proc
     assert.match(result.stderr, /regular/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('page create and update preserve custom donut labels alongside default donuts', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'donut-page-'));
+  const file = path.join(directory, 'page.json');
+  const chart = { id: 'distribution', _type: 'Chart', title: 'Distribution', datasetId: 'slices',
+    chartType: 'donut', x: 'category', series: ['amount'] };
+  const donutLabel = { mode: 'list', content: ['category', 'percent'], showTotal: false };
+  const page = {
+    ...report,
+    datasets: [{
+      id: 'slices',
+      columns: [
+        { key: 'category', label: 'Category', type: 'string', nullable: false },
+        { key: 'amount', label: 'Amount', type: 'number', nullable: false, additive: true, format: 'number' },
+      ],
+      rows: Array.from('ABCDEFGHIJKL', (category, i) => ({ rowId: category, values: { category, amount: 12 - i } })),
+    }],
+    ui: [chart, { ...chart, id: 'details', title: 'Details', donutLabel }],
+  };
+  try {
+    fs.writeFileSync(file, JSON.stringify(page));
+    for (const command of [createWorkspacePage, updateWorkspacePage]) {
+      const input = ctx({ ui: file });
+      command.validate!(input);
+      const { body } = command.dryRun!(input) as { body: { ui: unknown } };
+      assert.deepEqual(body.ui, page);
+    }
+    for (const invalid of [
+      { chartType: 'bar', donutLabel },
+      { donutLabel: { mode: 'left' } },
+      { donutLabel: { position: 'bottom' } },
+      { donutLabel: { content: [] } },
+      { donutLabel: { content: ['value', 'value'] } },
+    ]) {
+      fs.writeFileSync(file, JSON.stringify({ ...page, ui: [{ ...chart, ...invalid }] }));
+      assert.throws(() => createWorkspacePage.validate!(ctx({ ui: file })), { code: 'A2UI_VIEW_INVALID' });
+    }
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});

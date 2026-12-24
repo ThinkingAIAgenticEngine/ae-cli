@@ -435,6 +435,20 @@ export const reportComponentSchemas = {
         .optional(),
       statusColumn: id.optional(),
       horizontalBarDetails: horizontalBarDetails.optional(),
+      donutLabel: z
+        .object({
+          show: z.boolean().optional(),
+          mode: z.enum(["auto", "outside", "list"]).optional(),
+          content: z
+            .array(z.enum(["category", "value", "percent"]))
+            .min(1)
+            .max(3)
+            .refine((fields) => new Set(fields).size === fields.length)
+            .optional(),
+          showTotal: z.boolean().optional(),
+        })
+        .strict()
+        .optional(),
       horizontalBarValueLabel: z
         .object({ column: id, unit: label.max(8).optional() })
         .strict()
@@ -1469,6 +1483,9 @@ function validChartBlock(
     }
   } else if (node.lineSeries) {
     return fail("lineSeries", "unsupported_chart_option", "仅 combo 图表支持 lineSeries 配置。");
+  }
+  if (node.donutLabel && node.chartType !== "donut") {
+    return fail("donutLabel", "unsupported_chart_option", "仅环形图支持 donutLabel 配置。");
   }
   if (node.horizontalBarValueLabel) {
     const labelCol = columns.get(node.horizontalBarValueLabel.column);
