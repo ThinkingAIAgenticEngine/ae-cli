@@ -8,10 +8,10 @@
     "date-presets.js": "a37b1f3d88a4b0d268354052577de11dfd951e3b70f150db7164cdca679b1493",
     "workflow.js": "26958a81f8e64458d399c9a2c6bdc068a5ae763b87c523ccaadaf7b9b9e09434",
     "advanced-analysis.js": "cf53368a5a58557facbdc6a47ec2bf8b2de726a864b29aa6c6474181b83bea03",
-    "schema.js": "b5f4f42232d4ed36d966acb58fe650016273139efb3c00984c0f670fe42e71ee",
-    "stream-nodes.js": "8d220b84d2fe65f9980aa3e529f8a682e16d4c191e4bc7387d6d239d6e50fe17",
+    "schema.js": "28936997185816f93d6fe64b33c19061c204bb6b75801cc0c062165bd4a69acb",
+    "stream-nodes.js": "692a27ed18918d314f19993f325d14c32fb3989c4479da2f8db982a813de0269",
     "pdf-evidence.js": "779a21869f7fdca561ca94e418e61b95fb645ce4589b67c514f2e3e72cde5e9e",
-    "constants.js": "6b18217473998252629c7eaa044a801702331e7d9a69098bfa6c5e8343a9e32c"
+    "constants.js": "4edbd580b4edffe1c990ba30ed5e63ae1e3e189692189fe85007fcfb09073a5e"
   },
   "zodVersion": "4.6.7",
   "sourceRepository": "te-ai/te-claude",
@@ -23,10 +23,10 @@
     "src/lib/assistant-ui/interactive-ui/date-presets.ts": "b6ab713abc481ac43424f50bfa61e98659b3549858d3e627d708128470263632",
     "src/lib/assistant-ui/interactive-ui/workflow.ts": "20316c27b96dc8473ba25bff73e599d609575fae78742a818b09e856d69fa913",
     "src/lib/assistant-ui/interactive-ui/advanced-analysis.ts": "90e9180c4e4de48ab04df1dab4b5d129d08c438c285a6d432b69dbc6fef1a4f4",
-    "src/lib/assistant-ui/interactive-ui/schema.ts": "fd6c7e5fb5fd944dd18e1da013d87bff11bb15deed56a966511a88af1d0df533",
-    "src/lib/assistant-ui/interactive-ui/stream-nodes.ts": "b28b250862b087a025b03036681eef0a558666cc4411d4a28441871477d6f72b",
+    "src/lib/assistant-ui/interactive-ui/schema.ts": "3bb031653306dc61f0b95435649e52254dd62c7712e55752e4b237bf0d5a5767",
+    "src/lib/assistant-ui/interactive-ui/stream-nodes.ts": "38cec4cf9d246b80a10be2aa526dccd080f336456df788cb0afd588cb2da8fcf",
     "src/lib/file-preview/pdf-evidence.ts": "779a21869f7fdca561ca94e418e61b95fb645ce4589b67c514f2e3e72cde5e9e",
-    "src/lib/constants.ts": "228583062de947db5e12925d53d0ca4140ec218184de739417dc53d53913ab32"
+    "src/lib/constants.ts": "2428b3ee4cef1c882e7d477775d0385a81c7861288e40699260847351c5c2ba4"
   },
-  "sha256": "8937e78896e712d513c810035b3fe97f8bcde0ce54e4463f3cb26049ceb9325e"
+  "sha256": "9a9c8ac103e3f94b572a067660234f4e7c10e6f6796737bbdbc87d07d4d63afb"
 }

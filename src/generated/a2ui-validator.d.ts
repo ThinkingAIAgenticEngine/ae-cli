@@ -1,4 +1,5 @@
 export declare function parseInteractiveView(input: unknown): { ok: true; view: { schemaVersion: number }; warnings?: string[] } | { ok: false; reason: string; issues?: { path: string; code: string; message: string }[] };
+export declare function conflictingLocalFilterId(controls: unknown, bindings?: readonly { controlId: string }[]): string | undefined;
 export declare function getInteractiveViewMaxBytes(): number;
 export declare function getInteractiveViewMaxRows(): number;
 export declare function getInteractiveFilterMaxOptions(): number;

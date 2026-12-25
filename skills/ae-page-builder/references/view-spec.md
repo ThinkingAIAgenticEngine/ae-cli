@@ -1,6 +1,6 @@
 # A2UI v3 View Specification & Chart Guide
 
-Validate offline with `ae-cli workspace view validate --ui @./page.json`. `page create` and `page update` also check the skeleton locally. Defaults are 1,000 rows per dataset, 1,000 options per select, 1 MiB of UTF-8 JSON per view and 30 UI nodes including `Section`.
+Validate offline with `ae-cli workspace view validate --ui @./page.json`. `page create` and `page update` also check the skeleton locally. The offline validator defaults to 10,000 rows per dataset, 1,000 options per select and 10 MiB of UTF-8 JSON per view. Individual sources can return fewer rows.
 
 ---
 
@@ -16,13 +16,32 @@ Validate offline with `ae-cli workspace view validate --ui @./page.json`. `page 
 
 ### Top-Level Envelope
 - `schemaVersion: 3`, `kind: "interactive"`, `title` (`1..120`), `summary?` (`<=1000`), `draft?: boolean`.
-- `sources` (`0..10`; req for inline rows): `{ kind: "query"|"user"|"suggestion", description (req, 1..500, no URLs), id? (/^[a-zA-Z][a-zA-Z0-9_-]*$/), title?, queryId?, definition?, snapshotVersion?, datasetIds? }`. Web research: no `kind:"web"`; keep URLs in `Links`/`linkColumns`/`cardConfig.link`/`Text`.
+- `sources` (required for inline rows): `{ kind: "query"|"user"|"suggestion", description (req, 1..500, no URLs), id? (/^[a-zA-Z][a-zA-Z0-9_-]*$/), title?, queryId?, definition?, snapshotVersion?, datasetIds? }`. Web research: no `kind:"web"`; keep URLs in `Links`/`linkColumns`/`cardConfig.link`/`Text`.
 - `datasets`: `[{ id, columns: [{ key, label, type: "string"|"number"|"boolean"|"date", nullable, additive?, format?: "number"|"percent" }], periodRollup?, rows?: [{ rowId, values }], query?: { mapping, fresh?, reuse?, params?, window?, basedOn?, sourceIds? } }]`. Dates `YYYY-MM-DD`; `percent` decimals (`0.142`->`14.2%`, `>1` allowed; composition/`retention` keep non-neg/`[0,1]`); `additive: true` only on summable values.
-- `controls` (`0..10`, **strict**; `id` matches `/^[a-zA-Z][a-zA-Z0-9_-]*$/`):
+- `controls` (**strict**; `id` matches `/^[a-zA-Z][a-zA-Z0-9_-]*$/`):
   - `dimension`: `{ id, kind: "dimension", type: "select", label, datasetId, options: [{ datasetId, label }] (2..10) }`
-  - `filter`: `{ id, kind: "filter", type: "select"|"text"|"dateRange"|"numberRange", label, datasetId, column, selectionMode?, presentation?, tagSeparator?: ",", excludeOption?, defaultDateRange?, requireDateRange?: true, queryOnApply?, reportTargets? }`
+  - `filter`: `{ id, kind: "filter", type: "select"|"text"|"dateRange"|"numberRange", label, datasetId, column, additionalTargets?: [{datasetId, column}], selectionMode?, presentation?, tagSeparator?: ",", excludeOption?, defaultDateRange?, requireDateRange?: true, queryOnApply?, reportTargets? }`
   - `parameter` (strict — **no** `defaultValue`/`default`/`placeholder`/`name`/`paramName`/`parameterName`/`datasetId`/`column`; defaults go in `mapping.params`): `{ id, kind: "parameter", type: "text"|"number"|"select"|"date", label, description?, required?, options?: string[] (1..100), min?, max?, maxLength? (1..4000) }`, e.g. `{"id":"ch","kind":"parameter","type":"select","label":"Channel","options":["WeChat","Douyin"]}`
-- `ui`: `_type` nodes (no HTML/CSS). Omit `pendingData` and `failedData`. `actions` (`0..3`): `prepareFollowUp` | `prepareQuery`.
+- `ui`: `_type` nodes (no HTML/CSS). Omit `pendingData` and `failedData`. `actions`: `prepareFollowUp` | `prepareQuery`.
+
+### One local filter across datasets
+
+Check the data and the blocks that use it before linking fields. Equal headings alone do not establish a match. If codes differ, align them at the source. Ask if the intended meaning is unclear. Use one control with explicit, unique dataset and column pairs, including the primary pair.
+
+```json
+{
+  "id": "contact", "kind": "filter", "type": "select", "label": "Contact",
+  "datasetId": "tickets", "column": "creator",
+  "additionalTargets": [
+    { "datasetId": "tickets", "column": "assignee" },
+    { "datasetId": "visits", "column": "owner" }
+  ]
+}
+```
+
+- One choice keeps a ticket if **either** creator or assignee matches, counting each ticket once. Visits match their owner. Different controls combine with AND. Select options are the distinct union of the loaded target columns. Omit `additionalTargets` for one column. For one block only, give that block its own dataset. Other blocks sharing the dataset filter together.
+- Select (single or multiple) and text require strings. Date and number ranges require date and number columns respectively. Keep percentage units consistent. One column must satisfy both bounds. For period totals, list select controls in `periodRollup.filterIds`. Use `dateFilterId` for the period and exactly one date column on the source dataset. Text and number ranges are local row filters.
+- Only loaded rows participate, including rows beyond the visible page. State the scope when the source is truncated. Use text when the union exceeds the select limit. Keep `queryOnApply`, `reportTargets` and remote `parameterBindings` on separate controls. Validate the complete definition and check a value unique to the second dataset, then clear the filter.
 
 ### Component Catalog
 - **`Form`**: `{ id, _type: "Form", title, sceneId, tableName, showRecentRecords?, fields: [{ key, label, type, required?, options?, defaultValue?, exclusiveMinimum? }] }`. `options`: `string[]` or `{ label, value }[]` (`label` displayed, `value` submitted). `showRecentRecords: false` hides the 50-row list when paired above an editable `Table` ([record-form.json](../examples/record-form.json)).

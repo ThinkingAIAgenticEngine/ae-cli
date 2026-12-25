@@ -391,22 +391,23 @@ test('offline validation limits UTF-8 bytes, rows per dataset and distinct selec
   const validate = (count: number, distinct = count) =>
     parseInteractiveView({ ...sample, datasets: [dataset('geo', count, distinct)], controls: [filter] }).ok;
 
-  const boundary = JSON.stringify(sample).padEnd(1024 * 1024);
+  const boundary = JSON.stringify(sample).padEnd(10 * 1024 * 1024);
   assert.equal(parseInteractiveView(boundary).ok, true);
   assert.deepEqual(parseInteractiveView(boundary + ' '), { ok: false, reason: 'too_large' });
-  process.env.AGENT_INTERACTIVE_UI_MAX_BYTES = String(1024 * 1024 + 1);
+  process.env.AGENT_INTERACTIVE_UI_MAX_BYTES = String(boundary.length + 1);
   assert.equal(parseInteractiveView(boundary + ' ').ok, true);
   process.env.AGENT_INTERACTIVE_UI_MAX_BYTES = 'invalid';
   assert.deepEqual(parseInteractiveView(boundary + ' '), { ok: false, reason: 'too_large' });
 
   assert.equal(validate(153), true);
   assert.equal(validate(1000), true);
-  assert.equal(validate(1001, 2), false);
+  assert.equal(validate(10000, 2), true);
+  assert.equal(validate(10001, 2), false);
 
   const multi = (count: number) => ({ ...sample, datasets: [dataset('geo', 1000), dataset('other', count)] });
   const result = await execValidate(multi(1000));
   assert.deepEqual(result.report.datasets.map((d: { rows: unknown[] }) => d.rows.length), [1000, 1000]);
-  await assert.rejects(execValidate(multi(1001)), {
+  await assert.rejects(execValidate(multi(10001)), {
     code: 'A2UI_VIEW_INVALID', location: { field: 'datasets.1.rows' },
   });
 
@@ -427,7 +428,8 @@ test('offline validation limits UTF-8 bytes, rows per dataset and distinct selec
   process.env.AGENT_INTERACTIVE_UI_MAX_ROWS = '0';
   process.env.AGENT_INTERACTIVE_UI_MAX_FILTER_OPTIONS = 'invalid';
   assert.equal(validate(1000), true);
-  assert.equal(validate(1001, 2), false);
+  assert.equal(validate(10000, 2), true);
+  assert.equal(validate(10001, 2), false);
 });
 
 for (const skill of ['ae-workspace','ae-page-builder']) test(skill+' record forms accept logical table bindings and reject custom endpoints', () => {
@@ -615,4 +617,37 @@ test('the Skill metric examples pass the actual validator, and countRows rejects
   assert.equal(checked.ok, true, JSON.stringify(checked));
   items[0].format = 'number';
   assert.equal(parseInteractiveView(view).ok, false);
+});
+
+test('view validate checks every local filter target for JSON and streaming input', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'view-local-targets-'));
+  const file = path.join(dir, 'input.json');
+  const validate = (input: unknown) => {
+    fs.writeFileSync(file, typeof input === 'string' ? input : JSON.stringify(input));
+    return validateWorkspaceView.execute({ str: (key: string) => key === 'ui' ? '@' + file : '', bool: () => false } as RuntimeContext);
+  };
+  try {
+    const datasets = ['orders', 'returns'].map((id, index) => ({
+      id, columns: [{ key: index ? 'receiver' : 'sender', label: 'Name', type: 'string', nullable: false }], rows: [],
+    }));
+    const filter = { id: 'person', label: 'Contact', kind: 'filter', type: 'select', datasetId: 'orders',
+      column: 'sender', additionalTargets: [{ datasetId: 'returns', column: 'receiver' }] };
+    const page = { schemaVersion: 3, kind: 'interactive', title: 'History', sources: [{ id: 'demo', kind: 'suggestion', description: 'Example' }],
+      datasets, controls: [filter], actions: [], ui: datasets.map(d => ({ _type: 'Table', id: d.id + 'Table', title: d.id, datasetId: d.id, columns: [d.columns[0].key] })) };
+    const result = await validate(page) as {report: {controls: unknown[]}};
+    assert.deepEqual(result.report.controls, [filter]);
+    const stream = [{ op: 'init', title: page.title, viewId: 'history' }, { op: 'source', source: page.sources[0] },
+      { op: 'control', control: filter }, ...datasets.map(dataset => ({ op: 'dataset', dataset })),
+      ...page.ui.map(node => ({ op: 'node', node })), { op: 'done' }].map(op => JSON.stringify(op)).join('\n');
+    const streamed = await validate('```ae-ui-stream\n' + stream + '\n```') as {report: {controls: unknown[]}};
+    assert.deepEqual(streamed.report.controls, [filter]);
+    const parameterBindings = [{controlId: 'person', targetKey: 'sql', paramName: 'contact'}];
+    await assert.rejects(async () => validate({ ...page, parameterBindings }), /person.*parameterBindings/);
+    filter.additionalTargets[0].column = 'absent';
+    await assert.rejects(async () => validate(page), {
+      code: 'A2UI_VIEW_INVALID', location: { field: 'controls.0.additionalTargets.0' },
+    });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

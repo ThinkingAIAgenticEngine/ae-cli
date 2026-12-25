@@ -98,7 +98,7 @@ test('UI files must be regular files within the configured byte limit before rea
       const expected = new RegExp(limit + ' bytes');
       assert.throws(() => createWorkspacePage.validate!(ctx({ reportFile: undefined, ui: file })), expected);
     };
-    check(1024 * 1024);
+    check(10 * 1024 * 1024);
     process.env.AGENT_INTERACTIVE_UI_MAX_BYTES = '512';
     check(512);
   } finally {
@@ -335,5 +335,32 @@ test('page create and update preserve custom donut labels alongside default donu
     }
   } finally {
     fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('create and update preserve a single multi-target local control without binding a query', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'page-filter-'));
+  const file = path.join(dir, 'page.json');
+  const targets = [{ datasetId: 'first', column: 'author' }, { datasetId: 'second', column: 'assignee' }];
+  const ui = { ...report,
+    datasets: targets.map(({ datasetId, column }) => ({
+      id: datasetId, columns: [{ key: column, label: column, type: 'string', nullable: true }], rows: [],
+    })),
+    controls: [{ id: 'contact', kind: 'filter', type: 'select', label: 'Contact',
+      ...targets[0], additionalTargets: [targets[1]] }],
+  };
+  try {
+    for (const command of [createWorkspacePage, updateWorkspacePage]) {
+      fs.writeFileSync(file, JSON.stringify(ui));
+      const preview = command.dryRun!(ctx({ ui: '@' + file })) as { body: { ui: unknown } };
+      assert.deepEqual(preview.body.ui, ui);
+      assert.equal('parameterBindings' in preview.body, false);
+      fs.writeFileSync(file, JSON.stringify({ ...ui, parameterBindings: [
+        { controlId: 'contact', targetKey: 'warehouse', paramName: 'owner' },
+      ] }));
+      assert.throws(() => command.validate!(ctx({ ui: '@' + file })), /contact.*parameterBindings/);
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });

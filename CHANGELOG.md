@@ -1,3 +1,11 @@
+### 6.1.59
+**Date:** 2026-12-25
+
+**Changes:**
+
+* Use `additionalTargets` to filter multiple columns across portal page datasets with one local control. Within a dataset, a row matches if any target column matches. Only loaded rows are filtered. Use a separate control for remote query parameters.
+* Offline page validation now accepts up to 10,000 rows per dataset and 10 MiB of JSON per view by default. Each select control still supports up to 1,000 distinct options across its target columns.
+
 ### 6.1.58
 **Date:** 2026-12-24
 

@@ -1,6 +1,6 @@
 ---
 name: ae-page-builder
-version: 3.1.2
+version: 3.1.3
 description: "Build and update A2UI v3 Space Portal pages, saveable chat table previews, and AgentSpace app-table microapps with live streaming, atomic declare-to-bind datasources, workspace member role actions, shell scripts, declarative workspace apply, and schedules."
 ---
 
@@ -31,6 +31,7 @@ Every page and `app-table` created in a space is visible to all members of that 
 
 ### Step 1: Discover only the missing metadata
 - **Load on demand**: Read only the specific `references/*.md` needed; never batch-read all examples/`--help` upfront and never scan `/data/app` or `ae-cli` dist files. For a brand-new page request, skip `workspace page list` (run `page list` only when locating an existing page to update or clone).
+- **One filter across tables**: Verify the field meanings, types, units, values and affected blocks. For one local filter use the primary `datasetId` and `column` plus explicit `additionalTargets`. Only loaded rows participate. See [the filter example](references/view-spec.md).
 - **Page context**: Run `ae-cli workspace page context` to check `capabilities.scriptPublish` before writing scripts, or `--selection @file` / inline JSON to inspect clipboard `ae-page-selection/v1`. In hosted chat, selections and active filters arrive in `<portal_selection>`.
 - **`app-table`**: `ae-cli workspace meta list` / `meta get --scene-id <scene> --table-name <table>`. All space members see all rows.
 - **`warehouse-sql`**: `ae-cli analysis sql-table list --project-id <id> --queries '["<table>"]'` and `sql-table columns` (`JOIN`, `WITH` CTEs, subqueries, `LIMIT <= 1000`).

@@ -1,4 +1,4 @@
-import { parseInteractiveView } from '../../../generated/a2ui-validator.js';
+import { conflictingLocalFilterId, parseInteractiveView } from '../../../generated/a2ui-validator.js';
 import { invalidViewError } from '../view/validation-error.js';
 import { CliValidationError } from '../../../core/errors.js';
 import { validateParameterBindings, type ParameterBinding } from './shared.js';
@@ -162,6 +162,8 @@ export function extractParameterBindings(input: Obj): {
   }
   const { parameterBindings: rawBindings, ...ui } = input;
   const parameterBindings = validateParameterBindings(rawBindings, 'ui.parameterBindings');
+  const conflict = conflictingLocalFilterId(ui.controls, parameterBindings);
+  if (conflict) throw new CliValidationError(`Local filter ${conflict} cannot also use parameterBindings.`);
   return { ui, parameterBindings };
 }
 

@@ -477,11 +477,23 @@ function maskDanglingRefs(preview     , openStream         , pendingDatasets    
   const datasets = (preview.datasets         ) ?? [];
   const rawControls = (preview.controls         ) ?? [];
   const datasetIds = new Set(datasets.map((d) => d.id));
+  const controls = rawControls.filter((control) => {
+    if (typeof control.datasetId === "string" && !datasetIds.has(control.datasetId)) return false;
+    if (
+      Array.isArray(control.additionalTargets) &&
+      control.additionalTargets.some((t) => isObj(t) && !datasetIds.has(t.datasetId))
+    )
+      return false;
+    if (Array.isArray(control.options) && control.kind === "dimension")
+      return control.options.every((o) => isObj(o) && datasetIds.has(o.datasetId));
+    return true;
+  });
+  preview.controls = controls;
   if (openStream) {
     for (const dataset of datasets) {
       if (!isObj(dataset.periodRollup)) continue;
       const dateFilterId = dataset.periodRollup.dateFilterId;
-      const dateControl = rawControls.find(
+      const dateControl = controls.find(
         (c) =>
           c.id === dateFilterId &&
           c.kind === "filter" &&
@@ -492,7 +504,14 @@ function maskDanglingRefs(preview     , openStream         , pendingDatasets    
         typeof dateControl?.datasetId === "string"
           ? datasets.find((d) => d.id === dateControl.datasetId)
           : undefined;
-      if (!sourceDataset || isObj(sourceDataset.periodRollup)) {
+      const { filterIds, match } = dataset.periodRollup;
+      const dependencies = Array.isArray(filterIds) ? [...filterIds] : [];
+      if (isObj(match) && match.overrideFilterId) dependencies.push(match.overrideFilterId);
+      if (
+        !sourceDataset ||
+        isObj(sourceDataset.periodRollup) ||
+        dependencies.some((id) => !controls.some((c) => c.id === id))
+      ) {
         delete dataset.periodRollup;
         if (!Array.isArray(dataset.rows)) dataset.rows = [];
         if (typeof dataset.id === "string") pendingDatasets.add(dataset.id);
@@ -632,13 +651,6 @@ function maskDanglingRefs(preview     , openStream         , pendingDatasets    
     return next;
   });
   preview.ui = ui;
-  const controls = ((preview.controls         ) ?? []).filter((control) => {
-    if (typeof control.datasetId === "string" && !datasetIds.has(control.datasetId)) return false;
-    if (Array.isArray(control.options) && control.kind === "dimension")
-      return control.options.every((o) => isObj(o) && datasetIds.has(o.datasetId));
-    return true;
-  });
-  preview.controls = controls;
   const finalLeaves = new Map(leavesOf(ui).map((leaf) => [leaf.id, leaf]));
   preview.actions = ((preview.actions         ) ?? []).filter((action) => {
     if (action.tableId !== undefined && finalLeaves.get(action.tableId)?._type !== "Table")

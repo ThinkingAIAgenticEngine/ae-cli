@@ -605,7 +605,7 @@ const componentLeaf = z.discriminatedUnion("_type", [
 ]);
 export const reportSectionNodeSchema = reportComponentSchemas.Section.extend({
   _type: z.literal("Section"),
-  children: z.array(componentLeaf).min(1).max(29),
+  children: z.array(componentLeaf).min(1),
 }).strict();
 const componentNode = z.discriminatedUnion("_type", [
   ...componentLeaf.options,
@@ -659,6 +659,10 @@ const control = z.discriminatedUnion("kind", [
       label,
       datasetId: id,
       column: id,
+      additionalTargets: z
+        .array(z.object({ datasetId: id, column: id }).strict())
+        .min(1)
+        .optional(),
       defaultDateRange: dateRangeDefault.optional(),
       requireDateRange: z.literal(true).optional(),
       queryOnApply: z
@@ -775,25 +779,23 @@ export const interactiveReportWireSchema = z
           })
           .strict(),
       )
-      .min(1)
-      .max(10),
+      .min(1),
     datasets: z.array(dataset).default([]),
-    controls: z.array(control).max(10).default([]),
-    ui: z.array(componentNode).min(1).max(30),
-    actions: z.array(action).max(3),
+    controls: z.array(control).default([]),
+    ui: z.array(componentNode).min(1),
+    actions: z.array(action),
   })
   .strict();
 const streamingWireSchema = interactiveReportWireSchema.extend({
-  sources: z.array(interactiveReportWireSchema.shape.sources.element).max(10),
+  sources: z.array(interactiveReportWireSchema.shape.sources.element),
   ui: z
     .array(
       z.discriminatedUnion("_type", [
         ...componentLeaf.options,
-        reportSectionNodeSchema.extend({ children: z.array(componentLeaf).max(29) }),
+        reportSectionNodeSchema.extend({ children: z.array(componentLeaf) }),
       ]),
     )
-    .min(1)
-    .max(30),
+    .min(1),
 });
 
 
@@ -1106,13 +1108,64 @@ export function splitReportTags(value         )           {
   ];
 }
 
-export function reportFilterSources(control                                      ) {
-  const sources = [{ datasetId: control.datasetId, column: control.column }];
+
+
+export function conflictingLocalFilterId(
+  controls         ,
+  bindings                                   ,
+)                     {
+  if (!bindings?.length || !Array.isArray(controls)) return;
+  return bindings.find((b) =>
+    controls.some((c) => c?.kind === "filter" && c.id === b.controlId && c.additionalTargets),
+  )?.controlId;
+}
+
+export function localFilterTargets(control               ) {
+  return [
+    { datasetId: control.datasetId, column: control.column },
+    ...(control.additionalTargets ?? []),
+  ];
+}
+
+export function localFilterColumns(control               , datasetId        ) {
+  return localFilterTargets(control)
+    .filter((t) => t.datasetId === datasetId)
+    .map((t) => t.column);
+}
+
+export function reportFilterSources(control               ) {
+  const sources = localFilterTargets(control);
   for (const target of control.reportTargets ?? []) {
     if (target.optionColumn)
       sources.push({ datasetId: target.datasetId, column: target.optionColumn });
   }
   return sources;
+}
+
+export function collectFilterOptions(
+  control               ,
+  lookup                                     ,
+) {
+  const options = new Set        ();
+  for (const { datasetId, column } of reportFilterSources(control)) {
+    const data = lookup(datasetId);
+    for (const row of data?.rows ?? []) {
+      const value = row.values[column];
+      if (control.tagSeparator) {
+        for (const tag of splitReportTags(value))
+          if (tag !== control.excludeOption) options.add(tag);
+        continue;
+      }
+      if (
+        typeof value === "string" &&
+        value &&
+        value !== control.excludeOption &&
+        (!control.reportTargets || value.length <= MAX_REPORT_FILTER_VALUE_LENGTH)
+      )
+        options.add(value);
+    }
+  }
+  return [...options];
 }
 
 const MARK_LINE_CHARTS = new Set([
@@ -2346,7 +2399,13 @@ function validFilterControl(
   dateReports                                              ,
   item                                      ,
   datasets                      ,
-)          {
+)                                               {
+  const invalid = (field        , message        ) => ({ field, message });
+  if (item.additionalTargets && (item.queryOnApply || item.reportTargets))
+    return invalid(
+      "additionalTargets",
+      "Local filter targets cannot be combined with queryOnApply or reportTargets.",
+    );
   if (item.defaultDateRange && item.type !== "dateRange") return false;
   if (item.requireDateRange && !item.defaultDateRange) return false;
   if (
@@ -2425,18 +2484,24 @@ function validFilterControl(
   } else {
     const columnType =
       item.type === "dateRange" ? "date" : item.type === "numberRange" ? "number" : "string";
-    if (col?.type !== columnType) return false;
+    const seen = new Set        ();
+    for (const [index, { datasetId, column }] of localFilterTargets(item).entries()) {
+      const field = index === 0 ? "column" : "additionalTargets." + (index - 1);
+      const key = datasetId + "." + column;
+      if (seen.has(key)) return invalid(field, "Duplicate filter target " + key + ".");
+      seen.add(key);
+      const target = datasets.get(datasetId)?.columns.find((c) => c.key === column);
+      if (target?.type !== columnType)
+        return invalid(field, "Expected " + columnType + " column " + key + ".");
+      if (columnType === "number" && (target.format === "percent") !== (col?.format === "percent"))
+        return invalid(field, "Inconsistent percentage format for " + key + ".");
+    }
   }
-  if (item.type === "select") {
-    const values = reportFilterSources(item).flatMap(({ datasetId, column }) =>
-      datasets.get(datasetId) .rows.map((row) => row.values[column]),
-    );
-    if (
-      new Set(item.tagSeparator ? values.flatMap(splitReportTags) : values).size >
-      getInteractiveFilterMaxOptions()
-    )
-      return false;
-  }
+  if (
+    item.type === "select" &&
+    collectFilterOptions(item, (id) => datasets.get(id)).length > getInteractiveFilterMaxOptions()
+  )
+    return invalid("column", "Too many options for " + item.id + ". Use a text filter instead.");
   return true;
 }
 
@@ -2634,7 +2699,6 @@ function validReferences(
     node.type === "Section" ? [node, ...node.children] : [node],
   );
   if (
-    nodes.length > 30 ||
     !unique(nodes.map((n) => n.id)) ||
     datasets.size !== view.datasets.length ||
     !unique(view.controls.map((c) => c.id)) ||
@@ -2643,7 +2707,7 @@ function validReferences(
     return fail(
       "$",
       "invalid_collection_bounds",
-      "IDs must be unique within each collection of blocks, datasets, controls, and actions. Total UI nodes must not exceed 30.",
+      "IDs must be unique within each collection of blocks, datasets, controls, and actions.",
     );
   for (const node of leaves) {
     if (node.failedData && node.pendingData)
@@ -2803,7 +2867,10 @@ function validReferences(
               (n.datasetId === item.datasetId && n.link.datasetId !== item.datasetId) ||
               (n.link.datasetId === item.datasetId && n.datasetId !== item.datasetId))),
       ) ||
-      view.controls.some((c) => c.kind === "filter" && alternatives.has(c.datasetId))
+      view.controls.some(
+        (c) =>
+          c.kind === "filter" && localFilterTargets(c).some((t) => alternatives.has(t.datasetId)),
+      )
     )
       return fail(
         `controls.${cIndex}.options`,
@@ -2817,7 +2884,8 @@ function validReferences(
     );
     const affectedFilters = view.controls.filter(
       (c)                                            =>
-        c.kind === "filter" && (c.datasetId === target.id || Boolean(c.queryOnApply)),
+        c.kind === "filter" &&
+        (reportFilterSources(c).some((t) => t.datasetId === target.id) || Boolean(c.queryOnApply)),
     );
     for (const option of item.options.slice(1)) {
       const alt = datasets.get(option.datasetId);
@@ -2858,13 +2926,13 @@ function validReferences(
       }
       for (const filter of affectedFilters) {
         if (
-          !validFilterControl(
+          validFilterControl(
             view.controls.flatMap((c) =>
               c.kind === "filter" && c.queryOnApply?.reports ? [c.queryOnApply.reports] : [],
             )[0],
             filter,
             swappedDatasets,
-          )
+          ) !== true
         )
           return fail(
             `controls.${view.controls.indexOf(filter)}`,
@@ -2893,12 +2961,20 @@ function validReferences(
   for (const [cIndex, item] of view.controls.entries()) {
     if (item.kind === "dimension") continue;
     if (item.kind === "filter") {
-      if (!validFilterControl(dateReports, item, datasets))
+      const validation = validFilterControl(dateReports, item, datasets);
+      if (validation !== true) {
+        if (validation)
+          return fail(
+            `controls.${cIndex}.${validation.field}`,
+            "invalid_filter_control",
+            validation.message,
+          );
         return fail(
           `controls.${cIndex}`,
           "invalid_filter_control",
           "Filter control dataset, column type, select cardinality, or dateRange configuration is invalid.",
         );
+      }
     } else {
       if (
         (item.type === "select" && (!item.options || !unique(item.options))) ||
@@ -2938,7 +3014,8 @@ function validPeriodRollup(view                 , target         ) {
   const date = view.controls.find((c) => c.id === rollup.dateFilterId);
   if (date?.kind !== "filter" || date.type !== "dateRange" || !date.requireDateRange) return false;
   const source = view.datasets.find((d) => d.id === date.datasetId);
-  if (!source || source.periodRollup) return false;
+  if (!source || source.periodRollup || localFilterColumns(date, source.id).length !== 1)
+    return false;
   const sourceColumns = new Map(source.columns.map((c) => [c.key, c]));
   const targetColumns = new Map(target.columns.map((c) => [c.key, c]));
   const hasString = (key        ) => sourceColumns.get(key)?.type === "string";
@@ -2947,15 +3024,12 @@ function validPeriodRollup(view                 , target         ) {
     return col?.type === "number" && col.additive === true;
   };
   const filters = rollup.filterIds ?? [];
-  const isSourceSelect = (key        , col         ) =>
-    view.controls.some(
-      (c) =>
-        c.id === key &&
-        c.kind === "filter" &&
-        c.type === "select" &&
-        c.datasetId === source.id &&
-        (!col || (!c.tagSeparator && c.column === col)),
-    );
+  const isSourceSelect = (key        , col         ) => {
+    const c = view.controls.find((c) => c.id === key);
+    if (c?.kind !== "filter" || c.type !== "select") return false;
+    const columns = localFilterColumns(c, source.id);
+    return col ? !c.tagSeparator && columns.length === 1 && columns[0] === col : columns.length > 0;
+  };
   if (!unique(filters) || filters.some((key) => !isSourceSelect(key))) return false;
   const { match, recordCount, label: labels, order } = rollup;
   if (
